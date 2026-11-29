@@ -22,10 +22,23 @@
  */
 import type { PageConfig } from '@/types/SiteData';
 
+/**
+ * F815-P (release D, DS-27 4.2; SV-D27-1, SV-D27-3): the two options Templates
+ * passes to the engine's seed-only verdict (engine 1.103.0, each absent by
+ * default there). `listsRead: 'complete'`: Templates read every list for real,
+ * so a list of 0 rows adds nothing and a page binding at least one list, every
+ * list empty, with no real words, is seed-only (a page with no list keeps the old
+ * rule). `heroDress: 'ignore'`: a closed list of hero decoration keys (a photo,
+ * a slideshow, its one button, its colours) is not read as the page's own words.
+ * A failed or floor read is refused before the verdict (`findSeedOnlyPaths`).
+ */
+export const SEED_ONLY_OPTIONS = Object.freeze({ listsRead: 'complete', heroDress: 'ignore' } as const);
+export type SeedOnlyOptions = typeof SEED_ONLY_OPTIONS;
+
 /** The renderer's two seed-only checks, in the shape this module calls them. */
 export interface SeedOnlyRules {
-  mayBeSeedOnlyPage: (page: PageConfig) => boolean;
-  isSeedOnlyPage: (page: PageConfig, data: { getItems: (collectionId: string) => unknown[] }) => boolean;
+  mayBeSeedOnlyPage: (page: PageConfig, opts?: SeedOnlyOptions) => boolean;
+  isSeedOnlyPage: (page: PageConfig, data: { getItems: (collectionId: string) => unknown[] }, opts?: SeedOnlyOptions) => boolean;
 }
 
 /** What one page's list reads came back with (`buildPageContext`, narrowed). */
@@ -33,6 +46,8 @@ export interface SeedOnlyPageRead {
   getItems: (collectionId: string) => unknown[];
   listReadFailed: boolean;
   emptinessUnknown: boolean;
+  /** A list answered from the build-time floor: empty at build is not empty now (F815). */
+  listReadFromFloor?: boolean;
 }
 
 /** A site path for comparison: leading slash, no trailing slash, lower case. */
@@ -65,7 +80,7 @@ export async function findSeedOnlyPaths(
     const candidates = pages.filter((page) => {
       if (typeof page?.slug !== 'string' || page.slug === '') return false;
       try {
-        return rules.mayBeSeedOnlyPage(page);
+        return rules.mayBeSeedOnlyPage(page, SEED_ONLY_OPTIONS);
       } catch (err) {
         onError(err, page.slug);
         return false;
@@ -76,8 +91,10 @@ export async function findSeedOnlyPaths(
       candidates.map(async (page) => {
         try {
           const read = await readPage(page);
-          if (read.listReadFailed || read.emptinessUnknown) return false;
-          return rules.isSeedOnlyPage(page, { getItems: read.getItems });
+          // Refused first: with `listsRead: 'complete'` a 0-row list counts as nothing,
+          // so a list that was not truly read must never reach the verdict.
+          if (read.listReadFailed || read.emptinessUnknown || read.listReadFromFloor) return false;
+          return rules.isSeedOnlyPage(page, { getItems: read.getItems }, SEED_ONLY_OPTIONS);
         } catch (err) {
           onError(err, page.slug);
           return false;
@@ -114,4 +131,69 @@ export function withoutSeedOnlyEntries<T extends { url: string }>(entries: T[], 
     }
     return !hidden.has(seedOnlyPathKey(pathname));
   });
+}
+
+/** F815 OQ-3 (SV-D27-2): at most this many candidate pages are read for emptiness per request. */
+export const HIDDEN_CANDIDATE_CAP = 8;
+
+/** One candidate page's verdict, as `buildPageContext` returns it (narrowed). */
+export interface EmptyPageRead {
+  isEmpty: boolean;
+  listReadFailed: boolean;
+  emptinessUnknown: boolean;
+  listReadFromFloor?: boolean;
+}
+
+/**
+ * F815 OQ-3 (release D, DS-27 6, SV-D27-2): the `/<slug>` path of every own page
+ * that answers the empty 404 (every list read 0 rows, none failed or from the
+ * floor, the engine draws nothing), so its link leaves the Navbar, the Footer,
+ * the sitemap and the privacy link. Only pages `isCandidate` admits are read
+ * (`pageMustDecideEmptiness`: generic formats with no authored copy); a page
+ * with copy is never read. At most `cap` candidates are read, in page order;
+ * the rest keep their links and `onCapped` is told how many. A failed, floor
+ * or unknown read keeps the link, and a throw hides nothing.
+ */
+export async function findEmptyPagePaths(
+  pages: readonly PageConfig[],
+  isCandidate: (page: PageConfig) => boolean,
+  readPage: (page: PageConfig) => Promise<EmptyPageRead>,
+  onError: SeedOnlyErrorReport,
+  onCapped: (skipped: number) => void,
+  cap: number = HIDDEN_CANDIDATE_CAP,
+): Promise<string[]> {
+  try {
+    const candidates = pages.filter((page) => {
+      if (typeof page?.slug !== 'string' || page.slug === '') return false;
+      try {
+        return isCandidate(page);
+      } catch (err) {
+        onError(err, page.slug);
+        return false;
+      }
+    });
+    if (candidates.length > cap) onCapped(candidates.length - cap);
+    const read = candidates.slice(0, cap);
+    const verdicts = await Promise.all(
+      read.map(async (page) => {
+        try {
+          const r = await readPage(page);
+          if (r.listReadFailed || r.emptinessUnknown || r.listReadFromFloor) return false;
+          return r.isEmpty === true;
+        } catch (err) {
+          onError(err, page.slug);
+          return false;
+        }
+      }),
+    );
+    return read.filter((_, i) => verdicts[i]).map((page) => seedOnlyPathKey(`/${page.slug}`));
+  } catch (err) {
+    onError(err, undefined);
+    return [];
+  }
+}
+
+/** The seed-only paths and the empty pages' paths, once each. */
+export function combineHiddenPaths(seedOnly: readonly string[], empty: readonly string[]): string[] {
+  return [...new Set([...seedOnly, ...empty])];
 }

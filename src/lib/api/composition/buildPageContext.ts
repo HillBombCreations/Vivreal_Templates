@@ -43,6 +43,8 @@ export interface PageContextResult {
    * `../degradedRead.ts` and `./pageEmptiness.ts`.
    */
   emptinessUnknown: boolean;
+  /** F815: at least one list was answered from the build-time floor. */
+  listReadFromFloor: boolean;
   /**
    * RW4-6: true when ANY list read on this page failed, including on a page
    * whose other content means it is neither empty nor unknown. The caller must
@@ -272,6 +274,8 @@ export async function buildPageContext(args: BuildArgs): Promise<PageContextResu
     isEmpty,
     emptinessUnknown,
     listReadFailed: someListReadFailed(reads),
+    // F815: a list answered from the build-time floor (empty at build is not empty now).
+    listReadFromFloor: reads.some((read) => read.fromFloor),
     richTextImageUrls,
   };
 }

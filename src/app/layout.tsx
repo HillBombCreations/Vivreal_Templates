@@ -44,7 +44,7 @@ import SiteConsent from '@/components/SiteConsent';
 import { resolveBannerPrivacyHref } from '@/components/SiteConsent/bannerPolicy';
 import { isVivrealOwnSite } from '@/lib/vivrealApex';
 import EmailPopup from '@/components/HomeSections/EmailPopup';
-import { getSeedOnlyPaths } from '@/lib/seo/getSeedOnlyPaths';
+import { getHiddenPaths } from '@/lib/seo/getSeedOnlyPaths';
 import { resolvePrivacyPolicyHref } from '@/lib/pages/policyPage';
 import { customerConsentTags } from '@/lib/adsTag';
 import { draftMode } from 'next/headers';
@@ -178,9 +178,9 @@ const RootLayout = async ({ children }: { children: ReactNode }) => {
   // page this site stores and the route would serve (see
   // lib/pages/policyPage.ts): there is no built-in /privacy any more, so a
   // default /privacy link would 404.
-  // `getSeedOnlyPaths` is per-request `cache`d and the Navbar and Footer
+  // `getHiddenPaths` (F815: seed-only plus empty pages) is per-request `cache`d and the Navbar and Footer
   // already ask it, so this adds no read; it fails open to `[]`.
-  const privacyHref = resolvePrivacyPolicyHref(siteData.pageConfigs, await getSeedOnlyPaths());
+  const privacyHref = resolvePrivacyPolicyHref(siteData.pageConfigs, await getHiddenPaths());
   // `siteInfo.templateType` plumbed through VR_Client_API getSiteDetails +
   // getSiteData (2026-04-18). Restaurant sites render a Reserve-a-Table CTA.
   const templateType = siteData.siteInfo?.templateType;

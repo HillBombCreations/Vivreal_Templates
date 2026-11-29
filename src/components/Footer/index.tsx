@@ -8,7 +8,7 @@ import { getSiteData } from '@/lib/api/siteData';
 import { getSignedUrl } from '@/lib/api/media';
 import { menuPageConfigs, toRendererSocialLinks } from '@/lib/api/composition/rendererSiteData';
 import { footerHours } from '@/lib/footerHours';
-import { getSeedOnlyPaths } from '@/lib/seo/getSeedOnlyPaths';
+import { getHiddenPaths } from '@/lib/seo/getSeedOnlyPaths';
 import { resolveSubscribersCollectionId, withSignupUnavailableCopy } from '@/lib/subscribe/subscribersList';
 
 /**
@@ -105,7 +105,7 @@ const Footer = async () => {
       footerPages={footerPages}
       // W25 review C2 (renderer 1.85.8): seed-only pages answer 404, so their
       // links go. Empty ⇒ the renderer's footer, byte-identical.
-      hiddenPaths={await getSeedOnlyPaths()}
+      hiddenPaths={await getHiddenPaths()}
       pageConfigs={pageConfigs}
       chrome={siteData?.chrome as 'dark' | 'light' | undefined}
       // N-C6: a site with no list says sign ups are not open, not "valid email".

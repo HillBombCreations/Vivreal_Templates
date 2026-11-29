@@ -89,7 +89,7 @@ test('ALLOW: a policy page with real text renders and stays in the page list', a
   assert.deepEqual(await findSeedOnlyPaths([standardPage('privacy-policy', 'p')], RULES, mixed.readPage, failOnError), []);
 });
 
-test('ALLOW: a page with a real hero subtitle, an image-only page and a page with a form all render', async () => {
+test('ALLOW: a page with a real hero subtitle, an image-only page and a page with a form all render; a photo hero alone no longer saves a seed page (F815, SV-D27-3)', async () => {
   const lists = { p: [policyItem('a', 'What we keep', SEED_POLICY)] };
   const realSubtitle = standardPage('privacy-policy', 'p', { hero: { title: 'Privacy', subtitle: 'Call us on 555 0100 with any privacy question.', variant: 'statement' } });
   const photoHero = standardPage('lookbook', 'p', { hero: { title: 'Look book', variant: 'masthead', background: { type: 'image', image: { key: 'groupObjects/g/x.jpg', type: 'image' } } } });
@@ -106,8 +106,12 @@ test('ALLOW: a page with a real hero subtitle, an image-only page and a page wit
   } as unknown as PageConfig; // as above
   const imageItem = site({ p: [{ ...policyItem('a', 'What we keep', SEED_POLICY), imageUrl: 'https://cdn.example/a.jpg' }] });
   const { readPage, reads } = site({ ...lists, g: [{ ...policyItem('g1', 'Cut', ''), imageUrl: 'https://cdn.example/g.jpg' }] });
-  assert.deepEqual(await findSeedOnlyPaths([realSubtitle, photoHero, imageOnly, withForm], RULES, readPage, failOnError), []);
-  assert.deepEqual(reads, [], 'the pre-check rules all four out with no list read');
+  assert.deepEqual(await findSeedOnlyPaths([realSubtitle, imageOnly, withForm], RULES, readPage, failOnError), []);
+  assert.deepEqual(reads, [], 'the pre-check rules all three out with no list read');
+  // F815 (release D, DS-27 4.2): Templates passes heroDress: 'ignore', so a policy
+  // page whose only words are kit seed text is seed-only even under a photo hero
+  // (the venue kits' castlehill case). Before release D this page was served.
+  assert.deepEqual(await findSeedOnlyPaths([photoHero], RULES, readPage, failOnError), ['/lookbook']);
   assert.deepEqual(await findSeedOnlyPaths([standardPage('privacy-policy', 'p')], RULES, imageItem.readPage, failOnError), [], 'an item with an image');
 });
 
@@ -229,7 +233,8 @@ test('REFUSE: the [slug] route 404s a seed-only page in the un-suspended parent,
 });
 
 test('REFUSE: the page list, the Navbar and the Footer leave out seed-only paths', () => {
-  assert.ok(read('./loadSitemapEntries.ts').includes('withoutSeedOnlyEntries(await getSiteMap(), await getSeedOnlyPaths())'));
-  assert.ok(read('../../components/Navigation/Navbar.tsx').includes('hiddenPaths={await getSeedOnlyPaths()}'));
-  assert.ok(read('../../components/Footer/index.tsx').includes('hiddenPaths={await getSeedOnlyPaths()}'));
+  // F815 OQ-3: they read getHiddenPaths, the seed-only paths plus the empty pages.
+  assert.ok(read('./loadSitemapEntries.ts').includes('withoutSeedOnlyEntries(await getSiteMap(), await getHiddenPaths())'));
+  assert.ok(read('../../components/Navigation/Navbar.tsx').includes('hiddenPaths={await getHiddenPaths()}'));
+  assert.ok(read('../../components/Footer/index.tsx').includes('hiddenPaths={await getHiddenPaths()}'));
 });
