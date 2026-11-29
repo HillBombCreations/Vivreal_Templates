@@ -4,8 +4,17 @@ import { useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import { beaconEndpoint } from '@/lib/beaconEndpoint';
 import { shouldSendBeacon } from '@/lib/beaconPolicy';
-import { browserBeaconTransport, buildPageViewPayload, configureSiteEvents } from '@/lib/siteEvents';
+import { adVisitMarked, browserBeaconTransport, buildPageViewPayload, configureSiteEvents, type VisitStore } from '@/lib/siteEvents';
 import { beaconPagePath } from '@/lib/sitePath';
+
+/** The tab's session storage, or null where reading it throws (a locked-down browser). F535. */
+function visitStore(): VisitStore | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Vivreal first-party analytics beacon — cookieless page-view collection for
@@ -86,6 +95,8 @@ export default function SiteBeacon({
         referrer: document.referrer || '',
         width: window.screen?.width || 0,
         search: window.location.search || '',
+        // F535: an ad visit stays marked on every page it opens.
+        adVisit: adVisitMarked(window.location.search || '', visitStore()),
       }),
     );
     browserBeaconTransport(endpoint, payload);

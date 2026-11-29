@@ -2,12 +2,16 @@
  * What the first-party beacon sends beyond a page view (owner ideas
  * 2026-10-29, plan 3.3 and 3.5, D15, D16, D32).
  *
- * Three things, all cookieless and with nothing stored on the visitor's device:
+ * Three things, all cookieless:
  *
  *  1. `a: 1` on a page view whose landing address carried a Google ad click id
  *     (`gclid`, `gbraid`, `wbraid`). The id itself is NEVER sent: only the yes.
  *     Google Ads auto-tagging adds `gclid` by default, so an owner does nothing
- *     to get ad visits counted.
+ *     to get ad visits counted. F535 (release D, SV-22, QB-3 (1)): the mark is
+ *     kept for the VISIT, so every page an ad visitor opens counts as from the
+ *     ad, not only the landing: one `1` under `vr_ad_visit` in the tab's
+ *     session storage (gone when the tab closes; never the click id, never a
+ *     cookie). A plain visit stores nothing.
  *  2. `u: { s, m, c }`, the campaign tags (`utm_source`, `utm_medium`,
  *     `utm_campaign`), lowercased and trimmed. A tag that is not 1 to 40 of
  *     `[a-z0-9._-]` is dropped rather than cut, so a half campaign name never
@@ -101,15 +105,46 @@ export interface PageViewInput {
   search: string;
 }
 
-/** The page-view payload: today's five fields, plus `a` and `u` only when the landing carried them. */
-export function buildPageViewPayload(input: PageViewInput): Record<string, unknown> {
+/** F535: the session storage key that keeps an ad visit's mark for the visit. */
+export const AD_VISIT_KEY = 'vr_ad_visit';
+
+/** The two calls the visit mark needs (the tab's `sessionStorage`, or a stand-in in tests). */
+export interface VisitStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+/**
+ * F535 (release D, SV-22): whether this page view belongs to an ad visit. The
+ * landing address carrying a click id marks the visit in `store`; a later page
+ * of the same visit (no click id in its address) reads the mark. Storage that
+ * throws (a locked-down browser) is ignored: the page view is still sent, marked
+ * only by its own address, as before.
+ */
+export function adVisitMarked(search: string, store: VisitStore | null): boolean {
+  const landed = readLandingSignals(search).a === 1;
+  try {
+    if (landed) store?.setItem(AD_VISIT_KEY, '1');
+    return landed || store?.getItem(AD_VISIT_KEY) === '1';
+  } catch {
+    return landed;
+  }
+}
+
+/**
+ * The page-view payload: today's five fields, plus `a` and `u` only when the
+ * landing carried them, and (F535) `a` on every later page of an ad visit.
+ */
+export function buildPageViewPayload(input: PageViewInput & { adVisit?: boolean }): Record<string, unknown> {
+  const signals = readLandingSignals(input.search);
   return {
     s: input.siteId,
     h: input.hostname,
     p: pagePath(input.path),
     r: input.referrer,
     w: input.width,
-    ...readLandingSignals(input.search),
+    ...signals,
+    ...(input.adVisit && !signals.a ? { a: 1 as const } : {}),
   };
 }
 
