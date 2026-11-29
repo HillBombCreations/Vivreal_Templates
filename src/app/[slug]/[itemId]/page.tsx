@@ -88,6 +88,7 @@ import { enforceDynamicUnlessIsr } from "@/lib/renderGate";
 import { connection } from "next/server";
 import { pageReadsQuery } from "@/lib/pages/pageReadsQuery";
 import { mayReadQuery, shopControlsHeld } from "@/lib/queryReadGate";
+import { readLookupQuery } from "@/lib/composition/lookupQuery";
 import { DETAIL_SENTINEL_PARAMS, isDetailSentinel, listStaticItemParams } from "@/lib/detail/staticItemParams";
 import { authoredStaticSlugs, describePrerenderLimits, planPrerenderLimits, siteDataBytes } from "@/lib/pages/prerenderBudget";
 
@@ -334,6 +335,11 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
       composedPage: nestedPage,
       components: liveProductsOverrides(productQuery, { holdShopControls }),
       productQuery,
+      // F793: a search page nested under another page searches as a top-level one
+      // does (its own ask-again links keep its parent/child address), and holds
+      // its field and chips in the update window (F648). Undefined on every other format.
+      lookupQuery: readLookupQuery(sp, nestedPage),
+      holdShopControls,
     });
   }
 
