@@ -2,7 +2,7 @@ import { notFound, permanentRedirect } from "next/navigation";
 import Navbar from "@/components/Navigation/Navbar";
 import Footer from "@/components/Footer";
 import { CTASectionTemplate } from "@/components/RendererExports";
-import { DetailPageTemplate, resolveDetailSections } from "@hillbombcreations/site-renderer";
+import { DetailPageTemplate, resolveDetailSections, withoutSeedCopyItems } from "@hillbombcreations/site-renderer";
 import type { ContentItem, SiteData as RendererSiteData } from "@hillbombcreations/site-renderer";
 import { getSiteData, getPageCollectionId } from "@/lib/api/siteData";
 import { resolveMissingItemRedirect } from "@/lib/redirects";
@@ -61,7 +61,7 @@ import {
 } from "@hillbombcreations/site-renderer";
 import { resolveItem, isDoorwayMiss } from "@/lib/detail/resolveItem";
 import { lookupDetailItem } from "@/lib/detail/lookupItem";
-import { detailFieldMap, detailRelatedItems, enterDetailItems } from "@/lib/detail/detailItems";
+import { detailFieldMap, enterDetailItems, relatedRowFor } from "@/lib/detail/detailItems";
 import { productToContentItem } from "@/lib/api/composition/productBridge";
 import RichTextImages from "@/components/RichTextImages";
 import { stableRichTextImageMap } from "@/lib/media/richTextImage";
@@ -466,9 +466,10 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
     // src/app/not-found.tsx, same as every other arm below), and refuses both
     // of those when the read above is the reason `show` came back null.
     if (!show) return answerItemMissing(show);
-    // F771 A3: the related row, from the list this page shows, each at its own address.
+    // F771 A3 (review B1): the related row, built only when this page draws it,
+    // limited and trimmed on the server, each entry at its own address.
     const showSegments = readableSegments(shows);
-    const showRelated = detailRelatedItems(shows, show, slug, (entry) => showSegments.get(entry.id) ?? entry.id);
+    const showRelated = relatedRowFor(pageConfig.detailPage as DetailPageConfig | undefined, () => shows, show, slug, (entry) => showSegments.get(entry.id) ?? entry.id, withoutSeedCopyItems);
 
     // Discovery batch 3.1: a valid startDate in the business's own time zone
     // and a real address, or no Event node at all (see eventSchema.ts).
@@ -520,7 +521,7 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
             cta={pageConfig.cta as RendererPageCtaConfig | undefined}
             detailPage={pageConfig.detailPage as DetailPageConfig | undefined}
             // Cast: a show is the renderer's content item at runtime (id, title, image).
-            relatedItems={showRelated as unknown as ContentItem[]}
+            relatedItems={showRelated as unknown as ContentItem[] | undefined}
           />
         </RichTextImages>
         <Footer />
@@ -541,10 +542,17 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
     const memberSegment = resolvedMember?.segment ?? itemId;
 
     if (!member) return answerItemMissing(member);
-    // F771 A3: the related row, from the roster this page shows; a card's title is the name.
+    // F771 A3 (review B1): the related row, built only when this page draws it,
+    // limited and trimmed on the server; a card's title is the name.
     const memberSegments = readableSegments(teamMembers);
-    const memberRelated = detailRelatedItems(teamMembers, member, slug, (entry) => memberSegments.get(entry.id) ?? entry.id)
-      .map((entry) => ({ ...entry, title: entry.name }));
+    const memberRelated = relatedRowFor(
+      pageConfig.detailPage as DetailPageConfig | undefined,
+      () => teamMembers.map((m) => ({ ...m, title: m.name })),
+      member,
+      slug,
+      (entry) => memberSegments.get(entry.id) ?? entry.id,
+      withoutSeedCopyItems,
+    );
 
     // B1.1 (docs/projects/isr-and-social-pass/plan.md): the per-member TikTok
     // arm is DELETED, not narrowed. It read every published TikTok integration
@@ -604,7 +612,7 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
             cta={pageConfig.cta as RendererPageCtaConfig | undefined}
             detailPage={pageConfig.detailPage as DetailPageConfig | undefined}
             // Cast: a member is the renderer's content item at runtime (id, title, image).
-            relatedItems={memberRelated as unknown as ContentItem[]}
+            relatedItems={memberRelated as unknown as ContentItem[] | undefined}
           />
         </RichTextImages>
         <Footer />
@@ -745,11 +753,15 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
       "cta",
     ]);
     const providerType = paymentsProvider ?? "stripe";
-    const productRelated = detailRelatedItems(
-      (productRead?.products ?? []).map((p) => productToContentItem(p, providerType)),
+    // Review B1: built only when the page draws the row; the shop's list is
+    // mapped only then, limited and trimmed before it crosses to the browser.
+    const productRelated = relatedRowFor(
+      pageConfig.detailPage as DetailPageConfig | undefined,
+      () => (productRead?.products ?? []).map((p) => productToContentItem(p, providerType)),
       { id: String(product._id ?? "") },
       slug,
       (entry) => entry.id,
+      withoutSeedCopyItems,
     );
     // The runtime `detailPage` may carry v0.4.0 fields (sections, heroVariant,
     // etc.) the Templates `PageConfig` type doesn't declare — view it through
@@ -780,7 +792,7 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
             detailPage={rendererDetailPage}
             cta={pageConfig.cta as RendererPageCtaConfig | undefined}
             storefrontConfig={resolveStorefrontSectionConfig(pageConfig)}
-            relatedItems={productRelated}
+            relatedItems={productRelated as unknown as ContentItem[] | undefined}
           />
         </RichTextImages>
         {detailSupplemental.length > 0 && (
@@ -975,7 +987,7 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
             productSource={effectiveItem.raw as Record<string, unknown> | undefined}
             collectionItems={unscopedItems}
             // F771 A3: the related row, from the list as this page scopes it.
-            relatedItems={detailRelatedItems(scopedItems, effectiveItem, slug, (entry) => itemSegment(entry, itemKeyField))}
+            relatedItems={relatedRowFor(scopedDetailPage as DetailPageConfig | undefined, () => scopedItems, effectiveItem, slug, (entry) => itemSegment(entry, itemKeyField), withoutSeedCopyItems) as unknown as ContentItem[] | undefined}
             // V7 F-D1: the product's own outbound link (a tile's Order link) and
             // card facts, under the buy box, as on every other item page.
             // Decided HERE, on the server: the renderer is a client component,
@@ -1022,7 +1034,7 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
               detailPage: scopedDetailPage as DetailPageConfig | undefined,
               context: contextRaw,
               // F771 A3: the related row, from the list as this page scopes it.
-              relatedItems: detailRelatedItems(scopedItems, effectiveItem, slug, (entry) => itemSegment(entry, itemKeyField)),
+              relatedItems: relatedRowFor(scopedDetailPage as DetailPageConfig | undefined, () => scopedItems, effectiveItem, slug, (entry) => itemSegment(entry, itemKeyField), withoutSeedCopyItems) as unknown as ContentItem[] | undefined,
             },
             summary: resolveItemSummary({
               page: pageConfig,
@@ -1120,8 +1132,9 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
     // href OVERRIDDEN to the item's own detail page so the shelf never
     // follows the item-authored order link. Sibling collections rarely carry
     // a category field, so their whole pool matches (e.g. "More Cakes").
-    // F771 A3: the one related rule every arm uses (`detailRelatedItems`).
-    const relatedItems = detailRelatedItems(pool, item, slug, (it) => itemSegment(it, menuItemKeyField));
+    // F771 A3 (review B1): the one related rule every arm uses, built only when
+    // this page draws the row, limited and trimmed on the server.
+    const relatedItems = relatedRowFor(pageConfig.detailPage as DetailPageConfig | undefined, () => pool, item, slug, (it) => itemSegment(it, menuItemKeyField), withoutSeedCopyItems) as unknown as ContentItem[] | undefined;
 
     const cleanDesc = seedFreeText(item.description, 500);
     const itemJsonLd = buildDetailJsonLd({
