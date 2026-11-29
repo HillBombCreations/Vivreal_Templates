@@ -620,9 +620,10 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
                             ) : null}
                           </div>
 
+                          {/* F813: 44 by 44 (PH-5), was 32. */}
                           <button
                             type="button"
-                            className="h-8 w-8 cursor-pointer rounded-xl border border-black/10 bg-white hover:bg-black/5"
+                            className="h-11 w-11 shrink-0 cursor-pointer rounded-xl border border-black/10 bg-white hover:bg-black/5"
                             onClick={() => setQty(item.id, 0)}
                             aria-label="Remove item"
                           >
@@ -851,7 +852,8 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
                       setCart(withoutUnavailableLines(cart || {}, unavailable.priceIds).cart);
                       setUnavailable(null);
                     }}
-                    className="h-8 shrink-0 cursor-pointer rounded-lg border border-black/10 bg-white px-3 text-xs font-semibold hover:bg-black/5"
+                    // F813: 44 px tall (PH-5), was 32.
+                    className="h-11 shrink-0 cursor-pointer rounded-lg border border-black/10 bg-white px-3 text-xs font-semibold hover:bg-black/5"
                   >
                     {REMOVE_UNAVAILABLE_LABEL}
                   </button>
