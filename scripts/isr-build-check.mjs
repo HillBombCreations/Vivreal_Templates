@@ -74,6 +74,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { hydrationErrors, readConsole } from './browser-console.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { passesWithoutScripts, readWithoutScripts } from './no-script-read.mjs';
@@ -208,8 +209,21 @@ export function fixtureSiteDetails(state = {}, { preview = false } = {}) {
       { slug: 'events', name: 'Events', format: 'schedule', blocks: [block('e1', 'section-header', { labels: { title: 'Events' } })] },
       {
         slug: 'faq', name: 'FAQ', format: 'lookup',
-        blocks: [block('f1', 'collection', { bindings: [{ collectionId: POSTS, role: 'primary', sectionConfig: { queryFields: ['title'] } }] })],
+        // F648 T-5: the search page's own field, so the check can see it kept.
+        // The help kit's shape (the engine's own held-search fixture): a hero block drawing
+        // `page.hero`, and the results as a bound link-cards layout.
+        hero: { title: 'FAQ', variant: 'search-lede', search: { action: '/faq' } },
+        blocks: [{ id: 'f0', order: -1, enabled: true, type: { kind: 'home-section', dispatchId: 'hero' }, config: {} }, { id: 'f1', order: 0, enabled: true, type: { kind: 'layout', dispatchId: 'link-cards' }, config: { role: 'primary', bindings: [{ collectionId: POSTS, displayAs: 'link-cards', role: 'primary', sectionConfig: { queryFields: ['title'] } }] } }],
       },
+      // F648 T-5: stored at build as an ordinary page, re-typed to a search page
+      // after it (`state.helpLookup`), as a version revert or a re-add would.
+      state.helpLookup
+        ? {
+            slug: 'help', name: 'Help', format: 'lookup',
+            hero: { title: 'Help', variant: 'search-lede', search: { action: '/help' } },
+            blocks: [{ id: 'hl0h', order: -1, enabled: true, type: { kind: 'home-section', dispatchId: 'hero' }, config: {} }, { id: 'hl1', order: 0, enabled: true, type: { kind: 'layout', dispatchId: 'link-cards' }, config: { role: 'primary', bindings: [{ collectionId: POSTS, displayAs: 'link-cards', role: 'primary', sectionConfig: { queryFields: ['title'] } }] } }],
+          }
+        : { slug: 'help', name: 'Help', format: 'about', blocks: [block('hl0', 'section-header', { labels: { title: 'Help desk' } })] },
       {
         slug: 'links', name: 'Links', format: 'links',
         blocks: [
@@ -527,6 +541,50 @@ export function checkAfterFlipControls(after, shopRead, { gateOn }) {
   if (gateOn && !held) failures.push(`${first.path} after the flip offers a search box the server will not apply (F648)`);
   if (!gateOn && held) failures.push(`${first.path} after the flip, gate off, lost its search box (a request render reads the query)`);
   if (!shopRead || !(shopRead.body ?? '').includes(SHOP_SEARCH_MARK)) failures.push('/shop holds no search box, so the F648 check cannot see the mark');
+  return failures;
+}
+
+/** The search page's own field, as the engine draws it (F648 T-5). */
+export const SEARCH_FIELD_MARK = 'data-search-lede-field';
+
+/**
+ * F648 T-5's build leg (review pass 1 B2): `/help`, stored at build as an
+ * ordinary page and re-typed to a search page after it. Gate ON (a runtime
+ * regeneration cannot read the query) its first after-flip read that shows the
+ * list (`STOREFRONT_TEXT`, the index) holds NO search field; in the same run
+ * `/faq?q=loaf` (a request render) holds the field with `value="loaf"`, so the
+ * mark is visible to the check. Gate OFF `/help` is a request render and keeps
+ * its field.
+ */
+export function checkRetypedSearchPage(after, faqRead, { gateOn }) {
+  const failures = [];
+  const first = after.find((r) => r.status === 200 && (r.body ?? '').includes(STOREFRONT_TEXT));
+  if (!first) return ['/help never showed the search results after it was re-typed to a search page'];
+  const held = !(first.body ?? '').includes(SEARCH_FIELD_MARK);
+  if (gateOn && !held) failures.push(`${first.path} after the re-type offers a search field the server will not apply (F648 T-5)`);
+  if (!gateOn && held) failures.push(`${first.path} after the re-type, gate off, lost its search field (a request render reads the query)`);
+  const faq = faqRead?.body ?? '';
+  if (!faq.includes(SEARCH_FIELD_MARK) || !/value="loaf"/.test(faq)) failures.push('/faq?q=loaf holds no search field prefilled with loaf, so the T-5 check cannot see the mark');
+  return failures;
+}
+
+/**
+ * F648 T-4 (review pass 1 B2): the held pages, in a real browser at 390 and
+ * 1440, log no hydration error, and the planted mismatch in the same run DOES
+ * log one (else the reader is blind). `results` from `readConsole`; the
+ * control is the one with `control: true`.
+ */
+export function checkHydration(results) {
+  const failures = [];
+  const control = results.find((r) => r.control);
+  if (!control) failures.push('T-4 ran no planted control');
+  else if (!control.planted) failures.push('T-4 could not plant its mismatch (the word was not in the page)');
+  else if (hydrationErrors(control.lines).length === 0) failures.push('T-4 is blind: the planted mismatch logged no hydration error');
+  for (const r of results.filter((x) => !x.control)) {
+    if (!r.loaded) failures.push(`T-4: ${r.url} at ${r.width} never finished loading`);
+    const errors = hydrationErrors(r.lines);
+    if (errors.length) failures.push(`T-4: ${r.url} at ${r.width} logged a hydration error: ${errors[0].slice(0, 160)}`);
+  }
   return failures;
 }
 
@@ -1024,6 +1082,34 @@ async function main() {
         failures.push(...checkAfterFlip(flip, after));
         failures.push(...checkAfterFlipNoScript(after));
         failures.push(...checkAfterFlipControls(after, reads.find((r) => r.path === '/shop')?.second, { gateOn }));
+
+        // F648 T-5 build leg: /help, stored at build, is re-typed to a search page.
+        state.helpLookup = true;
+        await postSigned('/api/revalidate', { id: 'evt-help', event: 'site.updated', timestamp: new Date().toISOString(), data: { siteId: SITE_ID, slug: 'help' } });
+        const helpAfter = [];
+        for (let i = 0; i < 8; i += 1) {
+          const r = await get('/help?q=loaf');
+          helpAfter.push({ path: '/help?q=loaf', status: r.status, body: r.body });
+          console.log(`  after re-type: ${String(r.status).padEnd(4)} ${(r.headers['x-nextjs-cache'] ?? '-').toString().padEnd(6)} ${r.body.includes(SEARCH_FIELD_MARK) ? (/value="loaf"/.test(r.body) ? 'field(loaf)' : 'field(empty)') : 'no field   '} /help?q=loaf`);
+          if (r.status === 200 && r.body.includes(STOREFRONT_TEXT)) break;
+          await new Promise((res) => setTimeout(res, 1000));
+        }
+        const faqRead = await get('/faq?q=loaf');
+        failures.push(...checkRetypedSearchPage(helpAfter, faqRead, { gateOn }));
+
+        // F648 T-4: the held pages hydrate clean in a real browser; a planted mismatch is caught.
+        try {
+          const base = `http://127.0.0.1:${APP_PORT}`;
+          const visits = [];
+          for (const width of [390, 1440]) for (const p of ['/about', '/help?q=loaf']) visits.push({ url: base + p, width, height: width < 768 ? 844 : 900 });
+          const control = { url: `${base}/about`, width: 390, height: 844, plant: 'Fixture Bakery' };
+          const results = await readConsole([...visits, control]);
+          results[results.length - 1].control = true;
+          for (const r of results) console.log(`  hydration: ${r.control ? 'control' : 'page   '} ${String(r.width).padEnd(5)} ${hydrationErrors(r.lines).length} error(s) ${r.url.replace(base, '')}`);
+          failures.push(...checkHydration(results));
+        } catch (err) {
+          failures.push(`T-4 could not run: ${err?.message ?? err}`);
+        }
 
         if (!gateOn) {
           // F41 f, gate unset (RW-4 P1, I1): home is a KNOWN reader, so it
