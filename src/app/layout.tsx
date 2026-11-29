@@ -45,6 +45,8 @@ import { resolveBannerPrivacyHref } from '@/components/SiteConsent/bannerPolicy'
 import { isVivrealOwnSite } from '@/lib/vivrealApex';
 import EmailPopup from '@/components/HomeSections/EmailPopup';
 import { getHiddenPaths } from '@/lib/seo/getSeedOnlyPaths';
+import SocialMarksReady from '@/components/SocialMarksReady';
+import { siteSocialPlatforms } from '@/lib/socialMarkPlatforms';
 import { resolvePrivacyPolicyHref } from '@/lib/pages/policyPage';
 import { customerConsentTags } from '@/lib/adsTag';
 import { draftMode } from 'next/headers';
@@ -281,6 +283,10 @@ const RootLayout = async ({ children }: { children: ReactNode }) => {
             }
         >
             <Providers siteData={siteData} vivrealOwnSite={vivrealOwnSite}>
+              {/* F649: this site's social brand marks are loaded before the chrome
+                  renders, in the chrome's own module graph, so a reader with no
+                  scripts gets each mark drawn (see the component). */}
+              <SocialMarksReady platforms={siteSocialPlatforms(siteData)}>
                 {isDraft && <PreviewLinkNonce />}
                 {/*
                   Route-transition feedback. Any page this site's content
@@ -421,6 +427,7 @@ const RootLayout = async ({ children }: { children: ReactNode }) => {
                     analytics={siteData.analytics}
                     privacyHref={resolveBannerPrivacyHref(privacyHref, vivrealOwnSite)}
                 />
+              </SocialMarksReady>
             </Providers>
         </body>
     </html>
