@@ -17,6 +17,9 @@ import { enforceDynamicUnlessIsr } from "@/lib/renderGate";
 import { homeMetaText, readBusinessFacts } from "@/lib/seo/pageMetaText";
 import type { PageWithBlocks } from "@hillbombcreations/site-renderer/bindings";
 import { reportDisplayMismatches } from "@/lib/reportDisplayMismatch";
+import { homeComposeInput } from "@/lib/composition/homeShop";
+import { liveProductsOverrides } from "@/components/PageTemplates/liveProductsOverrides";
+import { parseProductQuery } from "@/lib/composition/productQuery";
 
 // ISR migration Phase 3. `revalidate` must be a literal — Next 16 parses it
 // out of this file's source and hard-fails the build on any expression, so
@@ -84,7 +87,10 @@ async function Resolved() {
       {/* H177: the resolver wraps the COMPOSED BODY only. Navbar and Footer are
           Templates chrome and carry no CMS rich text, so widening the boundary
           would buy nothing and put a client component above the whole page. */}
-      <RichTextImages map={richTextImageUrls}>{composePage(input)}</RichTextImages>
+      {/* F784: a shop on Home gets the live shop (working Add, no search, sort or filters); no shop, the same input. */}
+      <RichTextImages map={richTextImageUrls}>
+        {composePage(homeComposeInput(input, homePageConfig, () => liveProductsOverrides(parseProductQuery({}), { holdShopControls: true })))}
+      </RichTextImages>
       <Footer />
       {/* F33: Event markup for the dated rows this body draws, from the same input. LAST, so no sibling above moves and every useId the page draws stays the same. */}
       <JsonLd schema={pageListingEventsJsonLd(siteData, input, "/")} />
