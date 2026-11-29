@@ -37,7 +37,8 @@ test("T-784-1 ALLOW: a home page with a shop composes with the live shop overrid
   const out = homeComposeInput(input, shopHome, () => overrides);
   assert.deepEqual(out.options, { isHome: true, components: overrides });
   // The route builds them as F648's factory with the hold on and the empty query.
-  assert.match(HOME_ROUTE, /composePage\(homeComposeInput\(input, homePageConfig, \(\) => liveProductsOverrides\(parseProductQuery\(\{\}\), \{ holdShopControls: true \}\)\)\)/);
+  assert.match(HOME_ROUTE, /const composeInput = homeComposeInput\(input, homePageConfig, \(\) => liveProductsOverrides\(parseProductQuery\(\{\}\), \{ holdShopControls: true \}\)\);/);
+  assert.match(HOME_ROUTE, /composePage\(composeInput\)/);
 });
 
 test("T-784-1 REFUSE: a home page with no shop gets the same input back, options untouched", async () => {

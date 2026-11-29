@@ -71,6 +71,10 @@ async function Resolved() {
   // passes no prop at all. See src/components/Navigation/darkRenderedHero.ts.
   const renderedHero = darkRenderedHero(siteData.chrome, input, renderedHeroFor);
 
+  // F784: a shop on Home gets the live shop (working Add, no search, sort or
+  // filters); with no shop this is the same input object, byte for byte.
+  const composeInput = homeComposeInput(input, homePageConfig, () => liveProductsOverrides(parseProductQuery({}), { holdShopControls: true }));
+
   // CC9: the email-subscribe popup moved to the shared layout (app/layout.tsx)
   // so it can target any route. The EmailPopup wrapper self-gates — absent
   // config it stays home-only + on-iff-subscribers-collection (legacy), so this
@@ -87,13 +91,10 @@ async function Resolved() {
       {/* H177: the resolver wraps the COMPOSED BODY only. Navbar and Footer are
           Templates chrome and carry no CMS rich text, so widening the boundary
           would buy nothing and put a client component above the whole page. */}
-      {/* F784: a shop on Home gets the live shop (working Add, no search, sort or filters); no shop, the same input. */}
-      <RichTextImages map={richTextImageUrls}>
-        {composePage(homeComposeInput(input, homePageConfig, () => liveProductsOverrides(parseProductQuery({}), { holdShopControls: true })))}
-      </RichTextImages>
+      <RichTextImages map={richTextImageUrls}>{composePage(composeInput)}</RichTextImages>
       <Footer />
       {/* F33: Event markup for the dated rows this body draws, from the same input. LAST, so no sibling above moves and every useId the page draws stays the same. */}
-      <JsonLd schema={pageListingEventsJsonLd(siteData, input, "/")} />
+      <JsonLd schema={pageListingEventsJsonLd(siteData, composeInput, "/")} />
     </>
   );
 }

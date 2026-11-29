@@ -53,7 +53,9 @@ test('[TP-11 ALLOW] no base path: exactly today\'s gate', () => {
 
 test('[TP-11 REFUSE] under a base path the cart never mounts, even with product pages', () => {
   const providers = source('../components/Providers/index.tsx');
-  assert.match(providers, /const hasProducts = siteMountsCart\(SITE_BASE_PATH, pages as CartGatePage\[\]\);/);
+  // F784: the gate's pages come from cartGatePages (Home included).
+  assert.match(providers, /const pages = cartGatePages\(siteData\);/);
+  assert.match(providers, /const hasProducts = siteMountsCart\(SITE_BASE_PATH, pages\);/);
   assert.match(providers, /\{hasProducts \? \(\s*<CartProvider>/);
   assert.equal(siteMountsCart('/help', SHOP_PAGES), false);
 });

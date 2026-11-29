@@ -272,7 +272,7 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
 
 test('SOURCE: each composed render site gives eventRows the exact input it gives composePage', () => {
   const sites: Array<[string, RegExp, RegExp]> = [
-    [path.join('app', 'page.tsx'), /composePage\(input\)/, /pageListingEventsJsonLd\(siteData, input, "\/"\)/],
+    [path.join('app', 'page.tsx'), /composePage\(composeInput\)/, /pageListingEventsJsonLd\(siteData, composeInput, "\/"\)/],
     [path.join('app', '[slug]', 'page.tsx'), /composePage\(composeInput\)/, /pageListingEventsJsonLd\(siteData, composeInput, `\/\$\{composedPage\.slug \?\? ""\}`\)/],
     [path.join('lib', 'renderComposedPage.tsx'), /composePage\(composeInput\)/, /pageListingEventsJsonLd\(siteData, composeInput, `\/\$\{composedPage\.slug \?\? ''\}`\)/],
   ];
