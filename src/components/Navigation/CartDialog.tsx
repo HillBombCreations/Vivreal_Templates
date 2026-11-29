@@ -57,13 +57,11 @@ import {
 import { applyShortStock, atLineCap, clampCartToStock, linesCounted, nextLineQuantity, REMOVE_UNAVAILABLE_LABEL, stockAdjustedMessage, withoutRefusedLine, withoutUnavailableLines } from "@/lib/cartStock";
 import { shipsOrders } from "@/lib/shipping";
 import { couponPreviewDiscount, COUPON_NO_EFFECT_COPY } from "@/lib/couponPreview";
+import { cartMoney } from "@/lib/cartPrice";
 import { cartLinesKey, revalidateStoredPromoCode, PROMO_CODE_DROPPED_COPY } from "@/lib/promoCodeRestore";
 
-const currency = (n: number) =>
-  new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-  }).format(n || 0);
+// F769: the cart's one money format, shared with the "Added to your cart" card.
+const currency = cartMoney;
 
 /**
  * Map a VR_Client_API validation `reason` to the §5.5 customer-facing copy.

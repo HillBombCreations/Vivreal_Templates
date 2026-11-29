@@ -80,3 +80,13 @@ export function cartLineTotal(item: PricedLine | null | undefined): number {
 export function cartSubtotal(items: ReadonlyArray<PricedLine>): number {
   return items.reduce((acc, item) => acc + cartLineTotal(item), 0);
 }
+
+/**
+ * The cart's one money format (US dollars, two places). The cart panel and the
+ * "Added to your cart" card both draw amounts through this, so the card can
+ * never show an amount in a different shape from the cart line it opens
+ * (F769, release D).
+ */
+export function cartMoney(n: number): string {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n || 0);
+}

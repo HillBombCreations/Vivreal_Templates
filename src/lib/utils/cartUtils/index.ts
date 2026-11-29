@@ -10,6 +10,7 @@ import { bagLineStock, capQuantity, isOptionStock, isSharedStock, sharedAllowanc
 import { CHECKOUT_NO_LONGER_AVAILABLE, CHECKOUT_OUT_OF_STOCK, CHECKOUT_SHOP_RULE, type ShortStockLine } from "../../checkoutRequest.ts";
 import { readDeliveryQuote, type CheckoutExtras, type DeliveryQuote } from "../../cart/cartSettings.ts";
 import { sitePath } from "../../sitePath.ts";
+import { cartMoney, parseCartPrice } from "../../cartPrice.ts";
 
 interface AddToCartProps {
   product: Product;
@@ -176,6 +177,30 @@ export class CheckoutCouponError extends Error {
  */
 function lineStock(product: Product, priceID: string, option: string): number | undefined | null {
   return bagLineStock(product, priceID, option);
+}
+
+/**
+ * F769 and F771 (release D, VP-03 W-769-1..3, W-771-3..5, settled by S-2):
+ * the "Added to your cart" card's words, one shopping word ("cart") on every
+ * site (DS24-OQ). Both layouts of the card read these.
+ */
+export const ADDED_CARD_HEADING = "Added to your cart";
+export const ADDED_CARD_HINT = "You can change your cart before checkout.";
+export function viewCartLabel(count: number): string {
+  return `View cart (${count})`;
+}
+
+/**
+ * F769: the card's quantity line. The price is the stored DISPLAY text ("$1,440.00",
+ * or a map resolved by option before it gets here), read by the cart's own parser
+ * and drawn in the cart's own money format, so it always equals the cart line for
+ * the same item (`linePrice(item, null).unit`). A price with no number in it
+ * ("Ask for price") draws the quantity alone: never "$0.00", which reads as free.
+ */
+export function addedCardLine(quantity: number, rawPrice: unknown, unit?: string): string {
+  const head = `${quantity}${unit ? ` ${unit}` : ""}`;
+  const amount = parseCartPrice(rawPrice);
+  return amount === undefined ? head : `${head} × ${cartMoney(amount)}`;
 }
 
 /** Shown when Add to cart refuses because the chosen size has none left. */

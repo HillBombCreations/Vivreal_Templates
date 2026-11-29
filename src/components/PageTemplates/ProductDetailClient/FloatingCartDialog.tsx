@@ -5,7 +5,7 @@ import { CheckCircle2, X, Loader2 } from "lucide-react";
 import { useCartContext } from "@/contexts/CartContext";
 import { useSiteData } from "@/contexts/SiteDataContext";
 import { getSafeFieldValue, resolveVariantableString } from "@/lib/utils/variantUtils";
-import { CheckoutShopRuleError, fetchCartQuote, handleCheckout } from "@/lib/utils/cartUtils";
+import { ADDED_CARD_HEADING, ADDED_CARD_HINT, addedCardLine, CheckoutShopRuleError, fetchCartQuote, handleCheckout, viewCartLabel } from "@/lib/utils/cartUtils";
 import { quoteAsksQuestion } from "@/lib/cart/cartAsks";
 import type { FloatingCartDialogProps } from "@/types/Cart";
 import { shipsOrders } from "@/lib/shipping";
@@ -35,11 +35,9 @@ export default function FloatingCartDialog({
     return variant && variant !== "default" ? `${base} (${variant})` : base;
   }, [product, variant]);
 
-  const safePrice = useMemo(() => {
-    const raw = getSafeFieldValue(product, "price", variant);
-    const n = Number(raw);
-    return Number.isFinite(n) ? n : 0;
-  }, [product, variant]);
+  // F769: the stored price is display text ("$1,440.00"); addedCardLine reads it
+  // with the cart's own parser and money format, never a bare Number().
+  const rawPrice = useMemo(() => getSafeFieldValue(product, "price", variant), [product, variant]);
 
   const safeImg = useMemo(() => {
     if (!product) return siteLogo;
@@ -119,7 +117,7 @@ export default function FloatingCartDialog({
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="h-5 w-5 text-green-500" />
-                <div className="text-sm font-semibold">Added to bag</div>
+                <div className="text-sm font-semibold">{ADDED_CARD_HEADING}</div>
               </div>
               <button
                 type="button"
@@ -147,7 +145,7 @@ export default function FloatingCartDialog({
                     {safeName}
                   </div>
                   <div className="mt-0.5 text-xs text-black/60">
-                    {quantity}{safeUnit ? ` ${safeUnit}` : ""} &times; ${safePrice.toFixed(2)}
+                    {addedCardLine(quantity, rawPrice, safeUnit)}
                   </div>
                 </div>
               </div>
@@ -160,7 +158,7 @@ export default function FloatingCartDialog({
                 disabled={disableButtons}
                 className="h-10 rounded-xl cursor-pointer border border-black/10 bg-white text-sm font-semibold shadow-sm transition disabled:opacity-60"
               >
-                View bag ({cartCount})
+                {viewCartLabel(cartCount)}
               </button>
               <button
                 type="button"
@@ -193,7 +191,7 @@ export default function FloatingCartDialog({
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-5 w-5 text-green-500" />
-              <div className="text-sm font-semibold">Added to bag</div>
+              <div className="text-sm font-semibold">{ADDED_CARD_HEADING}</div>
             </div>
             <button
               type="button"
@@ -219,7 +217,7 @@ export default function FloatingCartDialog({
                   {safeName}
                 </div>
                 <div className="mt-0.5 text-xs text-black/60">
-                  {quantity} &times; ${safePrice.toFixed(2)}
+                  {addedCardLine(quantity, rawPrice)}
                 </div>
               </div>
             </div>
@@ -232,7 +230,7 @@ export default function FloatingCartDialog({
               disabled={disableButtons}
               className="h-11 rounded-xl cursor-pointer border border-black/10 bg-white text-sm font-semibold shadow-sm transition disabled:opacity-60"
             >
-              View bag ({cartCount})
+              {viewCartLabel(cartCount)}
             </button>
             <button
               type="button"
@@ -253,7 +251,7 @@ export default function FloatingCartDialog({
           </div>
 
           <div className="mt-2 text-[11px] text-black/50">
-            You can edit items in your bag before checkout.
+            {ADDED_CARD_HINT}
           </div>
         </div>
       </div>
