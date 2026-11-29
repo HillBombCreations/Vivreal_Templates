@@ -396,8 +396,14 @@ from this same `stable` branch. vivreal-hq
   from `src/lib/sitePath.ts`, never from `process.env` at run time.
 - **What Next prefixes itself:** `Link`, `router.push`/`replace`,
   `redirect()`/`permanentRedirect()`, `headers()`, `rewrites()` sources and
-  destinations, `/_next` assets, file-convention icons. Do not wrap these
+  destinations, `/_next` assets. Do not wrap these
   (`withSitePath` is not idempotent: `/help/x` becomes `/help/help/x`).
+- **Icons are the exception (F582, release D).** Next 16.4.5's Turbopack build
+  writes the file-convention icon links (`/icon`, `/apple-icon`) WITHOUT the
+  base path. On a base path build `buildRootMetadata` emits an explicit
+  `icons` entry, `sitePath('/icon')` and `sitePath('/apple-icon')` with the
+  routes' type and sizes (`basePathIcons`, `src/lib/seo/rootMetadata.ts`),
+  which replaces both convention links; every other site keeps no `icons` key.
 - **What `sitePath(url)` must wrap:** every `fetch` to this app's own routes,
   every hand-built `Location`, middleware's redirects (`new URL(sitePath(t),
   request.url)`), the beacon's page path. `usePathname()` and middleware's

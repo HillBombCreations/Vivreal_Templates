@@ -8,6 +8,28 @@ import { isDemoSite } from './demoSafety.ts';
 import { isDegradedSiteData } from '../api/siteData/degraded.ts';
 import { resolveSitePublicBase } from '../og/siteOrigin.ts';
 import { resolveServableFavicon } from './faviconGuard.ts';
+import { SITE_BASE_PATH } from '../sitePath.ts';
+import { withSitePath } from '@hillbombcreations/site-renderer/bindings';
+
+/**
+ * F582 (release D; R-C5, reads-sweep-2026-11-26.md section 3): a site served
+ * under a base path (the help centre, `/help`) links its icons under that path.
+ * Next 16.4.5's Turbopack build writes the convention icon links (`/icon`,
+ * `/apple-icon`) WITHOUT the base path, so the help head linked the root app's
+ * icons. An explicit metadata `icons` entry replaces both convention links
+ * (`resolve-metadata.js`: convention icons only `if (!resolvedMetadata.icons)`),
+ * and its href is written as given, so the base path appears once. With no base
+ * path this is `undefined`: every other site keeps no `icons` key and Next's
+ * convention links, byte for byte. The type and sizes are the routes' own
+ * (`src/app/icon.tsx` 32 by 32, `src/app/apple-icon.tsx` 180 by 180, PNG).
+ */
+export function basePathIcons(basePath: string): Metadata['icons'] | undefined {
+  if (!basePath) return undefined;
+  return {
+    icon: [{ url: withSitePath(basePath, '/icon'), type: 'image/png', sizes: '32x32' }],
+    apple: [{ url: withSitePath(basePath, '/apple-icon'), type: 'image/png', sizes: '180x180' }],
+  };
+}
 
 /**
  * Discovery batch 3.7: the code from Google Search Console's "HTML tag" choice,
@@ -58,7 +80,7 @@ export function googleVerificationMetadata(code: unknown): Pick<Metadata, 'verif
  * home page; Next escapes the attribute). No code, or a malformed one, adds no
  * key, byte-identical to before.
  */
-export function buildRootMetadata(siteData: SiteData): Metadata {
+export function buildRootMetadata(siteData: SiteData, basePath: string = SITE_BASE_PATH): Metadata {
   // F270 (TP-5): with a base path, `metadataBase` carries it, and Next joins
   // its pathname onto every relative metadata URL (resolve-url.js).
   const origin = resolveSitePublicBase(siteData, { surface: 'deployed' });
@@ -88,9 +110,13 @@ export function buildRootMetadata(siteData: SiteData): Metadata {
   }
   const demo = isDemoSite(siteData);
   const favicon = resolveServableFavicon(siteData.favicon);
+  // F582: a stored favicon wins as before; a base-path site with none links its
+  // own convention routes under its path.
+  const pathIcons = favicon ? undefined : basePathIcons(basePath);
   return {
     ...(origin && { metadataBase: new URL(origin) }),
     ...(favicon && { icons: { icon: favicon } }),
+    ...(pathIcons && { icons: pathIcons }),
     ...(demo && { robots: { index: false, follow: false } }),
     ...googleVerificationMetadata(siteData.googleSiteVerification),
   };
