@@ -25,6 +25,7 @@
 import type { SiteRedirect } from '@/lib/redirects';
 import type { SiteData } from '@/types/SiteData';
 import { fetchWithReconnect } from './api/fetchWithReconnect.ts';
+import { INTERNAL_METER_HEADER, internalTokenForRequest, readInternalMeterConfig } from './api/internalTokenCore.ts';
 import { toOriginSource } from './api/siteData/originSource.ts';
 import { startAwakeTimeout } from './awakeTimeout.ts';
 import { resolveSiteOrigin } from './og/siteOrigin.ts';
@@ -463,10 +464,24 @@ async function fetchSiteMap(controller: AbortController): Promise<EdgeSiteMap | 
   try {
     // A pooled socket that died while the process was frozen fails fast;
     // `fetchWithReconnect` tries a fresh connection inside the same budget.
+    // P3-F1 (release D; research-signup-drop-and-api-nags.md P3-F1): this
+    // refresh is our own read of the site record, not a visitor's, so it carries
+    // the same `x-vivreal-internal` render token the page renders send (the Web
+    // Crypto core; never the server-only `internalToken.ts`). Without it the
+    // fleet cache probe's two runs an hour were metered as each owner's billable
+    // API calls. No key on the app, or a mint that fails: no header, metered as
+    // before; the read itself is never held back for it.
+    const path = `/tenant/siteDetails?siteId=${encodeURIComponent(siteId)}`;
+    let internal: string | null = null;
+    try {
+      internal = await internalTokenForRequest(readInternalMeterConfig(process.env), path, 'GET', Date.now());
+    } catch {
+      internal = null;
+    }
     const res = await fetchWithReconnect(
-      `${CLIENT_API_URL}/tenant/siteDetails?siteId=${encodeURIComponent(siteId)}`,
+      `${CLIENT_API_URL}${path}`,
       {
-        headers: { Authorization: apiKey },
+        headers: { Authorization: apiKey, ...(internal ? { [INTERNAL_METER_HEADER]: internal } : {}) },
         signal: controller.signal,
         cache: 'no-store',
       },
