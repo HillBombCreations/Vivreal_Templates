@@ -138,13 +138,13 @@ const nextConfig: NextConfig = {
   // bind every *.vivreal.io host, which this app does not own. A browser
   // ignores the header over plain HTTP, so local dev is unaffected.
   //
-  // F173 (release A T-2, SW-A21): the allowed-sites script policy, report-only,
-  // on the same every-route entry. Its report endpoint is built from the DSN
+  // F173 (release A T-2, SW-A21): the allowed-sites script policy, on the same
+  // every-route entry (blocking by default since release D, F707; below). Its report endpoint is built from the DSN
   // when the build evaluates this, and no DSN means no header
   // (src/lib/scriptPolicy.ts). SEC-1 F455: the build's SITE_ID picks the value.
   // Vivreal's own two sites (vivreal.io, help.vivreal.io) get the stronger
   // SEC-W2, with a narrowed Google tag source and a connect-src; every other
-  // site keeps SW-A21 byte for byte. Both stay report-only.
+  // site keeps SW-A21 byte for byte. Both watch or block by the switch below.
   //
   // F608 (release C, SW-C8): the frame rule (`frame-ancestors 'self'`, in the
   // enforced policy header, alone while the script policy watches), plus
@@ -152,10 +152,10 @@ const nextConfig: NextConfig = {
   // with or without a DSN (src/lib/securityHeaders.ts).
   //
   // PRL-RA11 (release C, SW-C8 SP-1 to SP-3): the app's VIVREAL_SCRIPT_POLICY
-  // build setting switches the script policy from watching to blocking with no
-  // second deployment. Unset or `report-only`: the headers above, byte for
-  // byte. `enforce`: one Content-Security-Policy holding the script policy and
-  // the frame rule, reports tagged csp-site or csp-own. Any other value throws
+  // build setting switches the script policy between watching and blocking with
+  // no second deployment. `report-only`: the report-only header, watching.
+  // Unset or `enforce` (F707, release D, SV-20): one Content-Security-Policy
+  // holding the script policy and the frame rule, reports tagged csp-site or csp-own. Any other value throws
   // here and fails the build (src/lib/scriptPolicy.ts).
   async headers() {
     return [

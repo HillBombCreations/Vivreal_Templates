@@ -19,10 +19,10 @@ import { cspAdmits, parsePolicy, type CspRequestKind } from './__testing__/cspMa
 
 const PLANTED_DSN = 'https://0123456789abcdef0123456789abcdef@o4500000000000001.ingest.us.sentry.io/4500000000000002';
 const SW_A21_VALUE =
-  "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://*.google-analytics.com https://www.googleadservices.com https://googleads.g.doubleclick.net https://www.clarity.ms https://*.clarity.ms https://plausible.io https://cdn.usefathom.com https://www.instagram.com; object-src 'none'; base-uri 'none'; form-action 'self'; report-uri https://o4500000000000001.ingest.us.sentry.io/api/4500000000000002/security/?sentry_key=0123456789abcdef0123456789abcdef";
+  "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://*.google-analytics.com https://www.googleadservices.com https://googleads.g.doubleclick.net https://www.clarity.ms https://*.clarity.ms https://www.instagram.com; object-src 'none'; base-uri 'none'; form-action 'self'; report-uri https://o4500000000000001.ingest.us.sentry.io/api/4500000000000002/security/?sentry_key=0123456789abcdef0123456789abcdef";
 /** SEC-W2 with the planted DSN, plan-sec-1.md 5.4, byte for byte. */
 const SEC_W2_VALUE =
-  "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com/gtag/js https://*.google-analytics.com https://www.googleadservices.com https://googleads.g.doubleclick.net https://www.clarity.ms https://*.clarity.ms https://plausible.io https://cdn.usefathom.com https://www.instagram.com; connect-src 'self' https://collect.vivreal.io https://domains-api.vivreal.io https://o4500000000000001.ingest.us.sentry.io https://www.googletagmanager.com https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com https://stats.g.doubleclick.net https://www.google.com https://www.googleadservices.com https://googleads.g.doubleclick.net https://pagead2.googlesyndication.com https://ad.doubleclick.net https://adservice.google.com https://*.clarity.ms https://c.bing.com; object-src 'none'; base-uri 'none'; form-action 'self'; report-uri https://o4500000000000001.ingest.us.sentry.io/api/4500000000000002/security/?sentry_key=0123456789abcdef0123456789abcdef";
+  "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com/gtag/js https://*.google-analytics.com https://www.googleadservices.com https://googleads.g.doubleclick.net https://www.clarity.ms https://*.clarity.ms https://www.instagram.com; connect-src 'self' https://collect.vivreal.io https://domains-api.vivreal.io https://o4500000000000001.ingest.us.sentry.io https://www.googletagmanager.com https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com https://stats.g.doubleclick.net https://www.google.com https://www.googleadservices.com https://googleads.g.doubleclick.net https://pagead2.googlesyndication.com https://ad.doubleclick.net https://adservice.google.com https://*.clarity.ms https://c.bing.com; object-src 'none'; base-uri 'none'; form-action 'self'; report-uri https://o4500000000000001.ingest.us.sentry.io/api/4500000000000002/security/?sentry_key=0123456789abcdef0123456789abcdef";
 const HEADER = 'Content-Security-Policy-Report-Only';
 /** SEC-W4, written out here rather than imported, so a changed id in the code is red. */
 const MARKETING_SITE_ID = '6a8d1146a4e1b46a9083e668';
@@ -44,11 +44,16 @@ function setEnv(key: BuildEnvKey, value: string | undefined): void {
  * to `dsn` (or unset) and the build settings in `env`. A setting not given is
  * UNSET for the call, so a `SITE_ID` in the shell running the tests can never
  * turn a customer row into an own-site one. Every value is restored after.
+ *
+ * F707 (release D): unset now BLOCKS, so the value tests that read the watched
+ * header ask for `report-only` when they name no setting; a call that names
+ * `VIVREAL_SCRIPT_POLICY: undefined` explicitly reads the unset (blocking) path.
  */
 async function shippedHeadersWith(dsn: string | undefined, env: BuildEnv = {}): Promise<HeaderRule[]> {
   const prior = BUILD_ENV_KEYS.map((key) => [key, process.env[key]] as const); // a fixed pair per key, restored below
   setEnv('NEXT_PUBLIC_SENTRY_DSN', dsn);
   for (const key of BUILD_ENV_KEYS) if (key !== 'NEXT_PUBLIC_SENTRY_DSN') setEnv(key, env[key]);
+  if (!Object.hasOwn(env, 'VIVREAL_SCRIPT_POLICY')) setEnv('VIVREAL_SCRIPT_POLICY', 'report-only');
   try {
     // The config's shape is checked below rather than trusted.
     const shipped: { default: { headers?: () => unknown } } = await import('../../next.config.ts');
@@ -305,7 +310,8 @@ async function everyRouteHeaders(dsn: string | undefined, env: BuildEnv = {}): P
 const enforcedValues = (headers: Array<{ key: string; value: string }>) =>
   headers.filter((h) => h.key.toLowerCase() === 'content-security-policy').map((h) => h.value);
 
-const WATCHING = [undefined, 'report-only', ' REPORT-ONLY '];
+// F707 (release D, SV-20): unset blocks; report-only watches only when set.
+const WATCHING = ['report-only', ' REPORT-ONLY '];
 const SITES = [
   { name: 'a customer site', siteId: '6a0000000000000000000001', directives: SW_A21_DIRECTIVES, environment: 'csp-site' },
   { name: 'an own site', siteId: MARKETING_SITE_ID, directives: SEC_W2_DIRECTIVES, environment: 'csp-own' },
@@ -325,7 +331,7 @@ for (const site of SITES) {
   });
 
   test(`ALLOW (T-SP-2, F478 2): enforcing, ${site.name} sends one blocking policy with the frame rule and the ${site.environment} tag`, async () => {
-    for (const setting of ['enforce', ' ENFORCE ', 'Enforce']) {
+    for (const setting of ['enforce', ' ENFORCE ', 'Enforce', undefined]) {
       const headers = await everyRouteHeaders(PLANTED_DSN, { SITE_ID: site.siteId, VIVREAL_SCRIPT_POLICY: setting });
       assert.deepEqual(headers, [
         ...BASE,

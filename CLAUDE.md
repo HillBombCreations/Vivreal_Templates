@@ -213,10 +213,12 @@ API_KEY                        # API key for VR_Client_API authorization
 SITE_ID                        # MongoDB site document ID; 'preview' in local/preview (disables SiteBeacon)
                                #   Also picks the script policy at build (src/lib/scriptPolicy.ts): Vivreal's
                                #   own two ids get the stronger SEC-W2 (SEC-1 F455); every other id keeps SW-A21 byte for byte.
-VIVREAL_SCRIPT_POLICY          # Release C PRL-RA11, per app on its `stable` branch: unset or `report-only` = the script policy
-                               #   WATCHES (Content-Security-Policy-Report-Only); `enforce` (any case) = it BLOCKS, in the one
-                               #   Content-Security-Policy beside the frame rule, reports tagged csp-site / csp-own. Any other
-                               #   value FAILS THE BUILD. Flipped by a branch setting write plus a same-commit rebuild (the hq
+VIVREAL_SCRIPT_POLICY          # Release C PRL-RA11, per app on its `stable` branch. Since release D (F707, SV-20): unset or
+                               #   `enforce` (any case) = the script policy BLOCKS, in the one Content-Security-Policy beside
+                               #   the frame rule, reports tagged csp-site / csp-own; `report-only` (any case) = it WATCHES
+                               #   (Content-Security-Policy-Report-Only), only when set. Any other value FAILS THE BUILD. The
+                               #   values are one list, SCRIPT_POLICY_VALUES (F766, SV-28), pinned beside the hq flip tool's
+                               #   and EventHandler's copies. Flipped by a branch setting write plus a same-commit rebuild (the hq
                                #   flip tool), never a deployment. Every route also sends F608's set whatever this says:
                                #   `frame-ancestors 'self'` (enforced), `X-Content-Type-Options: nosniff`,
                                #   `Referrer-Policy: strict-origin-when-cross-origin` (src/lib/securityHeaders.ts).
@@ -350,7 +352,7 @@ cannot tell those two audiences apart, so that case is on you (see `H36`).
 
 ### Analytics — Two Distinct Components
 
-- **`SiteAnalytics`** (server, in `<head>`): emits the customer's OWN third-party tag from `siteData.analytics` `{ provider: 'google_analytics' | 'plausible' | 'fathom', trackingId }`. Provider IDs are validated fail-closed (GA4 id is interpolated into an inline script). Absent config ⇒ renders nothing
+- **`SiteAnalytics`** (server, in `<head>`): emits the customer's OWN third-party tag from `siteData.analytics` `{ provider: 'google_analytics', trackingId }`; a stored `plausible` or `fathom` loads nothing since release D (F532), and the script policy no longer lists their hosts. Provider IDs are validated fail-closed (GA4 id is interpolated into an inline script). Absent config ⇒ renders nothing
 - **A customer site that connected a Google tag asks first** (owner ideas 2026-10-29, `lib/adsTag.ts`). `analytics.consentMode: true` with a valid GA id, or any valid `adsTagId` (`^AW-[0-9]{6,12}$`), turns `<SiteConsent>` on for that site in the renderer's `CONSENT_COPY` words, and then NOTHING Google loads before Accept: the head GA tag is dropped and the controller injects GA and the Ads config on Accept. Vivreal's own pieces (Clarity, `vr_attr`, `cookie_consent_*`) never run there (`ConsentOptions.ownSite`). Ads conversions fire from `recordSiteGoal` only after Accept, only for ticked results, never under GPC. Every other customer site is unchanged
 - **`SiteBeacon`** (client): Vivreal's first-party cookieless page-view beacon → `collect.vivreal.io/e` via `sendBeacon` (keepalive-fetch fallback). Fires only when `SITE_ID` is set and ≠ `'preview'`; every failure is swallowed — analytics must never break the site
 

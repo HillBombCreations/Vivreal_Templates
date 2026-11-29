@@ -19,10 +19,14 @@ import type { AdditionalVendorConfig } from '@/lib/vendorTags';
  * (fail-closed) rather than emitting a malformed/unsafe tag.
  */
 
-type AnalyticsProvider = 'google_analytics' | 'plausible' | 'fathom';
+// F532 (release D, QB-2 (2)): Google Analytics is the one third-party tag a
+// site loads. A stored `plausible` or `fathom` provider loads nothing (the
+// script policy no longer allows their hosts either).
+type AnalyticsProvider = 'google_analytics';
 
 export interface SiteAnalyticsConfig {
-  provider?: AnalyticsProvider;
+  /** A stored `plausible` or `fathom` (older sites) is read and ignored (F532). */
+  provider?: AnalyticsProvider | 'plausible' | 'fathom';
   trackingId?: string;
   /**
    * Consent Mode (G13 / change item C3). When true the GA4 init string emits
@@ -68,12 +72,9 @@ export interface SiteAnalyticsConfig {
   adsConversionEvents?: readonly string[] | null;
 }
 
-// Strict per-provider id shapes. GA4 = `G-XXXX`; Plausible = a bare domain;
-// Fathom = an alphanumeric site id. Anything else is rejected (fail-closed).
+// The GA4 id shape, `G-XXXX`. Anything else is rejected (fail-closed).
 const ID_PATTERN: Record<AnalyticsProvider, RegExp> = {
   google_analytics: /^G-[A-Z0-9]+$/i,
-  plausible: /^[a-z0-9.-]+$/i,
-  fathom: /^[A-Z0-9]+$/i,
 };
 
 export default function SiteAnalytics({
@@ -83,42 +84,19 @@ export default function SiteAnalytics({
 }) {
   const provider = analytics?.provider;
   const id = analytics?.trackingId?.trim();
-  if (!provider || !id) return null;
-  const pattern = ID_PATTERN[provider];
-  if (!pattern || !pattern.test(id)) return null;
+  if (provider !== 'google_analytics' || !id) return null;
+  if (!ID_PATTERN.google_analytics.test(id)) return null;
 
-  if (provider === 'google_analytics') {
-    return (
-      <>
-        <Script
-          src={`https://www.googletagmanager.com/gtag/js?id=${id}`}
-          strategy="afterInteractive"
-        />
-        <Script id="ga-init" strategy="afterInteractive">
-          {buildGaInitScript(id, { consentMode: analytics?.consentMode })}
-        </Script>
-      </>
-    );
-  }
-
-  if (provider === 'plausible') {
-    return (
+  return (
+    <>
       <Script
-        defer
-        data-domain={id}
-        src="https://plausible.io/js/script.js"
+        src={`https://www.googletagmanager.com/gtag/js?id=${id}`}
         strategy="afterInteractive"
       />
-    );
-  }
-
-  // fathom
-  return (
-    <Script
-      src="https://cdn.usefathom.com/script.js"
-      data-site={id}
-      defer
-      strategy="afterInteractive"
-    />
+      <Script id="ga-init" strategy="afterInteractive">
+        {buildGaInitScript(id, { consentMode: analytics?.consentMode })}
+      </Script>
+    </>
   );
+
 }
