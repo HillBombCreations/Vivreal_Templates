@@ -87,7 +87,7 @@ import { buildRouteCanonicalMetadata } from "@/lib/seo/routeMetadata";
 import { enforceDynamicUnlessIsr } from "@/lib/renderGate";
 import { connection } from "next/server";
 import { pageReadsQuery } from "@/lib/pages/pageReadsQuery";
-import { mayReadQuery } from "@/lib/queryReadGate";
+import { mayReadQuery, shopControlsHeld } from "@/lib/queryReadGate";
 import { DETAIL_SENTINEL_PARAMS, isDetailSentinel, listStaticItemParams } from "@/lib/detail/staticItemParams";
 import { authoredStaticSlugs, describePrerenderLimits, planPrerenderLimits, siteDataBytes } from "@/lib/pages/prerenderBudget";
 
@@ -326,12 +326,13 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
     // without the overrides its grid renders the bare (CartAdapter-less) arm.
     // Owner ideas T10/T11: read only when the nested page can use it.
     const sp = pageReadsQuery(nestedPage) && mayReadQuery() ? ((await searchParams) ?? {}) : {};
+    const holdShopControls = shopControlsHeld(pageReadsQuery(nestedPage), mayReadQuery());
     // F323: the shop takes the same parsed query the items are read by.
     const productQuery = parseProductQuery(sp);
     return renderComposedPage({
       siteData,
       composedPage: nestedPage,
-      components: liveProductsOverrides(productQuery),
+      components: liveProductsOverrides(productQuery, { holdShopControls }),
       productQuery,
     });
   }

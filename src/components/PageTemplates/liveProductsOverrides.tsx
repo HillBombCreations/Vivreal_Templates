@@ -38,9 +38,13 @@ import type { ProductQuery } from "@/lib/composition/productQuery";
  * on the server. The query is a plain object of strings, so it crosses to the
  * client components as an ordinary prop.
  */
-export function liveProductsOverrides(query: ProductQuery) {
+export function liveProductsOverrides(query: ProductQuery, { holdShopControls }: { holdShopControls: boolean }) {
+  // F648 (release D, SV-23): the hold rides only when true, so outside the
+  // window every prop, every byte of markup and the fleet diff are unchanged.
+  // The second argument is REQUIRED so a new call site cannot forget it.
+  const hold = holdShopControls ? { holdShopControls: true } : {};
   return {
-    ProductsPage: (p: ProductsPageProps) => <ProductsPageComposed {...p} query={query} />,
-    CoordinatedProducts: (p: CoordinatedProductsProps) => <CoordinatedProductsComposed {...p} query={query} />,
+    ProductsPage: (p: ProductsPageProps) => <ProductsPageComposed {...p} {...hold} query={query} />,
+    CoordinatedProducts: (p: CoordinatedProductsProps) => <CoordinatedProductsComposed {...p} {...hold} query={query} />,
   } as const;
 }

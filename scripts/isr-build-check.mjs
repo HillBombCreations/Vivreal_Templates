@@ -464,6 +464,28 @@ export function checkAfterFlipNoScript(after) {
   return verdict.ok ? [] : [`${first.path} after the owner added a storefront, without scripts: ${verdict.reasons.join('; ')}`];
 }
 
+/** The shared shop's search box, as the engine draws it (F648). */
+export const SHOP_SEARCH_MARK = 'aria-label="Search products"';
+
+/**
+ * F648 (release D, T-3): no control the server will not apply. Gate ON, the
+ * first after-flip 200 read holding the storefront (a runtime regeneration of a
+ * stored page, which cannot read the query) holds no search box, and in the
+ * same run `/shop` (a request render) still holds it, so the check can see the
+ * mark at all. Gate OFF, the after-flip `/about` is a request render and keeps
+ * its search box. `after` as `checkAfterFlip` takes it; `shopRead` the `/shop` read.
+ */
+export function checkAfterFlipControls(after, shopRead, { gateOn }) {
+  const failures = [];
+  const first = after.find((r) => r.status === 200 && (r.body ?? '').includes(STOREFRONT_TEXT));
+  if (!first) return failures;
+  const held = !(first.body ?? '').includes(SHOP_SEARCH_MARK);
+  if (gateOn && !held) failures.push(`${first.path} after the flip offers a search box the server will not apply (F648)`);
+  if (!gateOn && held) failures.push(`${first.path} after the flip, gate off, lost its search box (a request render reads the query)`);
+  if (!shopRead || !(shopRead.body ?? '').includes(SHOP_SEARCH_MARK)) failures.push('/shop holds no search box, so the F648 check cannot see the mark');
+  return failures;
+}
+
 /**
  * RW-4, the server's first ordinary read with the version route slow. `reads`
  * are the reads of the page added after the build (status, body), the first
@@ -932,6 +954,7 @@ async function main() {
         }
         failures.push(...checkAfterFlip(flip, after));
         failures.push(...checkAfterFlipNoScript(after));
+        failures.push(...checkAfterFlipControls(after, reads.find((r) => r.path === '/shop')?.second, { gateOn }));
 
         if (!gateOn) {
           // F41 f, gate unset (RW-4 P1, I1): home is a KNOWN reader, so it

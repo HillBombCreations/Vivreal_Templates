@@ -56,7 +56,8 @@ export default function CoordinatedProductsComposed({
   slots,
   pageHeadingLevel,
   query,
-}: CoordinatedProductsProps & { query: ProductQuery }) {
+  holdShopControls,
+}: CoordinatedProductsProps & { query: ProductQuery; holdShopControls?: boolean }) {
   const siteData = useSiteData();
   const adapters = useProductsLiveAdapters({
     slug: shaped.slug,
@@ -89,6 +90,8 @@ export default function CoordinatedProductsComposed({
         // renders the renderer's own bare provider (which gets it), live
         // renders THIS wrapper.
         pageHeadingLevel={pageHeadingLevel}
+        // F648: passed only when true (liveProductsOverrides), so absent stays absent.
+        {...(holdShopControls ? { holdShopControls: true } : {})}
         filterSide={shaped.filterSide}
         gridColumns={shaped.gridColumns}
         toolbarConfig={shaped.toolbarConfig}

@@ -39,6 +39,7 @@ export default function ProductsPageComposed({
   sectionConfig,
   showHeader,
   pageHeadingLevel,
+  holdShopControls,
   query,
 }: ProductsPageProps & { query: ProductQuery }) {
   const siteData = useSiteData();
@@ -67,6 +68,8 @@ export default function ProductsPageComposed({
         // also silently dropped here before this round — same defect class.
         showHeader={showHeader}
         pageHeadingLevel={pageHeadingLevel}
+        // F648: passed only when true (liveProductsOverrides), so absent stays absent.
+        {...(holdShopControls ? { holdShopControls: true } : {})}
         siteData={siteData as unknown as RendererSiteData}
         initialFilters={adapters.initialFilters}
         initialSort={adapters.initialSort}

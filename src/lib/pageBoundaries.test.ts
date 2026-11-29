@@ -132,8 +132,9 @@ test('REFUSE: the shop overrides file holds no box and does not import Suspense 
 
 test('ALLOW: both shop elements take the route\'s query', () => {
   const source = code(read(`${OVERRIDES}.tsx`));
-  assert.match(source, /<ProductsPageComposed \{\.\.\.p\} query=\{query\} \/>/);
-  assert.match(source, /<CoordinatedProductsComposed \{\.\.\.p\} query=\{query\} \/>/);
+  // F648: the hold rides between the spread and the query, only when true.
+  assert.match(source, /<ProductsPageComposed \{\.\.\.p\} \{\.\.\.hold\} query=\{query\} \/>/);
+  assert.match(source, /<CoordinatedProductsComposed \{\.\.\.p\} \{\.\.\.hold\} query=\{query\} \/>/);
 });
 
 test('CONTROL: the shop import scan counts a planted import and not one in a comment', () => {

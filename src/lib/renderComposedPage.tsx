@@ -101,6 +101,7 @@ export async function renderComposedPage({
   components,
   productQuery,
   lookupQuery,
+  holdShopControls,
 }: {
   siteData: SiteData;
   composedPage: PageConfig;
@@ -125,6 +126,13 @@ export async function renderComposedPage({
    * searched yet.
    */
   lookupQuery?: string;
+  /**
+   * F648 (release D, SV-23): this render cannot apply the address query, so a
+   * search page draws no search field or prompt chips (the engine's lookup arm
+   * reads `CompositionOptions.holdShopControls`; the shop's half rides the
+   * overrides). Spread into the options only when true.
+   */
+  holdShopControls?: boolean;
 }) {
   // QA-G1-2: a REAL 404 for an empty generic page. The emptiness verdict needs
   // the page's collection reads. Since F323 the page has no box and is sent
@@ -253,6 +261,7 @@ export async function renderComposedPage({
       components={components}
       productQuery={productQuery}
       lookupQuery={lookupQuery}
+      holdShopControls={holdShopControls}
       suppressSrTitle={showTransitionalTitleBand}
       context={context}
     />
@@ -294,6 +303,7 @@ async function ComposedPageBody({
   components,
   productQuery,
   lookupQuery,
+  holdShopControls,
   suppressSrTitle,
   context,
 }: {
@@ -303,6 +313,8 @@ async function ComposedPageBody({
   productQuery?: ProductQuery;
   /** The reader's `?q=` on a `format:'lookup'` page. See renderComposedPage. */
   lookupQuery?: string;
+  /** F648: the search page's hold. See renderComposedPage. */
+  holdShopControls?: boolean;
   /**
    * §11.8 (renderer ≥1.45.1): true when the transitional title band above
    * already renders the page-title h1 — composePage must not add its sr-only
@@ -343,6 +355,8 @@ async function ComposedPageBody({
     // gate stays the thing that decides whether any of this runs.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ...(lookupQuery !== undefined ? ({ lookupQuery } as any) : {}),
+    // F648: only when true, so every other render's options stay byte-identical.
+    ...(holdShopControls ? { holdShopControls: true } : {}),
   };
   // H177: the inline rich-text image resolver.
   //
