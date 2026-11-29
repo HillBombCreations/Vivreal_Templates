@@ -91,17 +91,40 @@ export function detailRelatedItems<T extends RelatedEntry>(
   return relatedPoolOf(list, item).map((entry) => ({ ...entry, href: `/${slug}/${segmentOf(entry)}` }));
 }
 
-/** The top-level fields a related tile or card draws (cards, offer tiles), kept as given. */
-const RELATED_TOP_FIELDS = [
-  'id', 'title', 'name', 'description', 'imageUrl', 'imageSrcSet', 'image', 'href', 'price', 'date', 'time',
-  'location', 'category', 'role', 'source', 'integrationType', 'stock', 'lowStockThreshold',
-] as const;
-/** The `raw` keys those layouts read (price marks, sale marks, the sold and season states, a card's facts). */
-const RELATED_RAW_FIELDS = [
-  'name', 'title', 'price', 'comparePrice', 'referencePrice', 'category', 'role', 'address', 'hours', 'phone',
-  'salePercent', 'saleAmount', 'saleStart', 'saleEnd', 'saleName', 'purchasable', 'seasonOut', 'stock',
-  'lowStockThreshold',
-] as const;
+/**
+ * Review pass 2 B3: the fields the related row's two engine layouts read
+ * (`DetailRelated` draws through `ContentRenderer` as `cards`, or `offer-tiles`
+ * on a Vitrine shop), taken from engine 1.103.0's own code: `layouts/CardsLayout.js`
+ * with `lib/sale.js`, `lib/cardExcerpt.js`, `lib/itemSegment.js`, and
+ * `layouts/OfferTilesLayout.js`. The layouts' other raw reads (`eyebrowField`,
+ * `metaField`, `groupField`, facets) are named by a section config the related row
+ * never passes. 1.103.1 changes only the shop pager (`ProductsStorefront`), not
+ * these layouts. `relatedRowParity.test.ts` renders `DetailRelated` from a trimmed
+ * entry and from the whole entry, in both layouts, and requires identical markup,
+ * so an engine that reads a new field fails there, not on a live page.
+ */
+export const RELATED_TOP_FIELDS = Object.freeze([
+  // both layouts
+  'id', 'title', 'name', 'description', 'href', 'price', 'stock', 'raw',
+  // CardsLayout
+  'imageUrl', 'imageSrcSet', 'imageSizes', 'artDirectedSources', 'tags',
+  // carried for the engine's item shape (seed filter, links, provider tiles)
+  'image', 'date', 'time', 'location', 'category', 'role', 'source', 'integrationType', 'lowStockThreshold',
+] as const);
+export const RELATED_RAW_FIELDS = Object.freeze([
+  // CardsLayout: the card image knobs, location facts, and (lib/cardExcerpt.js) the
+  // authored excerpt or summary; name, role and bio feed its team variant, kept
+  // so the entry stays whole for it although the related row passes no knob
+  'name', 'title', 'role', 'bio', 'excerpt', 'summary', 'address', 'phone', 'hours', 'imageAspect', 'imageFit', 'imageFocus',
+  // lib/sale.js (both layouts' sale marks)
+  'price', 'salePercent', 'saleAmount', 'saleStart', 'saleEnd', 'saleName',
+  // OfferTilesLayout (the tile's photo, hover photo, maker line, badge, state, price and action)
+  'image', 'images', 'productImage', 'imageHover', 'brand', 'maker', 'vendor', 'badge', 'status', 'statusFlag',
+  'availability', 'available', 'eyebrow', 'actionLabel', 'buttonLabel', 'link', 'url', 'comparePrice',
+  'referencePrice', 'stock',
+  // lib/itemSegment.js reads raw._system; the sold and season states and the category the pool reads
+  '_system', 'category', 'purchasable', 'seasonOut', 'lowStockThreshold',
+] as const);
 
 function pick(source: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -116,7 +139,7 @@ function pick(source: Record<string, unknown>, keys: readonly string[]): Record<
  * every size, body text) must never ride along.
  */
 export function trimRelatedEntry(entry: Record<string, unknown>): Record<string, unknown> {
-  const out = pick(entry, RELATED_TOP_FIELDS);
+  const out = pick(entry, RELATED_TOP_FIELDS.filter((k) => k !== 'raw'));
   const raw = entry.raw;
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) out.raw = pick(raw as Record<string, unknown>, RELATED_RAW_FIELDS);
   return out;
@@ -127,7 +150,7 @@ type RelatedSwitch = { relatedItems?: { enabled?: unknown; limit?: unknown } | n
 /**
  * Review pass 1 B1: the related row a detail page sends, or `undefined` when the
  * page does not draw one. Built ONLY when the page lists the row with its switch
- * on (`detailPage.relatedItems.enabled === true`, the engine's own condition), so
+ * on (`detailPage.relatedItems.enabled` truthy, the engine's own `!row?.enabled` test), so
  * a page with the row off sends nothing; the engine's seed filter runs first
  * (`dropSeed`, the engine's `withoutSeedCopyItems`, passed in so this module
  * stays plain), then the page's `limit` is applied on the server, then each
@@ -144,7 +167,8 @@ export function relatedRowFor<T extends RelatedEntry>(
   dropSeed: (items: never) => readonly unknown[],
 ): Array<Record<string, unknown>> | undefined {
   const row = detailPage?.relatedItems;
-  if (!row || row.enabled !== true) return undefined;
+  // Review N6: the engine draws the row on any truthy value (`DetailPageTemplate`), so this does too.
+  if (!row?.enabled) return undefined;
   // Casts: the engine filter keeps or drops whole entries, never reshapes them.
   const pool = dropSeed(detailRelatedItems(list(), item, slug, segmentOf) as never) as Array<T & { href: string }>;
   const limit = typeof row.limit === 'number' && Number.isFinite(row.limit) && row.limit >= 0 ? Math.floor(row.limit) : undefined;

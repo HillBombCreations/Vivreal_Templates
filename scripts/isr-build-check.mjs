@@ -231,7 +231,9 @@ export function fixtureSiteDetails(state = {}, { preview = false } = {}) {
           block('l2', 'link-stack', { labels: { links: [{ id: 'lnk0001', kind: 'page', slug: 'about', label: 'About us' }] } }, 1),
         ],
       },
-      { slug: 'blog', name: 'Blog', format: 'collection-list', detailPage: { enabled: true, itemCollectionId: POSTS, itemKeyField: 'slug' } },
+      // `state.blogRelated` (off in every phase here) switches the item pages' related row on, for the
+      // payload measurement of review pass 1 B1 and pass 2 B3 (one page read with the row off, then on).
+      { slug: 'blog', name: 'Blog', format: 'collection-list', detailPage: { enabled: true, itemCollectionId: POSTS, itemKeyField: 'slug', ...(state.blogRelated ? { relatedItems: { enabled: true, limit: 4 } } : {}) } },
       { slug: 'shop', name: 'Shop', format: 'catalog', blocks: [block('s1', 'products', { bindings: [{ collectionId: POSTS, role: 'primary' }] })] },
       ...(state.newPage ? [{ slug: NEW_PAGE_SLUG, name: 'New', format: 'about', blocks: [block('n1', 'section-header', { labels: { title: newPageText } })] }] : []),
       ...(state.rolledPage ? [{ slug: ROLLED_PAGE_SLUG, name: 'Rolled out', format: 'about', blocks: [block('r1', 'section-header', { labels: { title: ROLLED_PAGE_TEXT } })] }] : []),

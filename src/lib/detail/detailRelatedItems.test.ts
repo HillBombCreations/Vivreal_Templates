@@ -105,12 +105,17 @@ test("B1 ALLOW: with the row on, the list is limited on the server and each entr
   assert.ok(bytes * 50 < whole, `trimmed and limited (${bytes} bytes) is a small fraction of the whole list (${whole} bytes)`);
 });
 
-test("B1 REFUSE: with the row off, or no row at all, nothing is built and the list is never read", () => {
+test("B1 REFUSE: with the row off (any falsy switch, the engine's own test), or no row at all, nothing is built and the list is never read", () => {
   assert.equal(typeof detailItems.relatedRowFor, "function", "relatedRowFor is exported");
   let read = 0;
   const list = () => { read += 1; return heavy; };
-  for (const detailPage of [undefined, null, {}, { relatedItems: null }, { relatedItems: { enabled: false, limit: 4 } }, { relatedItems: { enabled: "true" } }]) {
+  for (const detailPage of [undefined, null, {}, { relatedItems: null }, { relatedItems: { enabled: false, limit: 4 } }, { relatedItems: { enabled: 0 } }, { relatedItems: { enabled: "" } }]) {
     assert.equal(detailItems.relatedRowFor(detailPage as never, list, heavy[0], "shop", (e) => e.id, withoutSeedCopyItems), undefined, JSON.stringify(detailPage));
   }
   assert.equal(read, 0, "the list (and its map) is never built for a page without the row");
+});
+
+test("N6 ALLOW: a truthy stored switch builds the row, as the engine draws it on any truthy value", () => {
+  const row = detailItems.relatedRowFor({ relatedItems: { enabled: "true" } } as never, () => heavy, heavy[0], "shop", (e) => e.id, withoutSeedCopyItems);
+  assert.ok(Array.isArray(row) && row.length === 29);
 });
