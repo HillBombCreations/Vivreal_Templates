@@ -28,7 +28,11 @@
  * site, because the tag manifest is a per-process Map. For the site shell that
  * window is now closed by the site version fence below (F41), which every
  * shell reader goes through; other reads are still bounded by
- * SITE_CACHE_TTL_SECONDS.
+ * SITE_CACHE_TTL_SECONDS. A NEW instance never sees a webhook at all; since
+ * F698 (release D) the build dates every stored page at its build
+ * (`scripts/build-seed-dates.mjs`, `routeCacheLastModified`), so the 300 s
+ * window holds on a new instance too: a build copy older than it renders on
+ * that instance's first request instead of answering as fresh.
  */
 export const HARD_INVALIDATION = { expire: 0 } as const;
 

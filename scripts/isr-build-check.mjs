@@ -464,6 +464,44 @@ export function checkAfterFlipNoScript(after) {
   return verdict.ok ? [] : [`${first.path} after the owner added a storefront, without scripts: ${verdict.reasons.join('; ')}`];
 }
 
+/**
+ * F698 (release D, T-6, T-698-6): the build ran through the wrapper, so every
+ * stored page the manifest lists at a number carries `routeCacheLastModified`
+ * equal to the instant the build log names, and `/_not-found` carries none;
+ * with the switch off, none is stamped and the OFF line is logged. `readMeta`
+ * reads one seed `.meta` by route (or null), `buildLog` the build's output.
+ */
+export function checkSeedStamps(manifest, readMeta, buildLog, { off }) {
+  const failures = [];
+  const routes = Object.entries(manifest?.routes ?? {});
+  const numeric = routes.filter(([, r]) => typeof r?.initialRevalidateSeconds === 'number').map(([route]) => route);
+  const unstampedRoutes = routes.filter(([, r]) => r?.initialRevalidateSeconds === false).map(([route]) => route);
+  if (off) {
+    if (!buildLog.includes('build seeds: OFF by VIVREAL_SEED_DATING')) failures.push('the OFF pass logged no "build seeds: OFF" line');
+    for (const route of numeric) if (readMeta(route)?.routeCacheLastModified !== undefined) failures.push(`${route} was stamped with seed dating off`);
+    return { failures, stampMs: null };
+  }
+  const m = /build seeds: dated (\d+) of (\d+) stored pages at (\S+)/.exec(buildLog);
+  if (!m) return { failures: ['the build logged no "build seeds: dated" line'], stampMs: null };
+  const stampMs = Date.parse(m[3]);
+  if (Number(m[1]) !== Number(m[2]) || Number(m[2]) !== numeric.length || numeric.length === 0) failures.push(`build seeds dated ${m[1]} of ${m[2]}, the manifest lists ${numeric.length}`);
+  for (const route of numeric) if (readMeta(route)?.routeCacheLastModified !== stampMs) failures.push(`${route} is not stamped with the build's instant`);
+  for (const route of unstampedRoutes) if (readMeta(route) && readMeta(route).routeCacheLastModified !== undefined) failures.push(`${route} (false) was stamped`);
+  return { failures, stampMs };
+}
+
+/**
+ * F698 (builder brief note 1): the stamp is the build's START, so a phase that
+ * reads stored pages assumes they are inside their 300 s window. Above 240 s
+ * from the stamp to the first read the window phases cannot be judged: VOID.
+ */
+export const SEED_GAP_VOID_SECONDS = 240;
+export function seedGapVerdict(stampMs, firstReadMs) {
+  if (stampMs === null) return { gapSeconds: null, void: false };
+  const gapSeconds = Math.round((firstReadMs - stampMs) / 1000);
+  return { gapSeconds, void: gapSeconds > SEED_GAP_VOID_SECONDS };
+}
+
 /** The shared shop's search box, as the engine draws it (F648). */
 export const SHOP_SEARCH_MARK = 'aria-label="Search products"';
 
@@ -798,6 +836,8 @@ async function waitUp() {
 
 async function main() {
   const gateOn = !process.argv.includes('--gate-off');
+  // F698 (T-6): one pass with the switch off proves no seed is stamped.
+  const seedOff = process.argv.includes('--seed-dating-off');
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const seen = new Set();
   const shellReads = [];
@@ -842,12 +882,16 @@ async function main() {
   };
   if (gateOn) env.SITE_RENDER_MODE = 'isr';
   else delete env.SITE_RENDER_MODE;
+  if (seedOff) env.VIVREAL_SEED_DATING = 'off';
+  else delete env.VIVREAL_SEED_DATING;
 
   const failures = [];
   // A clean build every time: a data cache left by an earlier build (another
   // TTL, another commit) would be served instead of this build's renders.
   fs.rmSync(path.join(root, '.next'), { recursive: true, force: true });
-  const build = await run('npx', ['next', 'build'], { cwd: root, env });
+  // F698 (T-6): through the wrapper, the shipped build path (`npm run build`:
+  // preflight, next build, source maps, seed dating, snapshot, size guard).
+  const build = await run('npm', ['run', 'build'], { cwd: root, env });
   if (build.code !== 0) {
     console.log(build.out.split('\n').slice(-60).join('\n'));
     failures.push(`next build exited ${build.code}`);
@@ -857,6 +901,17 @@ async function main() {
     console.log('\nprerender-manifest route table:');
     for (const row of routeTable(manifest)) console.log(`  ${row.kind.padEnd(10)} ${row.route}`);
     failures.push(...checkManifest(manifest, { gateOn }));
+    const readSeedMeta = (route) => {
+      const rel = route === '/' ? 'index' : route.slice(1);
+      try {
+        return JSON.parse(fs.readFileSync(path.join(root, '.next', 'server', 'app', ...rel.split('/')) + '.meta', 'utf8'));
+      } catch {
+        return null;
+      }
+    };
+    const seeds = checkSeedStamps(manifest, readSeedMeta, build.out, { off: seedOff });
+    console.log(build.out.split('\n').filter((l) => l.startsWith('build seeds:')).join('\n'));
+    failures.push(...seeds.failures);
 
     // A server left on the port by an earlier run would answer for this build.
     if ((await get('/robots.txt')).status > 0) {
@@ -872,6 +927,14 @@ async function main() {
     try {
       if (!(await waitUp())) failures.push('next start did not come up');
       else {
+        const gap = seedGapVerdict(seeds.stampMs, Date.now());
+        if (gap.gapSeconds !== null) console.log(`  build seeds: ${gap.gapSeconds} s from the stamp to the first read`);
+        if (gap.void) {
+          console.log(`\nVOID: ${gap.gapSeconds} s from the build's stamp to the first read is over ${SEED_GAP_VOID_SECONDS} s, so the stored-page window phases cannot be judged (F698 T-6). Neither PASS nor FAIL.`);
+          await stopServer(server);
+          upstream.close();
+          process.exit(2);
+        }
         if (gateOn) {
           // F41 a (RW-4 I3, I7, T3b): the server's first ordinary read, the
           // version route slow and every fresh read held. The data cache holds

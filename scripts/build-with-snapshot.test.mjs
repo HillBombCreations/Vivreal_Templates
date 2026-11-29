@@ -61,10 +61,24 @@ function manifestFor(siteId, extra = {}) {
   };
 }
 
+/**
+ * F698: the stored pages a build leaves, one listed at 300 and one at false, in
+ * both server copies, so the seed dating step has a real tree to date.
+ */
+function writeStoredPages(root) {
+  fs.writeFileSync(path.join(root, '.next', 'prerender-manifest.json'), JSON.stringify({ routes: { '/about': { initialRevalidateSeconds: 300 }, '/_not-found': { initialRevalidateSeconds: false } } }));
+  for (const app of [path.join(root, '.next', 'server', 'app'), path.join(root, '.next', 'standalone', '.next', 'server', 'app')]) {
+    fs.mkdirSync(app, { recursive: true });
+    fs.writeFileSync(path.join(app, 'about.meta'), JSON.stringify({ headers: { 'x-next-cache-tags': '_N_T_/about' } }));
+    fs.writeFileSync(path.join(app, '_not-found.meta'), JSON.stringify({ status: 404 }));
+  }
+}
+
 /** A fake `next build` that writes what the recorder and fill pass would have. */
-function fakeBuild({ siteId = SITE, entries, manifest, code = 0 }) {
-  return async ({ env, recordDir }) => {
+function fakeBuild({ siteId = SITE, entries, manifest, code = 0, storedPages = true }) {
+  return async ({ root, env, recordDir }) => {
     assert.equal(env[RECORD_DIR_ENV], recordDir, 'the build is spawned with the record directory set');
+    if (code === 0 && storedPages) writeStoredPages(root);
     let n = 0;
     for (const [p, data] of Object.entries(entries ?? { [siteDetailsPath(siteId)]: SHELL, [MENU]: { items: [] } })) {
       fs.writeFileSync(path.join(recordDir, `shard-1-0-aaaa-${(n += 1)}.json`), JSON.stringify({ path: p, data }));
@@ -83,10 +97,11 @@ async function run(root, overrides = {}) {
     fetchImpl: overrides.fetchImpl ?? okFetch,
     sleep: async () => {},
     spawnBuild: overrides.spawnBuild ?? fakeBuild({}),
-    now: () => Date.UTC(2026, 9, 24, 1, 23, 45),
+    now: overrides.now ?? (() => Date.UTC(2026, 9, 24, 1, 23, 45)),
     commit: 'abc1234',
     outputPaths: overrides.outputPaths,
     removeSourceMaps: overrides.removeSourceMaps,
+    dateBuildSeeds: overrides.dateBuildSeeds,
     log: (l) => logs.push(l),
     logError: (l) => errors.push(l),
   });
@@ -473,9 +488,11 @@ test('the key the recorder writes during the build is the key the runtime floor 
   const cwd = process.cwd();
   try {
     const { code } = await run(root, {
-      spawnBuild: async ({ recordDir }) => {
+      spawnBuild: async ({ root: buildRoot, recordDir }) => {
         // What the real build does, with the real modules: reads succeed and
-        // are recorded, the fill pass writes its manifest.
+        // are recorded, the fill pass writes its manifest (and, F698, the
+        // stored pages the seed step dates).
+        writeStoredPages(buildRoot);
         const recorder = createSnapshotRecorder({ dir: recordDir, siteId: SITE });
         recorder.record(siteDetailsPath(SITE), SHELL);
         const home = { slug: 'home', format: 'home' };
@@ -544,7 +561,8 @@ test('size guard ALLOW: a build under the line exits 0 and prints its build size
     const page = path.join(root, '.next', 'server', 'app', 'index.html');
     fs.mkdirSync(path.dirname(page), { recursive: true });
     fs.writeFileSync(page, 'x'.repeat(1000));
-    const { code, logs } = await run(root);
+    // F698: no stored-page metas here (the guard counts .meta), so the seed step is stubbed.
+    const { code, logs } = await run(root, { spawnBuild: fakeBuild({ storedPages: false }), dateBuildSeeds: () => ({ dated: 0, total: 0, copies: 1 }) });
     assert.equal(code, 0);
     const line = logs.find((l) => l.startsWith('build size: prerendered 1 pages, '));
     assert.ok(line, logs.join('\n'));
@@ -672,5 +690,85 @@ test('source maps REFUSE: a sweep that cannot remove a map fails the build by na
     for (const p of files(root)) assert.equal(fs.existsSync(p), false, p);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ---- F698 (release D, design-f698-stale-first-answer.md 7, 9; T-698-4, T-698-5)
+
+const seedMeta = (root, rel) => JSON.parse(fs.readFileSync(path.join(root, '.next', ...rel.split('/')), 'utf8'));
+
+test('T-698-5 ALLOW: the stamp is the clock read immediately before the build; the dated line is logged; the snapshot is still written', async () => {
+  const root = tempRoot();
+  try {
+    const reads = [];
+    let built = false;
+    const clock = () => { reads.push(built ? 'after' : 'before'); return Date.UTC(2026, 11, 1, 6, 0, 0); };
+    const { code, logs, errors } = await run(root, {
+      now: clock,
+      spawnBuild: async (args) => { built = true; return fakeBuild({})(args); },
+    });
+    assert.equal(code, 0, errors.join('\n'));
+    assert.equal(reads[0], 'before', 'the first clock read is the stamp, before next build');
+    const stamp = Date.UTC(2026, 11, 1, 6, 0, 0);
+    assert.equal(seedMeta(root, 'server/app/about.meta').routeCacheLastModified, stamp);
+    assert.equal(seedMeta(root, 'standalone/.next/server/app/about.meta').routeCacheLastModified, stamp);
+    assert.ok(logs.includes(`build seeds: dated 1 of 1 stored pages at ${new Date(stamp).toISOString()}`), logs.join('\n'));
+    assert.ok(files(root).every((p) => fs.existsSync(p)), 'the snapshot is still written');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('T-698-5 REFUSE: a dating refusal returns 1 with a build seeds message and no snapshot; a failed build never reaches the step', async () => {
+  const root = tempRoot();
+  try {
+    const { code, errors } = await run(root, {
+      spawnBuild: async (args) => {
+        const c = await fakeBuild({})(args);
+        fs.writeFileSync(path.join(root, '.next', 'server', 'app', 'about.meta'), '{not json');
+        return c;
+      },
+    });
+    assert.equal(code, 1);
+    assert.match(errors.join('\n'), /build seeds: REFUSED meta-not-json \/about/);
+    assert.ok(files(root).every((p) => !fs.existsSync(p)), 'no snapshot written');
+    let stepped = false;
+    const failed = await run(tempRoot(), { spawnBuild: fakeBuild({ code: 2 }), dateBuildSeeds: () => { stepped = true; return { dated: 0, total: 0, copies: 0 }; } });
+    assert.equal(failed.code, 2);
+    assert.equal(stepped, false, 'a failed next build never reaches the seed step');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('T-698-4 ALLOW: unset, empty and on (any case, trimmed) date; off writes nothing and logs the OFF line', async () => {
+  for (const value of [undefined, '', ' ON ', 'on']) {
+    const root = tempRoot();
+    try {
+      const { code, logs } = await run(root, { env: value === undefined ? {} : { VIVREAL_SEED_DATING: value } });
+      assert.equal(code, 0);
+      assert.ok(logs.some((l) => l.startsWith('build seeds: dated 1 of 1')), JSON.stringify(value));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+  const root = tempRoot();
+  try {
+    const { code, logs } = await run(root, { env: { VIVREAL_SEED_DATING: 'Off' } });
+    assert.equal(code, 0);
+    assert.ok(logs.includes('build seeds: OFF by VIVREAL_SEED_DATING'));
+    assert.equal(seedMeta(root, 'server/app/about.meta').routeCacheLastModified, undefined, 'nothing written');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('T-698-4 REFUSE: no, false and disabled each return 1 naming VIVREAL_SEED_DATING, before any build', async () => {
+  for (const value of ['no', 'false', 'disabled']) {
+    let built = false;
+    const { code, errors } = await run(tempRoot(), { env: { VIVREAL_SEED_DATING: value }, spawnBuild: async () => { built = true; return 0; } });
+    assert.equal(code, 1, value);
+    assert.match(errors.join('\n'), /build seeds: REFUSED switch VIVREAL_SEED_DATING/);
+    assert.equal(built, false, 'nothing built, nothing written');
   }
 });

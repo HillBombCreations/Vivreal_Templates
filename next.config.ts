@@ -64,6 +64,12 @@ const nextConfig: NextConfig = {
   env: { VIVREAL_SITE_BASE_PATH: siteBasePath },
   allowedDevOrigins: ['10.0.0.90'],
   transpilePackages: ['@hillbombcreations/site-renderer'],
+  // F698 (release D): a build copy is dated at its build (`routeCacheLastModified`,
+  // written by scripts/build-seed-dates.mjs from `npm run build`), so on a NEW
+  // Amplify instance, whose copy's file times are its own start, the window below
+  // is still counted from the build: older than it, the copy renders in the
+  // foreground on that instance's first request. `VIVREAL_SEED_DATING=off` per app
+  // is the rollback.
   // `expireTime` decides whether an ISR page regenerates in the BACKGROUND or
   // in the FOREGROUND, and it must never exceed the page's effective
   // `revalidate`: `ISR_REVALIDATE_SECONDS`, or the data TTL when that is lower.
