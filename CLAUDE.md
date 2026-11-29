@@ -35,6 +35,10 @@ node scripts/isr-build-check.mjs     # NOT in npm test (a full build, minutes). 
                                      # proof of the site version fence, which reads Next internals
                                      # (lib/api/siteData/siteVersionFence.ts) and silently reads as
                                      # before if they move.
+                                     # Its F648 T-4 phase loads held pages in a real headless
+                                     # Chromium (scripts/browser-console.mjs, no dependency): set
+                                     # CHROME_PATH if no Playwright headless shell or Chrome is
+                                     # installed; no browser is a FAIL, never a skip.
 ```
 
 ### `npm test` runs `tsc --noEmit` first, and that is load-bearing
