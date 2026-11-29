@@ -5,6 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { themeTokenStyle, resolveMonoFamily, THEME_TOKEN_KEYS } from '@hillbombcreations/site-renderer/theme';
 import { resolveThemeTokens } from '@hillbombcreations/site-renderer/contrast';
+// F676 (release D, scope-part-C.md F676 note 1): the engine's own chip and price
+// ink functions, by path (not a public export). Group (iv) is judged against
+// what they give on THIS site's colours, not against any hex colour.
+import { brandTextTokens, chipTokenStyle, CUTOUT_CARD_FALLBACK } from '../../../node_modules/@hillbombcreations/site-renderer/dist/contrast/pairings/chips.js';
+import { parseColor } from '../../../node_modules/@hillbombcreations/site-renderer/dist/contrast/color.js';
 
 /**
  * Owner find 3, gate G-T step 6: the parity run for the theme builder.
@@ -252,12 +257,20 @@ function checkSite(siteData: Site, hasReader: (property: string) => boolean, bui
   const resolved = resolveThemeTokens(siteData);
   const corrected: Record<string, string> = { '--text-secondary': resolved.mutedShown, '--accent-readable': resolved.accentReadable };
   const isGroupIII = (property: string, after: string | undefined) => after !== undefined && corrected[property] === after;
+  // The inks the engine derives for this site's colours, the same calls and guards
+  // as `themeTokenStyle` (dist/theme/themeTokenStyle.js), from the server render's own primary.
+  const engineInks: Record<string, string> = {};
+  const primary = newServer['--primary'];
+  if (primary !== undefined) Object.assign(engineInks, chipTokenStyle(primary, newServer['--text-inverse']));
+  if (primary !== undefined && parseColor(primary)) {
+    Object.assign(engineInks, brandTextTokens(resolved.primary, resolved.surface, resolved.stored['surface-alt'] ? resolved.surfaceAlt : undefined, resolved.text, CUTOUT_CARD_FALLBACK));
+  }
   const isGroupIV = (property: string, before: string | undefined, after: string | undefined) =>
     before === undefined &&
     !oldLoopValue.has(property) &&
     (CHIP_INK_PROPERTIES as readonly string[]).includes(property) &&
     after !== undefined &&
-    /^#[0-9a-f]{6}$/i.test(after);
+    engineInks[property] === after;
 
   for (const property of new Set([...Object.keys(oldServer), ...Object.keys(newServer)])) {
     const before = oldServer[property];
@@ -489,6 +502,13 @@ test('REFUSE control (iv): a chip ink the old loop stamped from a stored key is 
     'server render: --brand-text-readable gained "#1c1c1c", outside groups (i) and (ii)',
     'after load: --brand-text-readable "#123456" became "#1c1c1c"',
   ]);
+});
+
+test('REFUSE control (iv), F676: a chip ink that is a hex colour but not the one the engine derives for this site is reported', () => {
+  const wrong = (site: Site): Style => ({ ...newServerRender(site), '--inverse-readable': '#123456' });
+  const r = checkSite({ primary: '#f5e6a8' }, hasReader, wrong);
+  assert.ok(!r.groupIV.some(([property]) => property === '--inverse-readable'), JSON.stringify(r.groupIV));
+  assert.ok(r.violations.some((v) => v.startsWith('server render: --inverse-readable gained "#123456"')), JSON.stringify(r.violations));
 });
 
 test('REFUSE control (iv): a chip ink that is not a hex colour, or a property outside the four, is reported', () => {
