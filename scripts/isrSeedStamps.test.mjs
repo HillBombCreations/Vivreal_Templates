@@ -27,6 +27,13 @@ test('T-698-6 REFUSE: an unstamped seed, a stamped /_not-found, no dated line, o
   assert.match(check.checkSeedStamps(MANIFEST, metas(), 'build seeds: OFF by VIVREAL_SEED_DATING', { off: true }).failures.join(' '), /stamped with seed dating off/);
 });
 
+test('T-698-6: gate off stores nothing at a number, so 0 of 0 passes; gate on, 0 of 0 fails', () => {
+  const empty = { routes: { '/_not-found': { initialRevalidateSeconds: false } } };
+  const log0 = `build seeds: dated 0 of 0 stored pages at ${new Date(STAMP).toISOString()}`;
+  assert.deepEqual(check.checkSeedStamps(empty, () => null, log0, { off: false, gateOn: false }).failures, []);
+  assert.match(check.checkSeedStamps(empty, () => null, log0, { off: false, gateOn: true }).failures.join(' '), /dated 0 of 0/);
+});
+
 test('brief note 1: above 240 s from the stamp to the first read the window phases are VOID', () => {
   assert.equal(typeof check.seedGapVerdict, 'function', 'seedGapVerdict is exported');
   assert.equal(check.SEED_GAP_VOID_SECONDS, 240);

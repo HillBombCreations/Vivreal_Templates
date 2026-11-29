@@ -164,14 +164,19 @@ export const DRAFT_TEXT = 'Draft words only the owner should see';
 const PREVIEW_TOKEN = 'Zml4dHVyZS1wcmV2aWV3.0123456789abcdef0123456789abcdef';
 
 /** A coordinated storefront group, the shape a Studio "add a shop section" writes. */
-const storefrontGroup = (id) => ({
+const storefrontGroup = (id, { toolbar = false } = {}) => ({
   id,
   type: { kind: 'group' },
   order: 5,
   enabled: true,
   config: {
     coordinated: 'products',
-    children: [block(`${id}-grid`, 'products-grid', { bindings: [{ collectionId: POSTS, role: 'primary' }] })],
+    children: [
+      // F648 (T-3): the shop added to /about after the build carries a toolbar,
+      // so its search box is there to hold (without one the hold check is vacuous).
+      ...(toolbar ? [block(`${id}-toolbar`, 'products-toolbar', {}, 0)] : []),
+      block(`${id}-grid`, 'products-grid', { bindings: [{ collectionId: POSTS, role: 'primary' }] }, 1),
+    ],
   },
 });
 
@@ -184,7 +189,7 @@ export function fixtureSiteDetails(state = {}, { preview = false } = {}) {
   const aboutBlocks = [block('a1', 'section-header', { labels: { title: 'About us', subtitle: 'Our story' } })];
   // RW-4 (I9, N1): a preview read sees the owner's draft of the new page.
   const newPageText = preview ? DRAFT_TEXT : (state.newPageText ?? NEW_PAGE_TEXT);
-  if (state.aboutStorefront) aboutBlocks.push(storefrontGroup('a2'));
+  if (state.aboutStorefront) aboutBlocks.push(storefrontGroup('a2', { toolbar: true }));
   return {
     name: 'Fixture Bakery',
     domainName: 'fixture.example',
@@ -471,7 +476,7 @@ export function checkAfterFlipNoScript(after) {
  * with the switch off, none is stamped and the OFF line is logged. `readMeta`
  * reads one seed `.meta` by route (or null), `buildLog` the build's output.
  */
-export function checkSeedStamps(manifest, readMeta, buildLog, { off }) {
+export function checkSeedStamps(manifest, readMeta, buildLog, { off, gateOn = true }) {
   const failures = [];
   const routes = Object.entries(manifest?.routes ?? {});
   const numeric = routes.filter(([, r]) => typeof r?.initialRevalidateSeconds === 'number').map(([route]) => route);
@@ -484,7 +489,8 @@ export function checkSeedStamps(manifest, readMeta, buildLog, { off }) {
   const m = /build seeds: dated (\d+) of (\d+) stored pages at (\S+)/.exec(buildLog);
   if (!m) return { failures: ['the build logged no "build seeds: dated" line'], stampMs: null };
   const stampMs = Date.parse(m[3]);
-  if (Number(m[1]) !== Number(m[2]) || Number(m[2]) !== numeric.length || numeric.length === 0) failures.push(`build seeds dated ${m[1]} of ${m[2]}, the manifest lists ${numeric.length}`);
+  // Gate off, nothing is stored at a number, so 0 of 0 is right; gate on, 0 is a broken build.
+  if (Number(m[1]) !== Number(m[2]) || Number(m[2]) !== numeric.length || (gateOn && numeric.length === 0)) failures.push(`build seeds dated ${m[1]} of ${m[2]}, the manifest lists ${numeric.length}`);
   for (const route of numeric) if (readMeta(route)?.routeCacheLastModified !== stampMs) failures.push(`${route} is not stamped with the build's instant`);
   for (const route of unstampedRoutes) if (readMeta(route) && readMeta(route).routeCacheLastModified !== undefined) failures.push(`${route} (false) was stamped`);
   return { failures, stampMs };
@@ -909,7 +915,7 @@ async function main() {
         return null;
       }
     };
-    const seeds = checkSeedStamps(manifest, readSeedMeta, build.out, { off: seedOff });
+    const seeds = checkSeedStamps(manifest, readSeedMeta, build.out, { off: seedOff, gateOn });
     console.log(build.out.split('\n').filter((l) => l.startsWith('build seeds:')).join('\n'));
     failures.push(...seeds.failures);
 
