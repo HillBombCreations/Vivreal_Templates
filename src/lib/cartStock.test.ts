@@ -132,7 +132,7 @@ test("REFUSE: checkout's stock refusal brings each line down and names how many 
   assert.equal(adjusted.c?.quantity, 6, "an untracked line is untouched");
   assert.equal(
     stockAdjustedMessage(changed),
-    "Only 4 Cookie box (Small) left. Cinnamon roll has sold out. We've updated your bag.",
+    "Only 4 Cookie box (Small) left. Cinnamon roll is sold out. We've updated your cart.",
   );
 });
 
@@ -162,14 +162,14 @@ test("ALLOW: a 409 with items lowers exactly those lines, from the response's co
   assert.deepEqual(adjusted.c, cart.c, "a line the response did not name is untouched");
   assert.equal(
     stockAdjustedMessage(changed),
-    "Only 4 Cookie box (Small) left. Cinnamon roll has sold out. We've updated your bag.",
+    "Only 4 Cookie box (Small) left. Cinnamon roll is sold out. We've updated your cart.",
   );
 });
 
 test("REFUSE: a 409 without items falls back to stored stock without crashing", async () => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async () =>
-    new Response(JSON.stringify({ error: "Some of your bag has sold out since you added it. Lower the amount, then try again.", reason: "out_of_stock" }), {
+    new Response(JSON.stringify({ error: "Something in your cart has less left than you picked. Lower the amount, then try again.", reason: "out_of_stock" }), {
       status: 409,
       headers: { "Content-Type": "application/json" },
     })) as typeof fetch;
@@ -183,7 +183,7 @@ test("REFUSE: a 409 without items falls back to stored stock without crashing", 
     assert.equal(err.items, undefined);
     const { cart: adjusted, changed } = clampCartToStock(cart);
     assert.equal(adjusted.a?.quantity, 4);
-    assert.equal(stockAdjustedMessage(changed), "Only 4 Cookie box (Small) left. We've updated your bag.");
+    assert.equal(stockAdjustedMessage(changed), "Only 4 Cookie box (Small) left. We've updated your cart.");
   } finally {
     globalThis.fetch = realFetch;
   }

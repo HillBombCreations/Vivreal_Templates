@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useCartContext } from "@/contexts/CartContext";
 import { useSiteData } from "@/contexts/SiteDataContext";
 import { X, Plus, Minus, Trash2, ShoppingBag, Check, Loader2, Tag } from "lucide-react";
-import { BrandMark, deliveryConfigOf, pickupWindows } from "@hillbombcreations/site-renderer";
+import * as Dialog from "@radix-ui/react-dialog";
+import { BrandMark, deliveryConfigOf, lookShopRule, pickupWindows } from "@hillbombcreations/site-renderer";
 import CartChoices from "./CartChoices";
 import {
   checkoutChoice,
@@ -37,6 +38,7 @@ import {
   CheckoutUnavailableError,
   fetchDeliveryQuote,
   validateCoupon,
+  siteSoldWord,
   type CouponPreview,
   type CartLineItemInput,
 } from "@/lib/utils/cartUtils";
@@ -472,7 +474,7 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
           ? applyShortStock(cart || {}, err.items)
           : clampCartToStock(cart || {});
         if (changed.length > 0) setCart(adjusted);
-        setStockNotice(stockAdjustedMessage(changed));
+        setStockNotice(stockAdjustedMessage(changed, siteSoldWord(siteData?.pageConfigs, lookShopRule)));
         return;
       }
       // Re-validation failed at checkout (e.g. code limit hit between apply and
@@ -495,19 +497,17 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
 
   if (!open) return null;
 
+  // F772 (A2n): a Radix Dialog shell around today's body: Escape, the scrim and
+  // Close close it (never while checkout is starting), Tab stays inside, and
+  // focus returns to the cart button that opened it.
   return (
-    <div className="fixed inset-0 z-[60]">
-      <button
-        type="button"
-        className="absolute inset-0 bg-black/35 backdrop-blur-[2px]"
-        onClick={() => !loadingCheckout && onClose?.()}
-        aria-label="Close cart backdrop"
-      />
+    <Dialog.Root open onOpenChange={(next) => { if (!next && !loadingCheckout) onClose?.(); }}>
+      <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-[60] bg-black/35 backdrop-blur-[2px]" />
 
-      <section
-        role="dialog"
-        aria-modal="true"
-        className="absolute inset-x-0 bottom-0 h-[85svh] rounded-t-3xl bg-[var(--surface,#fff)] text-[var(--text-primary,#0b1220)] shadow-2xl md:inset-y-0 md:right-0 md:left-auto md:h-full md:w-[420px] md:rounded-none flex flex-col"
+      <Dialog.Content
+        aria-describedby={undefined}
+        className="fixed z-[61] inset-x-0 bottom-0 h-[85svh] rounded-t-3xl bg-[var(--surface,#fff)] text-[var(--text-primary,#0b1220)] shadow-2xl outline-none md:inset-y-0 md:right-0 md:left-auto md:h-full md:w-[420px] md:rounded-none flex flex-col"
       >
         {/* Header */}
         <div className="sticky top-0 z-10 border-b border-black/10 bg-[var(--surface,#fff)] px-4 pt-4 pb-3">
@@ -518,7 +518,9 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
                   center-cropped letter slice. */}
               <BrandMark src={siteLogo} name={siteData?.name} fallbackSrc={siteData?.favicon} shape="avatar" size={40} radius={14} />
               <div className="leading-tight">
-                <div className="text-base font-semibold">{settings.title}</div>
+                <Dialog.Title asChild>
+                  <div className="text-base font-semibold">{settings.title}</div>
+                </Dialog.Title>
                 <div className="text-xs text-black/55">
                   {totalQty
                     ? `${totalQty} item${totalQty === 1 ? "" : "s"}`
@@ -530,7 +532,7 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
             <button
               type="button"
               onClick={() => !loadingCheckout && onClose?.()}
-              className="h-9 w-9 cursor-pointer rounded-xl border border-black/10 bg-white/70 hover:bg-white"
+              className="h-11 w-11 cursor-pointer rounded-xl border border-black/10 bg-white/70 hover:bg-white"
               aria-label="Close cart"
             >
               <X className="mx-auto h-4 w-4" />
@@ -940,7 +942,8 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
             </>
           )}
         </div>
-      </section>
-    </div>
+      </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

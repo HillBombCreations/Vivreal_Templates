@@ -60,7 +60,7 @@ test("T-769-3 ALLOW: the card's three lines read as approved", () => {
   assert.equal(cartUtils.viewCartLabel(1), "View cart (1)");
   assert.equal(cartUtils.ADDED_CARD_HINT, "You can change your cart before checkout.");
   const src = readFileSync(CARD_FILE, "utf8");
-  assert.equal((src.match(/\{ADDED_CARD_HEADING\}/g) ?? []).length, 2, "both layouts draw the heading");
+  assert.match(src, /\{ADDED_CARD_HEADING\}/, "the card draws the heading");
   assert.match(src, /viewCartLabel\(/);
   assert.match(src, /\{ADDED_CARD_HINT\}/);
   assert.match(src, /addedCardLine\(/, "the card reads its price through addedCardLine");

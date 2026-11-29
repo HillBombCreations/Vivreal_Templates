@@ -54,3 +54,39 @@ export function enterDetailItems<T extends { id: string; raw?: Record<string, un
   });
   return changed ? out : items;
 }
+
+type RelatedEntry = { id: string; raw?: Record<string, unknown> };
+
+/**
+ * F771 A3 (release D, DS24-OQ (3)): the one rule for a related row's pool, a
+ * LOCAL MIRROR of the engine's `relatedPool` (`DetailPage/DetailRelated`, 1.103.0),
+ * which the package barrel does not export. The list as the page scopes it,
+ * without the item itself, and only the same `category` when the item has one.
+ * `detailRelatedPool.parity.test.ts` runs the engine's compiled function and this
+ * one over one table, so a change in the engine that is not mirrored fails here.
+ */
+export function relatedPoolOf<T extends RelatedEntry>(list: readonly T[] | null | undefined, item: RelatedEntry | null | undefined): T[] {
+  if (!Array.isArray(list)) return [];
+  const own = typeof item?.raw?.category === 'string' ? item.raw.category.trim() : '';
+  return list.filter((entry) => {
+    if (!entry || entry.id === item?.id) return false;
+    if (!own) return true;
+    const theirs = typeof entry.raw?.category === 'string' ? entry.raw.category.trim() : '';
+    return theirs === own;
+  });
+}
+
+/**
+ * F771 A3: the related row every detail arm passes (products from a list, other
+ * collection items, team, shows, menu and provider products). Each entry links to
+ * its own page on this site, `/<slug>/<segment>`, never to an item-authored link.
+ * The engine draws it only where the page lists `related` with its switch on.
+ */
+export function detailRelatedItems<T extends RelatedEntry>(
+  list: readonly T[] | null | undefined,
+  item: RelatedEntry | null | undefined,
+  slug: string,
+  segmentOf: (entry: T) => string,
+): Array<T & { href: string }> {
+  return relatedPoolOf(list, item).map((entry) => ({ ...entry, href: `/${slug}/${segmentOf(entry)}` }));
+}

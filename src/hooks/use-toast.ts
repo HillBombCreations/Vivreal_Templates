@@ -181,3 +181,48 @@ function useToast() {
 }
 
 export { useToast, toast }
+
+/** A box on the screen, in CSS pixels from the top left of the viewport. */
+export type ScreenBox = { top: number; bottom: number; left: number; right: number }
+
+/**
+ * F771 L2 (release D, design-f771-resale-product-page.md 5): a notice has two
+ * slots per width and never covers the button that raised it. `anchorBox` is the
+ * last button or link the shopper pressed, `firstSlotBox` where the notice sits
+ * in its first slot. The notice takes the other slot only while that button's
+ * box crosses the first slot; with no pressed button it stays in the first.
+ */
+export function noticeSlot(anchorBox: ScreenBox | null, firstSlotBox: ScreenBox): "first" | "other" {
+  if (!anchorBox) return "first"
+  const crosses =
+    anchorBox.top < firstSlotBox.bottom &&
+    anchorBox.bottom > firstSlotBox.top &&
+    anchorBox.left < firstSlotBox.right &&
+    anchorBox.right > firstSlotBox.left
+  return crosses ? "other" : "first"
+}
+
+/**
+ * F771 L2 and 13 (1.4.11): the notice's red rule and alert icon, picked against
+ * the site's own ground so each reads at least 3:1: #b42318 on a light ground
+ * (6.45:1 on #FFFCF5), #f97066 on a dark one (6.9:1 on #0C0F1A). `surface` is the
+ * computed `--surface` value; anything unreadable counts as light.
+ */
+export function alertInkFor(surface: string): string {
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(surface.trim())
+  let rgb: number[] | null = null
+  if (hex) {
+    const h = hex[1].length === 3 ? hex[1].split("").map((c) => c + c).join("") : hex[1]
+    rgb = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16))
+  } else {
+    const fn = /^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i.exec(surface.trim())
+    if (fn) rgb = [fn[1], fn[2], fn[3]].map(Number)
+  }
+  if (!rgb) return "#b42318"
+  const [r, g, b] = rgb.map((v) => {
+    const c = v / 255
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  })
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+  return luminance < 0.18 ? "#f97066" : "#b42318"
+}

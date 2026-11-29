@@ -11,6 +11,7 @@ import { CHECKOUT_NO_LONGER_AVAILABLE, CHECKOUT_OUT_OF_STOCK, CHECKOUT_SHOP_RULE
 import { readDeliveryQuote, type CheckoutExtras, type DeliveryQuote } from "../../cart/cartSettings.ts";
 import { sitePath } from "../../sitePath.ts";
 import { cartMoney, parseCartPrice } from "../../cartPrice.ts";
+import { storefrontOf } from "../../storefront/storefrontConfig.ts";
 
 interface AddToCartProps {
   product: Product;
@@ -203,8 +204,77 @@ export function addedCardLine(quantity: number, rawPrice: unknown, unit?: string
   return amount === undefined ? head : `${head} × ${cartMoney(amount)}`;
 }
 
-/** Shown when Add to cart refuses because the chosen size has none left. */
-export const SOLD_OUT_ITEM_MESSAGE = "Sorry, that one has sold out. Check back soon.";
+/** How long the "Added to your cart" card stays with no shopper in it (F771 A2). */
+export const ADDED_CARD_CLOSE_MS = 10_000;
+
+/** One thing that happened to the card, at `at` ms. */
+export type AddedCardEvent = { type: "open" | "focusin" | "focusout" | "pointerenter" | "pointerleave"; at: number };
+
+/**
+ * F771 A2, the card's one close rule (design-f771-resale-product-page.md 5,
+ * 13 (2.2.1)): it closes itself 10 s after it opens unless the shopper has moved
+ * focus inside it (Tab or a press) or the pointer is over it, and then 10 s after
+ * they leave it. Returns the instant it closes, or `null` while it is held. A
+ * screen reader's virtual cursor fires no focus, so it never holds the card; the
+ * card's own focus move to its heading on open is not reported as `focusin`.
+ */
+export function cardCloseAt(events: readonly AddedCardEvent[]): number | null {
+  let focusInside = false;
+  let pointerInside = false;
+  let releasedAt: number | null = null;
+  for (const e of events) {
+    const wasHeld = focusInside || pointerInside;
+    if (e.type === "open") {
+      focusInside = false;
+      pointerInside = false;
+      releasedAt = e.at;
+      continue;
+    }
+    if (e.type === "focusin") focusInside = true;
+    if (e.type === "focusout") focusInside = false;
+    if (e.type === "pointerenter") pointerInside = true;
+    if (e.type === "pointerleave") pointerInside = false;
+    if (wasHeld && !(focusInside || pointerInside)) releasedAt = e.at;
+  }
+  if (releasedAt === null || focusInside || pointerInside) return null;
+  return releasedAt + ADDED_CARD_CLOSE_MS;
+}
+
+/**
+ * F771 W-771-14b (DS24-OQ (2), one name per state): the add-refused notice says
+ * the shop's own sold word, "Sorry, that one is {word}." "Check back soon" is
+ * gone: it promised a restock no shop had made.
+ */
+export function soldOutMessage(soldWord = "Sold out"): string {
+  const word = soldWord.trim().toLowerCase() || "sold out";
+  return `Sorry, that one is ${word}.`;
+}
+
+/** Shown when Add to cart refuses on a standard shop (word "Sold out"). */
+export const SOLD_OUT_ITEM_MESSAGE = soldOutMessage();
+
+type ShopRuleOf = (shell: unknown) => { soldOutWord: string } | null;
+
+/**
+ * F771 W2t: the site's one sold word, read once per site for the add-refused
+ * notice and the cart's lines: the first storefront page's binding's own
+ * `soldLabel`, else its look's word (`ruleOf`, the engine's `lookShopRule`,
+ * passed in because this module runs under plain Node and the engine barrel
+ * cannot load there), else "Sold out". The same order as the engine's
+ * `soldWord`, held to it by `siteSoldWord.test.ts` over the engine's own table.
+ */
+export function siteSoldWord(pages: unknown, ruleOf: ShopRuleOf): string {
+  const list = Array.isArray(pages) ? pages : [];
+  for (const page of list) {
+    const found = storefrontOf(page as { blocks?: unknown });
+    if (!found.found) continue;
+    const config = found.sectionConfig ?? {};
+    const own = config.soldLabel;
+    if (typeof own === "string" && own.trim()) return own.trim();
+    return ruleOf(config.shell)?.soldOutWord ?? "Sold out";
+  }
+  return "Sold out";
+}
 
 /**
  * Why `handleAddToCart` answered `false`, in the shopper's words: the chosen
@@ -214,6 +284,7 @@ export function addRefusal(
   product: Product,
   selectedVariant: string | null,
   cart: Cart = {},
+  soldWord = "Sold out",
 ): { title: string; description: string } {
   const priceID = resolveVariantableString(product.checkoutIdentifier ?? product.default_price, selectedVariant) ?? "";
   const variant = resolveVariant(selectedVariant, product) ?? "default";
@@ -224,14 +295,14 @@ export function addRefusal(
   const sharedGone =
     typeof stock === "number" && isSharedStock(product) && sharedAllowance(cart, product._id, cartKey, stock) === 0;
   if (stock === 0 || sharedGone) {
-    return { title: "Sold out", description: SOLD_OUT_ITEM_MESSAGE };
+    return { title: soldWord.trim() || "Sold out", description: soldOutMessage(soldWord) };
   }
   return { title: "Not available online", description: UNBUYABLE_ITEM_MESSAGE };
 }
 
 /** Storefront Phase 0.2: shown when a bag holds a line with no checkout price. */
 export const UNBUYABLE_LINE_MESSAGE =
-  "Something in your bag can't be bought online yet. Remove it, then check out.";
+  "Something in your cart can't be bought online yet. Remove it, then check out.";
 
 /**
  * Shown when Add to cart refuses because the item carries no checkout price.

@@ -12,13 +12,14 @@ import {
   buyNowCart,
   fetchCartQuote,
   CheckoutShopRuleError,
+  siteSoldWord,
 } from "@/lib/utils/cartUtils";
 import { quoteAsksQuestion } from "@/lib/cart/cartAsks";
 import { resolveVariantableString } from "@/lib/utils/variantUtils";
 import { rendererProductToTemplates } from "@/lib/cartProduct";
 import { toast } from "@/hooks/use-toast";
 import { shipsOrders } from "@/lib/shipping";
-import { deliveryConfigOf } from "@hillbombcreations/site-renderer";
+import { deliveryConfigOf, lookShopRule } from "@hillbombcreations/site-renderer";
 import { cartNeedsChoices, readCartSettings } from "@/lib/cart/cartSettings";
 
 /** How long a refusal stays up. Longer than a confirmation: it has to be read. */
@@ -41,6 +42,8 @@ export function useCartAdapter(): CartAdapter | null {
   return useMemo<CartAdapter | null>(() => {
     if (!cartCtx) return null;
     const { cart, setCart } = cartCtx;
+    // F771 W2t: the shop's own sold word for the add-refused notice.
+    const soldWord = siteSoldWord(siteData?.pageConfigs, lookShopRule);
     return {
       addToCart: ({ product, variant, quantity }) => {
         const templatesProduct = rendererProductToTemplates(product);
@@ -59,7 +62,7 @@ export function useCartAdapter(): CartAdapter | null {
           toast({
             variant: "destructive",
             // F385: the bag is passed so a shared count already in it reads as sold out.
-            ...addRefusal(templatesProduct, variant, cart),
+            ...addRefusal(templatesProduct, variant, cart, soldWord),
             duration: FAILURE_TOAST_MS,
           });
         }
@@ -75,7 +78,7 @@ export function useCartAdapter(): CartAdapter | null {
         const addAndOpenCart = () => {
           const added = handleAddToCart({ product: templatesProduct, selectedVariant: variant, quantity, cart, setCart });
           if (added) cartCtx.setOpenCartMenu(true);
-          else toast({ variant: "destructive", ...addRefusal(templatesProduct, variant, cart), duration: FAILURE_TOAST_MS });
+          else toast({ variant: "destructive", ...addRefusal(templatesProduct, variant, cart, soldWord), duration: FAILURE_TOAST_MS });
         };
         // Owner ideas T13/T15: with a note, a pickup time, a minimum or a
         // choice of pickup and delivery, the shopper decides in the cart, so

@@ -22,7 +22,7 @@ test("ALLOW: every other failure keeps its generic sentence and no stock reason"
   // A 409 with no `errorCode` (an older Client): nothing says why, so the bag
   // keeps the generic sentence. A `not_for_sale` 409 never reaches it (below).
   assert.deepEqual(checkoutRefusal(409, "This item cannot be bought online"), {
-    error: "Something in your bag is no longer available. Refresh the page, then try again.",
+    error: "Something in your cart is no longer available. Refresh the page, then try again.",
   });
   assert.equal(checkoutRefusal(409, undefined).reason, undefined);
   assert.equal(checkoutRefusal(400, "Not enough stock available").reason, undefined, "only a 409 is a stock refusal");
@@ -82,7 +82,7 @@ test("REFUSE (review concern B): REQUEST_FAILED, and any unknown code, shows the
     const refusal = checkoutRefusal(409, "x", { success: false, error: "x", errorCode, items: [{ priceId: "p", available: 1 }] });
     assert.deepEqual(
       refusal,
-      { error: "Something in your bag is no longer available. Refresh the page, then try again." },
+      { error: "Something in your cart is no longer available. Refresh the page, then try again." },
       String(errorCode),
     );
   }
@@ -103,7 +103,7 @@ const NOT_READY_409 = {
 const PAUSED_409 = {
   success: false,
   data: null,
-  error: "This item is not for sale right now. Take it out of your bag, then check out the rest.",
+  error: "This item is not for sale right now. Remove it from your cart, then check out the rest.",
   errorCode: "not_for_sale",
   ownerSafe: true,
 };
@@ -117,13 +117,13 @@ test("ALLOW (FP2-02): a shop that cannot take orders yet says so", () => {
 });
 
 test("ALLOW (FP2-06): each not_for_sale sentence the server wrote for shoppers is shown as written", () => {
-  assert.deepEqual(checkoutRefusal(409, PAUSED_409.error, PAUSED_409), { error: "This item is not for sale right now. Take it out of your bag, then check out the rest." });
+  assert.deepEqual(checkoutRefusal(409, PAUSED_409.error, PAUSED_409), { error: "This item is not for sale right now. Remove it from your cart, then check out the rest." });
 });
 
 test("REFUSE (W1, D11): the retired 'the shop has been told' sentence is never shown, even marked ownerSafe", () => {
   const refusal = checkoutRefusal(409, RETIRED_INACTIVE_409.error, RETIRED_INACTIVE_409);
   assert.doesNotMatch(refusal.error, /has been told/i);
-  assert.deepEqual(refusal, { error: "This item is not for sale right now. Take it out of your bag, then check out the rest." });
+  assert.deepEqual(refusal, { error: "This item is not for sale right now. Remove it from your cart, then check out the rest." });
 });
 
 test("REFUSE (FP2-06): no not_for_sale 409 ever says Refresh, and none carries the stock reason", () => {
@@ -146,15 +146,15 @@ test("REFUSE (FP2-06): no not_for_sale 409 ever says Refresh, and none carries t
 test("REFUSE (FP2-06): upstream text off the closed list, or not marked ownerSafe, is never echoed", () => {
   const leak = "No active Stripe integration found for this group";
   assert.deepEqual(checkoutRefusal(409, leak, { errorCode: "not_for_sale", ownerSafe: true, error: leak }), {
-    error: "This item is not for sale right now. Take it out of your bag, then check out the rest.",
+    error: "This item is not for sale right now. Remove it from your cart, then check out the rest.",
   });
   // A listed sentence without ownerSafe reads as the generic not_for_sale one.
   assert.deepEqual(checkoutRefusal(409, NOT_READY_409.error, { ...NOT_READY_409, reason: undefined, ownerSafe: undefined }), {
-    error: "This item is not for sale right now. Take it out of your bag, then check out the rest.",
+    error: "This item is not for sale right now. Remove it from your cart, then check out the rest.",
   });
   // An unknown reason does not borrow the shop sentence.
   assert.deepEqual(checkoutRefusal(409, "x", { ...PAUSED_409, reason: "something_else" }), {
-    error: "This item is not for sale right now. Take it out of your bag, then check out the rest.",
+    error: "This item is not for sale right now. Remove it from your cart, then check out the rest.",
   });
 });
 

@@ -45,6 +45,8 @@ interface ProductDetailRendererProps {
    * Templates `Product` carries no authored link.
    */
   itemSummary?: ItemSummary;
+  /** F771 A3: the related row (`detailRelatedItems`), drawn where the page lists `related` with its switch on. */
+  relatedItems?: ContentItem[];
 }
 
 /**
@@ -63,6 +65,7 @@ export default function ProductDetailRenderer({
   productSource,
   collectionItems,
   itemSummary,
+  relatedItems,
 }: ProductDetailRendererProps) {
   const cartCtx = useOptionalCart();
   const cartProduct = useMemo(() => rendererProductToTemplates(item), [item]);
@@ -90,6 +93,7 @@ export default function ProductDetailRenderer({
           storefrontConfig,
           productSource,
           collectionItems,
+          relatedItems,
           onProductAddedToCart: ({ variant, quantity }: { variant: string | null; quantity: number }) => {
             setAddedVariant(variant);
             setAddedQuantity(quantity);

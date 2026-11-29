@@ -175,7 +175,7 @@ export async function getAllProductsRead(
 export async function getProductByIdRead(
   productId: string,
   integrationType?: string,
-): Promise<{ product: Product | null; degraded: boolean; fromFloor: boolean; richTextImageUrls: Record<string, string> }> {
+): Promise<{ product: Product | null; products: Product[]; degraded: boolean; fromFloor: boolean; richTextImageUrls: Record<string, string> }> {
   // Omitted integrationType falls back to stripe inside getProductsRead, the
   // legacy default for callers that don't know the page's payments provider.
   //
@@ -188,6 +188,8 @@ export async function getProductByIdRead(
   const { products, degraded, fromFloor, richTextImageUrls } = await getAllProductsRead(integrationType);
   return {
     product: products.find((p) => p._id === productId) ?? null,
+    // F771 A3: the shop's whole list, already read, for the product page's related row.
+    products,
     degraded,
     fromFloor,
     richTextImageUrls,

@@ -23,7 +23,7 @@ const CLIENT_CHECKOUT_CODES = [
 ] as const;
 
 const GENERIC = new Set([
-  'Something in your bag is no longer available. Refresh the page, then try again.',
+  'Something in your cart is no longer available. Refresh the page, then try again.',
   'We could not start checkout. Refresh the page, then try again.',
   'We could not start checkout just now. Please try again in a moment.',
   'Checkout is busy right now. Wait a moment, then try again.',

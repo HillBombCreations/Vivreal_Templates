@@ -115,7 +115,7 @@ test("[T-385 REFUSE (a)] a stock of 6 on a product with options never lets more 
 test("[T-385 REFUSE (a)] that last refusal reads as sold out, in the bag's existing words", () => {
   const cart: Cart = { bread_Sourdough: sharedLine("Sourdough", 4), bread_Rye: sharedLine("Rye", 2) };
   assert.deepEqual(addRefusal(bread(6), "Wheat", cart), { title: "Sold out", description: SOLD_OUT_ITEM_MESSAGE });
-  assert.equal(SOLD_OUT_ITEM_MESSAGE, "Sorry, that one has sold out. Check back soon.");
+  assert.equal(SOLD_OUT_ITEM_MESSAGE, "Sorry, that one is sold out.");
 });
 
 test("[T-385 REFUSE (a)] a bag above a shared count is brought within it, earlier lines first", () => {
@@ -124,7 +124,7 @@ test("[T-385 REFUSE (a)] a bag above a shared count is brought within it, earlie
   assert.equal(next["bread_Sourdough"]?.quantity, 5);
   assert.equal(next["bread_Rye"]?.quantity, 1);
   assert.deepEqual(changed, [{ name: "Bread (Rye)", available: 1 }]);
-  assert.equal(cartStock.stockAdjustedMessage(changed), "Only 1 Bread (Rye) left. We've updated your bag.");
+  assert.equal(cartStock.stockAdjustedMessage(changed), "Only 1 Bread (Rye) left. We've updated your cart.");
 });
 
 test("[T-385 REFUSE (a)] the bag's + and quantity cap follow what the shared count leaves", () => {

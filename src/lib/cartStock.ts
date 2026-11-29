@@ -432,18 +432,24 @@ export function withoutRefusedLine(names: readonly string[]): string | null {
   return "Without " + listed + ", which are no longer available.";
 }
 
-/** The bag's one-tap button for lines checkout no longer sells. */
-export const REMOVE_UNAVAILABLE_LABEL = "Remove from bag";
+/** The cart's one button for lines checkout no longer sells (F771 W-771-8, S-1). */
+export const REMOVE_UNAVAILABLE_LABEL = "Remove from cart";
 
 /** Shown when checkout refuses for stock and the bag cannot tell which line. */
 export const STOCK_REFUSAL_FALLBACK_COPY =
-  "Some of your bag has sold out since you added it. Lower the amount, then try again.";
+  "Something in your cart has less left than you picked. Lower the amount, then try again.";
 
-/** What the shopper reads after the bag was brought down to stock. */
-export function stockAdjustedMessage(changed: readonly StockAdjustment[]): string {
+/**
+ * What the shopper reads after the cart was brought down to stock. A line with
+ * none left says the shop's own sold word (F771 W-771-10b: "{name} is sold.",
+ * "{name} is sold out.", "{name} is unavailable."), read once per site by
+ * `siteSoldWord`; with no word passed it is the standard shop's "Sold out".
+ */
+export function stockAdjustedMessage(changed: readonly StockAdjustment[], soldWord = "Sold out"): string {
   if (changed.length === 0) return STOCK_REFUSAL_FALLBACK_COPY;
+  const word = soldWord.trim().toLowerCase() || "sold out";
   const sentences = changed.map(({ name, available }) =>
-    available > 0 ? "Only " + available + " " + name + " left." : name + " has sold out.",
+    available > 0 ? "Only " + available + " " + name + " left." : name + " is " + word + ".",
   );
-  return sentences.join(" ") + " We've updated your bag.";
+  return sentences.join(" ") + " We've updated your cart.";
 }

@@ -169,7 +169,10 @@ const isInsufficientStock = (body: unknown) =>
  * build still sending the retired sentence reads as that same sentence here.
  */
 const SHOP_NOT_READY = "This shop is not taking orders yet.";
-const ITEM_NOT_FOR_SALE = "This item is not for sale right now. Take it out of your bag, then check out the rest.";
+// F771 W-771-15 (VP-03 FIX): one shopping word, "cart"; byte equal to VR_Client_API
+// #146's PRODUCT_INACTIVE_MESSAGE, so the server's sentence passes the closed list.
+// Its older "Take it out of your bag" body is OFF the list and reads as this one.
+const ITEM_NOT_FOR_SALE = "This item is not for sale right now. Remove it from your cart, then check out the rest.";
 const OWNER_SAFE_NOT_FOR_SALE: ReadonlySet<string> = new Set([ITEM_NOT_FOR_SALE, SHOP_NOT_READY]);
 
 /**
@@ -209,7 +212,7 @@ export function checkoutRefusal(status: number, upstreamError: unknown, upstream
     // The bag replaces this with the exact lines and counts it can name.
     const items = readShortStockLines(upstreamBody);
     return {
-      error: "Some of your bag has sold out since you added it. Lower the amount, then try again.",
+      error: "Something in your cart has less left than you picked. Lower the amount, then try again.",
       reason: CHECKOUT_OUT_OF_STOCK,
       ...(items ? { items } : {}),
     };
@@ -232,7 +235,7 @@ export function checkoutRefusal(status: number, upstreamError: unknown, upstream
   const notForSale = status === 409 ? notForSaleSentence(upstreamBody) : undefined;
   if (notForSale) return { error: notForSale };
   if (status === 404 || status === 409 || status === 422) {
-    return { error: "Something in your bag is no longer available. Refresh the page, then try again." };
+    return { error: "Something in your cart is no longer available. Refresh the page, then try again." };
   }
   if (status === 429) {
     return { error: "Checkout is busy right now. Wait a moment, then try again." };
