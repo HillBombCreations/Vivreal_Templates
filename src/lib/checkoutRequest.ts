@@ -3,6 +3,7 @@
  * checkout will not start. Pure and free of `next/server`, so it runs under
  * `node --test`; the route is the thin call site.
  */
+import { readSeasonOut, type SeasonOut } from "./seasonOut.ts";
 import { NO_WAY_TO_GET_ORDER } from "./cart/cartSettings.ts";
 
 /** The `reason` the route adds when checkout refused a line for stock. */
@@ -109,6 +110,8 @@ export interface CheckoutRefusal {
   reason?: typeof CHECKOUT_OUT_OF_STOCK | typeof CHECKOUT_SHOP_RULE | typeof CHECKOUT_NO_LONGER_AVAILABLE;
   /** With `reason: no_longer_available`, the checkout price ids Client named, when it named any. */
   unavailable?: string[];
+  /** F749: of those, the lines out of season (a Show product), by price id, with when it is back. */
+  unavailableSeasons?: Record<string, SeasonOut>;
   /** The shop rule's code, only with `reason: shop_rule`, and only a key of `SHOP_RULE_SENTENCES`. */
   code?: string;
   /** Present only when VR_Client_API named the short lines (Client #117 and later). */
@@ -152,6 +155,24 @@ function readUnavailableLines(body: unknown): string[] | undefined {
     return typeof priceId === "string" && priceId ? [priceId] : [];
   });
   return ids.length > 0 ? ids : undefined;
+}
+
+/**
+ * F749 (SV-25 S4): the lines of that refusal whose product is out of season and
+ * shown, `{ priceId, seasonOut }`, by price id. Malformed entries dropped; none
+ * at all is `undefined`, so a refusal with no season line is byte for byte today's.
+ */
+function readUnavailableSeasons(body: unknown): Record<string, SeasonOut> | undefined {
+  const items = (body as { items?: unknown }).items;
+  if (!Array.isArray(items)) return undefined;
+  const out: Record<string, SeasonOut> = {};
+  for (const entry of items) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const { priceId, seasonOut } = entry as { priceId?: unknown; seasonOut?: unknown };
+    const season = readSeasonOut(seasonOut);
+    if (typeof priceId === "string" && priceId && season) out[priceId] = season;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 const isInsufficientStock = (body: unknown) =>
@@ -223,7 +244,13 @@ export function checkoutRefusal(status: number, upstreamError: unknown, upstream
       : "";
   if (ruleCode === "ITEM_NO_LONGER_AVAILABLE") {
     const unavailable = readUnavailableLines(upstreamBody);
-    return { error: NO_LONGER_AVAILABLE_COPY, reason: CHECKOUT_NO_LONGER_AVAILABLE, ...(unavailable ? { unavailable } : {}) };
+    const unavailableSeasons = readUnavailableSeasons(upstreamBody);
+    return {
+      error: NO_LONGER_AVAILABLE_COPY,
+      reason: CHECKOUT_NO_LONGER_AVAILABLE,
+      ...(unavailable ? { unavailable } : {}),
+      ...(unavailableSeasons ? { unavailableSeasons } : {}),
+    };
   }
   // Own keys only: a code like "constructor" must not resolve through the prototype.
   const shopRule = Object.hasOwn(SHOP_RULE_SENTENCES, ruleCode) ? SHOP_RULE_SENTENCES[ruleCode] : undefined;

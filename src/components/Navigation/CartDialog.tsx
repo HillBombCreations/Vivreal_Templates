@@ -5,7 +5,7 @@ import { useCartContext } from "@/contexts/CartContext";
 import { useSiteData } from "@/contexts/SiteDataContext";
 import { X, Plus, Minus, Trash2, ShoppingBag, Check, Loader2, Tag } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { BrandMark, deliveryConfigOf, lookShopRule, pickupWindows } from "@hillbombcreations/site-renderer";
+import { BrandMark, deliveryConfigOf, lookShopRule, nowInZone, pickupWindows, scheduleTimezone, seasonOutLabel } from "@hillbombcreations/site-renderer";
 import CartChoices from "./CartChoices";
 import {
   checkoutChoice,
@@ -39,6 +39,7 @@ import {
   fetchDeliveryQuote,
   validateCoupon,
   siteSoldWord,
+  refusedBlock,
   type CouponPreview,
   type CartLineItemInput,
 } from "@/lib/utils/cartUtils";
@@ -56,7 +57,8 @@ import {
   showsJoinBox,
   unansweredRequired,
 } from "@/lib/cart/cartAsks";
-import { applyShortStock, atLineCap, clampCartToStock, linesCounted, nextLineQuantity, REMOVE_UNAVAILABLE_LABEL, stockAdjustedMessage, withoutRefusedLine, withoutUnavailableLines } from "@/lib/cartStock";
+import { applyShortStock, atLineCap, clampCartToStock, linesCounted, nextLineQuantity, REMOVE_UNAVAILABLE_LABEL, stockAdjustedMessage, withoutUnavailableLines } from "@/lib/cartStock";
+import { seasonLineWords, withoutRefusedLineWithReasons, type SeasonOut } from "@/lib/seasonOut";
 import { shipsOrders } from "@/lib/shipping";
 import { couponPreviewDiscount, COUPON_NO_EFFECT_COPY } from "@/lib/couponPreview";
 import { cartMoney } from "@/lib/cartPrice";
@@ -115,7 +117,7 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
   // so the cart-change effect that clears a code's error cannot wipe it.
   const [stockNotice, setStockNotice] = useState<string | null>(null);
   // Client F30: lines checkout no longer sells, by checkout price id, with the words to show.
-  const [unavailable, setUnavailable] = useState<{ message: string; priceIds: string[] } | null>(null);
+  const [unavailable, setUnavailable] = useState<{ message: string; priceIds: string[]; seasons?: Record<string, SeasonOut> } | null>(null);
   // F642 (release C, SQP-T1): a Square shop's product questions, answered in
   // the cart (lib/cart/cartAsks.ts). Answers by product; the box a required
   // question was left empty in, once Checkout was pressed; and the box to
@@ -246,8 +248,11 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
   const blocked = choiceBlock({ settings, kind, pickupOffered, pickupAt, deliveryInArea: delivery?.inArea === true });
   const choiceMissing = blocked !== null;
   // Client F30: the bag's own names for the lines checkout no longer sells (none from an older Client).
-  const unavailableNames = unavailable ? withoutUnavailableLines(cart || {}, unavailable.priceIds).removed : [];
-  const totalLeavesOut = withoutRefusedLine(unavailableNames);
+  // F749 (5.4.3): each refused line with its season, the headline and the one button.
+  const refused = unavailable ? refusedBlock(cart || {}, unavailable) : null;
+  const totalLeavesOut = refused ? withoutRefusedLineWithReasons(refused.lines.map((l) => ({ name: l.name, season: Boolean(l.season) }))) : null;
+  // Today on the shop's clock (the engine's shopTodayKey, which the barrel does not export).
+  const shopToday = nowInZone(scheduleTimezone(siteData?.timezone)).dateISO;
 
   const onCheckZip = async () => {
     const clean = cleanZip(zip);
@@ -464,7 +469,7 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
       }
       if (err instanceof CheckoutUnavailableError) {
         // Keep every choice and the code; the shopper takes the named lines out in one tap.
-        setUnavailable({ message: err.message, priceIds: err.priceIds ?? [] });
+        setUnavailable({ message: err.message, priceIds: err.priceIds ?? [], ...(err.seasons ? { seasons: err.seasons } : {}) });
         return;
       }
       if (err instanceof CheckoutStockError) {
@@ -825,12 +830,21 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
             </div>
           ) : null}
 
-          {unavailable ? (
+          {unavailable && refused ? (
             <div className="mb-2 text-xs font-medium" role="alert">
-              <div>{unavailable.message}</div>
-              {unavailableNames.length > 0 ? (
-                <div className="mt-1 flex items-center justify-between gap-2">
-                  <span className="min-w-0 truncate text-black/70">{unavailableNames.join(", ")}</span>
+              <div>{refused.headline}</div>
+              {/* F749: a season line on a line of its own, wrapping, never cut. */}
+              {refused.lines.filter((l) => l.season).map((l) => (
+                <div key={`season-${l.name}`} className="mt-1 text-black/70">
+                  {seasonLineWords(l.name, l.season!, seasonOutLabel(l.season, shopToday))}
+                </div>
+              ))}
+              {refused.lines.some((l) => !l.season) ? (
+                <div className="mt-1 min-w-0 truncate text-black/70">{refused.lines.filter((l) => !l.season).map((l) => l.name).join(", ")}</div>
+              ) : null}
+              {/* One Remove under all the named lines, whenever any line is refused. */}
+              {refused.showRemove ? (
+                <div className="mt-1 flex justify-end">
                   <button
                     type="button"
                     onClick={() => {

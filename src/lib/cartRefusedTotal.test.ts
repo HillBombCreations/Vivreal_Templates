@@ -42,7 +42,8 @@ test("REFUSE (F526 T12): a line checkout refused is left out of the total at onc
   assert.equal(withoutRefusedLine(["Pumpkin bread", "Rye"]), "Without Pumpkin bread and Rye, which are no longer available.");
   assert.equal(withoutRefusedLine(["A", "B", "C"]), "Without A, B and C, which are no longer available.");
   assert.match(dialog, /bagTotals\(linesCounted\(itemsArray, unavailable\?\.priceIds \?\? \[\]\), quote,/, "the dialog totals the counted lines");
-  assert.match(dialog, /const totalLeavesOut = withoutRefusedLine\(unavailableNames\);/);
+  // F749: the total line names each left-out line with its reason (a season line or not).
+  assert.match(dialog, /const totalLeavesOut = refused \? withoutRefusedLineWithReasons\(refused\.lines\.map/);
 });
 
 test("ALLOW (F526 T12): an accepted bag keeps its total and shows no Without line", () => {

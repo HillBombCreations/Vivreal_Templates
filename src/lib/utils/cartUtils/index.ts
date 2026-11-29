@@ -12,6 +12,7 @@ import { readDeliveryQuote, type CheckoutExtras, type DeliveryQuote } from "../.
 import { sitePath } from "../../sitePath.ts";
 import { cartMoney, parseCartPrice } from "../../cartPrice.ts";
 import { storefrontOf } from "../../storefront/storefrontConfig.ts";
+import { readSeasonOut, SEASON_ONLY_HEADLINE, type SeasonOut } from "../../seasonOut.ts";
 
 interface AddToCartProps {
   product: Product;
@@ -157,10 +158,13 @@ export class CheckoutStockError extends Error {
 export class CheckoutUnavailableError extends Error {
   /** The checkout price ids Client named; absent from an older Client. */
   readonly priceIds?: string[];
-  constructor(message: string, priceIds?: string[]) {
+  /** F749: of those, the lines out of season, by price id; absent when none is. */
+  readonly seasons?: Record<string, SeasonOut>;
+  constructor(message: string, priceIds?: string[], seasons?: Record<string, SeasonOut>) {
     super(message);
     this.name = "CheckoutUnavailableError";
     if (priceIds) this.priceIds = priceIds;
+    if (seasons) this.seasons = seasons;
   }
 }
 
@@ -389,7 +393,15 @@ export async function handleCheckout({
   if (data.reason === CHECKOUT_NO_LONGER_AVAILABLE) {
     // Our own route already validated `unavailable` (lib/checkoutRequest.ts).
     const ids = Array.isArray(data.unavailable) ? data.unavailable.filter((id: unknown): id is string => typeof id === "string") : [];
-    throw new CheckoutUnavailableError(message, ids.length > 0 ? ids : undefined);
+    // F749: the season lines, re-read so nothing malformed reaches the cart's words.
+    const seasons: Record<string, SeasonOut> = {};
+    if (data.unavailableSeasons && typeof data.unavailableSeasons === "object") {
+      for (const [id, value] of Object.entries(data.unavailableSeasons as Record<string, unknown>)) {
+        const season = readSeasonOut(value);
+        if (season && ids.includes(id)) seasons[id] = season;
+      }
+    }
+    throw new CheckoutUnavailableError(message, ids.length > 0 ? ids : undefined, Object.keys(seasons).length > 0 ? seasons : undefined);
   }
   if (data.reason === CHECKOUT_OUT_OF_STOCK) {
     // Our own route already validated `items` (lib/checkoutRequest.ts).
@@ -526,4 +538,26 @@ export async function fetchDeliveryQuote(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * F749 (design 5.4.3, B7r): what the cart's refused block says. Every refused
+ * line (by price id, in cart order) with its name and its season, when out of
+ * season; the headline (W-749-B3 when EVERY refused line is a season line, else
+ * the message checkout sent); and whether the one Remove button shows (whenever
+ * any line is refused, not only when an unseasoned name is listed).
+ */
+export function refusedBlock(
+  cart: Cart,
+  unavailable: { message: string; priceIds: readonly string[]; seasons?: Record<string, SeasonOut> },
+): { headline: string; lines: Array<{ name: string; season?: SeasonOut }>; showRemove: boolean } {
+  const ids = new Set(unavailable.priceIds);
+  const lines: Array<{ name: string; season?: SeasonOut }> = [];
+  for (const line of Object.values(cart)) {
+    if (!ids.has(line.priceID)) continue;
+    const season = unavailable.seasons?.[line.priceID];
+    lines.push(season ? { name: line.name, season } : { name: line.name });
+  }
+  const allSeason = lines.length > 0 && lines.every((l) => l.season);
+  return { headline: allSeason ? SEASON_ONLY_HEADLINE : unavailable.message, lines, showRemove: unavailable.priceIds.length > 0 };
 }
