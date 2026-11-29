@@ -48,9 +48,20 @@ function squareVariantKey(objectValue: Record<string, unknown>, lineId: string):
  * map (Stripe `default_price`, Square `price`) AND `stock` is a plain object.
  * A product priced per option, or with one plain count, is never this shape.
  */
+/**
+ * SV-16 (release D, C5-06, F658 with F743): a per-size count exists only when
+ * `stock` is a plain object holding at least one size; `{}` reads as no
+ * tracking (the case file's `stockTracking`), so a product saved with an empty
+ * map sells untracked instead of the cart refusing it as a size it cannot find.
+ * The same rule as VR_Client_API #146's `isTrackedStock` (`optionStock.js`).
+ */
+function isTrackedStock(stock: unknown): boolean {
+  return isPlainObject(stock) && Object.keys(stock).length > 0;
+}
+
 function isOneCountPerOption(provider: StockProvider, objectValue: Record<string, unknown>): boolean {
   const price = provider === "square" ? objectValue.price : objectValue.default_price;
-  return !isPlainObject(price) && isPlainObject(objectValue.stock);
+  return !isPlainObject(price) && isTrackedStock(objectValue.stock);
 }
 
 /**

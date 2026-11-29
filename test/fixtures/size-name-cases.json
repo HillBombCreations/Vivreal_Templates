@@ -1,0 +1,29 @@
+{"v":1,
+"rule":"SV-16 size names",
+"names":[
+  {"id":"plain","name":"Dozen","others":[],"valid":true},
+  {"id":"beside-another","name":"Box of 6","others":["Dozen"],"valid":true},
+  {"id":"third-of-three","name":"Large","others":["Small","Medium"],"valid":true},
+  {"id":"case-differs","name":"dozen","others":["Dozen"],"valid":true},
+  {"id":"square-default","name":"Option 1","others":[],"valid":true},
+  {"id":"empty","name":"","others":[],"valid":false},
+  {"id":"spaces-only","name":"   ","others":[],"valid":false},
+  {"id":"leading-space","name":" Large","others":[],"valid":false},
+  {"id":"trailing-space","name":"Large ","others":[],"valid":false},
+  {"id":"dot","name":"1.5 lb","others":[],"valid":false},
+  {"id":"dollar","name":"$5 box","others":[],"valid":false},
+  {"id":"repeat","name":"Dozen","others":["Dozen"],"valid":false}
+],
+"checkout":[
+  {"id":"exact","requested":"Dozen","storedKeys":["Dozen","Box of 6"],"sells":true},
+  {"id":"padded","requested":"Dozen ","storedKeys":["Dozen"],"sells":false},
+  {"id":"unknown","requested":"Half dozen","storedKeys":["Dozen"],"sells":false},
+  {"id":"case-differs","requested":"dozen","storedKeys":["Dozen"],"sells":false}
+],
+"stockTracking":[
+  {"id":"empty-object","stock":{},"tracked":false},
+  {"id":"absent","tracked":false},
+  {"id":"null","stock":null,"tracked":false},
+  {"id":"one-size","stock":{"Dozen":3},"tracked":true},
+  {"id":"zero-left","stock":{"Dozen":0},"tracked":true}
+]}
