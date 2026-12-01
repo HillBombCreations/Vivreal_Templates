@@ -325,6 +325,20 @@ export const UNBUYABLE_ITEM_MESSAGE =
 export const BUY_NOW_FAILED_MESSAGE =
   "We could not start checkout. Refresh the page, then try again.";
 
+/** The cart's words when checkout refused and said nothing the shopper can read. */
+export const CHECKOUT_NOT_STARTED_COPY = "Checkout could not be started. Please try again.";
+
+/**
+ * D-76 (release D): the line the cart draws above Checkout for a refusal no
+ * other notice owns (not a shop rule, a line no longer sold or a stock
+ * shortfall): the refusal's own words (our route's `checkoutRefusal`, or a
+ * line's `CheckoutLineError`), else `CHECKOUT_NOT_STARTED_COPY`. Never empty,
+ * so no refused checkout ends with nothing on screen.
+ */
+export function checkoutRefusalLine(err: unknown): string {
+  return err instanceof Error && err.message.trim() ? err.message : CHECKOUT_NOT_STARTED_COPY;
+}
+
 /** Thrown before any request when a bag line has no checkout price. */
 export class CheckoutLineError extends Error {
   constructor(message: string) {
@@ -384,9 +398,7 @@ export async function handleCheckout({
   // Re-validation failed (e.g. the code's limit was hit between apply and
   // checkout, or the sale ended). Surface a clear error so the caller can clear
   // the code and never proceeds silently (plan §5.5 / R2).
-  const message =
-    (typeof data.error === "string" && data.error) ||
-    "Checkout could not be started. Please try again.";
+  const message = (typeof data.error === "string" && data.error) || CHECKOUT_NOT_STARTED_COPY;
   if (data.reason === CHECKOUT_SHOP_RULE) {
     throw new CheckoutShopRuleError(message, typeof data.code === "string" ? data.code : undefined);
   }

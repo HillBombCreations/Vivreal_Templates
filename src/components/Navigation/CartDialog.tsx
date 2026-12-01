@@ -36,6 +36,7 @@ import {
   CheckoutShopRuleError,
   CheckoutStockError,
   CheckoutUnavailableError,
+  checkoutRefusalLine,
   fetchDeliveryQuote,
   validateCoupon,
   siteSoldWord,
@@ -110,6 +111,11 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
   // never stack the code on a sale (F4, review-3 BLOCK 5; see lib/cartQuote.ts).
   const [codeNewSubtotal, setCodeNewSubtotal] = useState<number | null>(null);
   const [codeError, setCodeError] = useState<string | null>(null);
+  // D-76: a checkout refusal no other notice owns, drawn directly above
+  // Checkout whatever the promo box shows. `codeError` lives inside that box,
+  // which a shop with no promo codes never draws, so a refusal put there was
+  // silent. `codeError` keeps the code's own refusals.
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
   // F4: a price the bag showed went up (a sale ended). Checkout waits for a
   // second press so the shopper sees the new total first.
   const [saleEnded, setSaleEnded] = useState(false);
@@ -300,6 +306,8 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
     setDeliveryDay(null);
     // Client F30: once the bag changes, a no-longer-available notice may no longer be true.
     setUnavailable(null);
+    // D-76: nor may a checkout refusal.
+    setCheckoutError(null);
     if (promoCode && promoCode.linesKey !== linesKey) setPromoCode(null);
     // Intentionally keyed on the cart lines only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -403,6 +411,7 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
     setStockNotice(null);
     setRuleNotice(null);
     setUnavailable(null);
+    setCheckoutError(null);
     try {
       // F4: price the bag again right before paying. If a price the shopper was
       // shown went up (a sale ended), show the new total and wait for a second
@@ -490,11 +499,9 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
         setPromoCode(null);
         setCodeNewSubtotal(null);
       }
-      setCodeError(
-        err instanceof Error && err.message
-          ? err.message
-          : "Checkout could not be started. Please try again."
-      );
+      // D-76: above Checkout, not in the promo box, which a shop without codes
+      // never draws (a 409 there used to show nothing at all).
+      setCheckoutError(checkoutRefusalLine(err));
     } finally {
       setLoadingCheckout(false);
     }
@@ -930,6 +937,11 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
                     <span className="block text-xs text-black/60">{JOIN_BOX_LINE}</span>
                   </span>
                 </label>
+              ) : null}
+              {checkoutError ? (
+                <div className="mt-3 text-xs font-medium" role="alert" data-cart-checkout-error="">
+                  {checkoutError}
+                </div>
               ) : null}
               <button
                 type="button"
