@@ -712,7 +712,8 @@ test('T-698-5 ALLOW: the stamp is the clock read immediately before the build; t
     const stamp = Date.UTC(2026, 11, 1, 6, 0, 0);
     assert.equal(seedMeta(root, 'server/app/about.meta').routeCacheLastModified, stamp);
     assert.equal(seedMeta(root, 'standalone/.next/server/app/about.meta').routeCacheLastModified, stamp);
-    assert.ok(logs.includes(`build seeds: dated 1 of 1 stored pages at ${new Date(stamp).toISOString()}`), logs.join('\n'));
+    // D-78: the line counts the copies stamped (the build's and the standalone one).
+    assert.ok(logs.includes(`build seeds: dated 1 of 1 stored pages at ${new Date(stamp).toISOString()} (2 copies)`), logs.join('\n'));
     assert.ok(files(root).every((p) => fs.existsSync(p)), 'the snapshot is still written');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

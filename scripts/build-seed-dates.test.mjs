@@ -69,7 +69,8 @@ test('T-698-1 ALLOW: every listed seed .meta gains the stamp, every other key eq
         assert.ok(meta.headers && Array.isArray(meta.segmentPaths), 'every other key kept');
       }
     }
-    assert.equal(seedDatedLine(result, stampMs), 'build seeds: dated 4 of 4 stored pages at 2026-12-01T06:00:00.000Z');
+    // D-78: the line now counts the copies stamped (buildSeedDates.standalone.test.mjs).
+    assert.equal(seedDatedLine(result, stampMs), 'build seeds: dated 4 of 4 stored pages at 2026-12-01T06:00:00.000Z (2 copies)');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

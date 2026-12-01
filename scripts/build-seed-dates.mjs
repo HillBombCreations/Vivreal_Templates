@@ -15,7 +15,8 @@
  * WHICH. Every `prerender-manifest.json` `routes` key whose
  * `initialRevalidateSeconds` is a number (never a route with `false`, such as
  * `/_not-found` and `/favicon.ico`), in `.next/server/app` and, when present,
- * the standalone copy `.next/standalone/.next/server/app`.
+ * the standalone copy, `.next/standalone/<relativeAppDir>/.next/server/app`
+ * (`seedAppDirs`; D-78: nested under a parent tracing root, or refused).
  *
  * PLAN FIRST, WRITE AFTER. Every meta is read and checked before any is
  * written; a listed route with no meta, a meta that is not JSON, or one that
@@ -59,11 +60,50 @@ export function seedMetaPath(appDir, route) {
   return path.join(appDir, ...rel.split('/')) + '.meta';
 }
 
-/** The `server/app` directories this build holds: the build's own, then the standalone copy if any. */
+/**
+ * D-78: where Next put this app inside its standalone copy, from the build's own
+ * `.next/required-server-files.json` (`relativeAppDir`, the app's path from
+ * Next's tracing root). Empty when the root is the app itself, as on Amplify;
+ * a folder such as `_wt/templates` when Next inferred a parent root (a lockfile
+ * above the app). With no such file the flat place is assumed, which
+ * `seedAppDirs` then refuses unless the copy is there. Null when the value is
+ * not a plain path inside the copy.
+ */
+export function standaloneAppDir(root) {
+  let relativeAppDir = '';
+  const file = path.join(root, '.next', 'required-server-files.json');
+  if (fs.existsSync(file)) {
+    try {
+      relativeAppDir = JSON.parse(fs.readFileSync(file, 'utf8'))?.relativeAppDir;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof relativeAppDir !== 'string' || path.isAbsolute(relativeAppDir)) return null;
+  const standaloneRoot = path.join(root, '.next', 'standalone');
+  const appDir = path.resolve(standaloneRoot, relativeAppDir);
+  const inside = path.relative(standaloneRoot, appDir);
+  if (inside.startsWith('..') || path.isAbsolute(inside)) return null;
+  return appDir;
+}
+
+/**
+ * The `server/app` directories this build holds: the build's own, then the
+ * standalone copy if any, at `.next/standalone/<relativeAppDir>/.next/server/app`
+ * (D-78: a parent tracing root nests it; the copy `server.js` serves was left
+ * unstamped while the log read "dated 12 of 12"). A standalone folder with no
+ * such copy refuses (`standalone-copy-missing`, naming the path looked for).
+ */
 export function seedAppDirs(root) {
   const own = path.join(root, '.next', 'server', 'app');
-  const standalone = path.join(root, '.next', 'standalone', '.next', 'server', 'app');
-  return fs.existsSync(standalone) ? [own, standalone] : [own];
+  if (!fs.existsSync(path.join(root, '.next', 'standalone'))) return [own];
+  const appDir = standaloneAppDir(root);
+  const copy = appDir === null ? null : path.join(appDir, '.next', 'server', 'app');
+  if (copy === null || !fs.existsSync(copy)) {
+    const lookedFor = copy === null ? '.next/required-server-files.json relativeAppDir' : path.relative(root, copy).split(path.sep).join('/');
+    throw new SeedDatingRefusal('standalone-copy-missing', lookedFor);
+  }
+  return [own, copy];
 }
 
 /**
@@ -120,9 +160,9 @@ export function dateBuildSeeds({ root, stampMs }) {
   return { dated: routes.length, total: routes.length, copies: dirs.length };
 }
 
-/** The job log's one line for a dated build. */
-export function seedDatedLine({ dated, total }, stampMs) {
-  return `build seeds: dated ${dated} of ${total} stored pages at ${new Date(stampMs).toISOString()}`;
+/** The job log's one line for a dated build; D-78: it counts the copies stamped. */
+export function seedDatedLine({ dated, total, copies }, stampMs) {
+  return `build seeds: dated ${dated} of ${total} stored pages at ${new Date(stampMs).toISOString()} (${copies} ${copies === 1 ? 'copy' : 'copies'})`;
 }
 
 export const SEED_OFF_LINE = `build seeds: OFF by ${SEED_DATING_ENV}`;

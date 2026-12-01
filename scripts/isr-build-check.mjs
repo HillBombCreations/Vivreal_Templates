@@ -75,6 +75,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { hydrationErrors, readConsole } from './browser-console.mjs';
+import { seedAppDirs } from './build-seed-dates.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { passesWithoutScripts, readWithoutScripts } from './no-script-read.mjs';
@@ -1013,16 +1014,29 @@ async function main() {
     console.log('\nprerender-manifest route table:');
     for (const row of routeTable(manifest)) console.log(`  ${row.kind.padEnd(10)} ${row.route}`);
     failures.push(...checkManifest(manifest, { gateOn }));
-    const readSeedMeta = (route) => {
+    const readSeedMeta = (appDir) => (route) => {
       const rel = route === '/' ? 'index' : route.slice(1);
       try {
-        return JSON.parse(fs.readFileSync(path.join(root, '.next', 'server', 'app', ...rel.split('/')) + '.meta', 'utf8'));
+        return JSON.parse(fs.readFileSync(path.join(appDir, ...rel.split('/')) + '.meta', 'utf8'));
       } catch {
         return null;
       }
     };
-    const seeds = checkSeedStamps(manifest, readSeedMeta, build.out, { off: seedOff, gateOn });
+    // D-78: every copy the build holds, the standalone one where Next put it
+    // (the stamp step's own lookup); a standalone folder with no copy fails.
+    let seedDirs = [path.join(root, '.next', 'server', 'app')];
+    try {
+      seedDirs = seedAppDirs(root);
+    } catch (err) {
+      failures.push(err?.message ?? String(err));
+    }
+    const seeds = checkSeedStamps(manifest, readSeedMeta(seedDirs[0]), build.out, { off: seedOff, gateOn });
+    for (const dir of seedDirs.slice(1)) {
+      const where = path.relative(root, dir).split(path.sep).join('/');
+      failures.push(...checkSeedStamps(manifest, readSeedMeta(dir), build.out, { off: seedOff, gateOn }).failures.map((f) => `${where}: ${f}`));
+    }
     console.log(build.out.split('\n').filter((l) => l.startsWith('build seeds:')).join('\n'));
+    console.log(`  build seeds: ${seedDirs.length} ${seedDirs.length === 1 ? 'copy' : 'copies'} read`);
     failures.push(...seeds.failures);
 
     // A server left on the port by an earlier run would answer for this build.
