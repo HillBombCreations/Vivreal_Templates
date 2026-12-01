@@ -263,6 +263,21 @@
   }
 }
 
+/* D-112 (release D): a visitor who asked their device for less motion gets no
+   page cross-fade. The layout's <ViewTransition> (src/app/layout.tsx) fades the
+   whole page on every route change, and neither this site nor the engine had a
+   reduced-motion rule for it. The transition still runs (the page swaps at
+   once); only its animations go. Unlayered, so no layered rule can bring the
+   fade back. Measured in a real browser by scripts/view-transition-motion.mjs. */
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-image-pair(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
 /* ── Per-site visual density — styling-parity "compact" variant ──────────────
    Opt-in ONLY: theme.styleVariant='compact' → Providers stamps
    [data-style-variant="compact"] on the root. Retargets the renderer's default

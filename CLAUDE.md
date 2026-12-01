@@ -39,6 +39,12 @@ node scripts/isr-build-check.mjs     # NOT in npm test (a full build, minutes). 
                                      # Chromium (scripts/browser-console.mjs, no dependency): set
                                      # CHROME_PATH if no Playwright headless shell or Chrome is
                                      # installed; no browser is a FAIL, never a skip.
+node scripts/view-transition-motion.mjs  # NOT in npm test (starts the same headless Chromium).
+                                     # D-112: measures globals.css's reduced-motion rule for the
+                                     # layout's <ViewTransition>: no page cross-fade with reduced
+                                     # motion, the fade kept for everyone else, and a no-rule
+                                     # control. Its pure parts run in npm test. Run it on any
+                                     # change to that rule or to the layout's <ViewTransition>.
 ```
 
 ### `npm test` runs `tsc --noEmit` first, and that is load-bearing
