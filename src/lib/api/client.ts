@@ -347,7 +347,7 @@ export async function clientFetchCached<T>(
   revalidateSeconds: number,
   init?: RequestInit,
   tags?: string[],
-  opts?: { floor?: boolean; floorPath?: string; fresh?: boolean; onUpstreamError?: (err: unknown) => void }
+  opts?: { floor?: boolean; floorPath?: string; fresh?: boolean; uncached?: boolean; onUpstreamError?: (err: unknown) => void }
 ): Promise<T> {
   const previewToken = await readPreviewToken();
 
@@ -365,6 +365,9 @@ export async function clientFetchCached<T>(
     { revalidate: revalidateSeconds, ...(tags && tags.length ? { tags } : {}) }
   );
   const fresh = () => renderRead(versionedPath(path, new Date().toISOString()));
+  // D-77: `path` itself, past the data cache (the shell's plain read after a
+  // Client refused `v`); it neither reads nor writes the cached entry.
+  const uncached = () => renderRead(path);
 
   // V2: a read whose failures have REPEATED in the last 5 s answers without
   // going upstream again, so an outage costs one call per page request rather
@@ -387,13 +390,13 @@ export async function clientFetchCached<T>(
     {
       // The memo key: a fresh read has its own, so it never joins (or waits
       // out the pause of) a cached read of the same path.
-      path: opts?.fresh ? `${path}#fresh` : path,
+      path: opts?.fresh ? `${path}#fresh` : opts?.uncached ? `${path}#plain` : path,
       ...(opts?.floorPath ? { floorPath: opts.floorPath } : {}),
       fallback,
       floorOptOut: opts?.floor === false,
       // Never cache preview traffic, and never answer it from the floor.
       preview: previewToken ? () => clientFetchSafe<T>(path, fallback, init) : null,
-      read: opts?.fresh ? fresh : cached,
+      read: opts?.fresh ? fresh : opts?.uncached ? uncached : cached,
       onFailure: (err) => {
         opts?.onUpstreamError?.(err);
         // Let 402 (quota, NOT freeze) bubble up so pages can show the quota page;

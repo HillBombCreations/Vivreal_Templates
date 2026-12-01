@@ -39,8 +39,9 @@ type Answer = Body | null;
 type Reader = 'full' | 'known' | 'plain';
 type Resolution = { value: Answer; stale: boolean };
 type Reads = {
-  cached(path: string, signal: AbortSignal): Promise<Answer>;
+  cached(path: string, signal: AbortSignal, onRefused?: () => void): Promise<Answer>;
   fresh(signal: AbortSignal): Promise<{ value: Answer; refused: boolean }>;
+  plain?(signal: AbortSignal): Promise<Answer>;
   floor(): Answer;
 };
 type Fence = {
@@ -223,6 +224,7 @@ function instance(client: Client, clock: Clock, opts: { probe?: (signal: AbortSi
   const fresh: string[] = [];
   const lines: Line[] = [];
   const freshFailures: number[] = [];
+  const plainUpstream: number[] = [];
   const floorAnswer = (): Answer => (opts.floor ? BUILD_FLOOR : null);
   const fence = createSiteVersionFence({
     siteId: SITE,
@@ -234,14 +236,22 @@ function instance(client: Client, clock: Clock, opts: { probe?: (signal: AbortSi
     ...(opts.clone ? { clone: opts.clone } : {}),
   });
   const reads: Reads = {
-    async cached(path, signal) {
+    async cached(path, signal, onRefused) {
       asked.push(path);
       const hit = cache.get(path);
       if (hit && clock.now - hit.at < TTL_MS) return hit.body;
       const out = await client.upstream(path.includes('&v=') ? 'V' : 'Pl', path, signal);
+      if (out === REFUSED) onRefused?.();
       if (out === FAILED || out === REFUSED) return floorAnswer();
       cache.set(path, { body: out, at: clock.now });
       return out;
+    },
+    // D-77: the plain path upstream, past this instance's data cache (through the Client's edge).
+    async plain(signal) {
+      asked.push(SHELL);
+      plainUpstream.push(clock.now);
+      const out = await client.upstream('Pl', SHELL, signal);
+      return out === FAILED || out === REFUSED ? floorAnswer() : out;
     },
     async fresh(signal) {
       const path = versionedPath(SHELL, iso(clock.now));
@@ -260,6 +270,7 @@ function instance(client: Client, clock: Clock, opts: { probe?: (signal: AbortSi
     fence,
     asked,
     fresh,
+    plainUpstream,
     lines,
     /** The webhook's purge, which only the instance that receives it gets. */
     purge: () => cache.clear(),
@@ -816,7 +827,11 @@ test('SOURCE: one shell call site, the fence on globalThis, a stale answer marke
   assert.equal((siteData.match(/clientFetchCached</g) ?? []).length, 1, 'G8, I6: exactly one clientFetchCached call for the shell');
   assert.match(siteData, /readShellThroughFence<SiteDetailsResponse \| null>\(/);
   assert.match(siteData, /fromFloor: source === 'floor' \|\| \(source === 'live' && isFloorValue\(live\)\) \|\| stale/, 'I7: stale is marked like the floor');
-  assert.match(siteData, /refused = err instanceof ApiError && err\.status >= 400 && err\.status < 500;/, 'R1: only a 4xx is a refusal');
+  // D-77: the 4xx rule is one predicate now, read by the fresh read and the versioned cached read alike.
+  assert.match(siteData, /const isRefusal = \(err: unknown\) => err instanceof ApiError && err\.status >= 400 && err\.status < 500;/, 'R1: only a 4xx is a refusal');
+  assert.match(siteData, /refused = isRefusal\(err\);/, 'R1: the fresh read asks it');
+  assert.match(siteData, /if \(isRefusal\(err\)\) onRefused\(\);/, 'D-77: so does a versioned cached read');
+  assert.match(siteData, /plain: \(signal\) => read\(path, signal, \{ uncached: true \}\),/, 'D-77: the plain read upstream, through the one call site');
   assert.match(siteData, /floor: \(\) => floorAnswerFor<SiteDetailsResponse>\(path, 'own_read'\) \?\? null/);
   const glue = fs.readFileSync(new URL('./api/siteData/siteVersionFence.ts', import.meta.url), 'utf8');
   assert.match(glue, /const FENCE: SiteVersionFence = \(slot\[FENCE_SLOT\] \?\?= createSiteVersionFence\(\{/, 'I5: one fence per process');
@@ -829,8 +844,110 @@ test('SOURCE: one shell call site, the fence on globalThis, a stale answer marke
   assert.doesNotMatch(route, /await markSiteVersionProbeDue/);
   const client = fs.readFileSync(new URL('./api/client.ts', import.meta.url), 'utf8');
   assert.match(client, /doClientFetch<unknown>\(CLIENT_API, siteVersionPath\(siteId\), null, \{ signal \}\)/);
-  assert.match(client, /path: opts\?\.fresh \? `\$\{path\}#fresh` : path,/, 'I5: concurrent fresh reads share one memo key');
+  // D-77: the plain read upstream has a memo key of its own as well.
+  assert.match(client, /path: opts\?\.fresh \? `\$\{path\}#fresh` : opts\?\.uncached \? `\$\{path\}#plain` : path,/, 'I5: concurrent fresh reads share one memo key');
+  assert.match(client, /const uncached = \(\) => renderRead\(path\);/, 'D-77: the plain read upstream is the path itself, past the data cache');
   assert.match(client, /onFailure: \(err\) => \{\s*opts\?\.onUpstreamError\?\.\(err\);/);
   const { siteVersionPath } = api();
   assert.equal(siteVersionPath(SITE), `/tenant/siteVersion?siteId=${SITE}`);
+});
+
+/**
+ * D-77 (release D walk fix plan revision 9; walk W-698-2): the ISR build check's
+ * F41 phase i answered 500 for a page saved while the Client refused `v`, in 1
+ * of 3 passes. The webhook's purge runs after its answer (Next executes a route
+ * handler's revalidations as `pendingWaitUntil`), so the first read could meet
+ * the data cache's plain copy from before the save; with V and F refused, that
+ * copy was the answer, older than K, so stale, and a page missing from it
+ * refused (500). On an instance the webhook never reached, the same for up to
+ * the shell's cache window. The fix: once a `v` is refused, a FULL reader reads
+ * the plain path upstream (G2's own fallback), in both K states, and that
+ * answer is unmarked (T3a's rule), so a page it lacks is an ordinary 404.
+ *
+ * The instance below holds a plain copy from before the save (a KNOWN read at
+ * S0) and learned K = L = v1 from a fresh read, so no versioned copy is cached.
+ * The save is older than the Client's 60 s edge copy, so an upstream plain read
+ * answers it.
+ */
+async function plainCopyBeforeSave(probe: 'up' | 'slow', reads: { V: Behaviour; F: Behaviour } = { V: 'refuse', F: 'refuse' }) {
+  const clock = fakeClock();
+  const client = fakeClient(clock);
+  const a = instance(client, clock, { floor: true });
+  await a.shell('known'); // S0: the plain copy, cached, teaches nothing (R3)
+  client.mode.probe = 'slow';
+  await a.shell(); // nothing known, so F: K = L = v1, and no versioned copy is cached
+  const v1 = client.state.updatedAt;
+  clock.advance(1_000);
+  client.save(['about', 'compare', 'rolled-out']);
+  client.mode.V = reads.V;
+  client.mode.F = reads.F;
+  client.mode.probe = probe;
+  clock.advance(61_000); // past the probe interval and the edge copy, inside the data cache's window
+  return { clock, client, a, v1 };
+}
+
+/** What the route answers for `page` from this resolution: 200, 404, or 500 (a refusal). */
+function routeAnswer(r: Resolution, page: string): 200 | 404 | 500 {
+  if (has(r, page)) return 200;
+  const built = r.stale ? markFloorValue({ pageConfigs: pagesOf(r) }) : { pageConfigs: pagesOf(r) };
+  try {
+    refuseNegativeClaimFromFloor(built);
+    return 404;
+  } catch (err) {
+    if (err instanceof DegradedUpstreamError) return 500;
+    throw err;
+  }
+}
+
+test('D-77 ALLOW (K above L): every v refused, the probe learned the save: the page saved meanwhile answers from the plain read upstream', async () => {
+  const { a, client } = await plainCopyBeforeSave('up');
+  const from = a.asked.length;
+  const r = await a.shell();
+  assert.equal(vOf(a.asked[from]), client.state.updatedAt, 'precondition: V read the saved version (K above L)');
+  assert.equal(a.plainUpstream.length, 1, 'the plain read went upstream');
+  assert.equal(routeAnswer(r, 'rolled-out'), 200, `the page renders, got ${JSON.stringify(pagesOf(r))}`);
+  assert.equal(r.stale, false);
+});
+
+test('D-77 ALLOW (K = L): every v refused, the probe did not learn the save: the page saved meanwhile still answers from the plain read upstream', async () => {
+  const { a, v1 } = await plainCopyBeforeSave('slow');
+  const from = a.asked.length;
+  const r = await a.shell();
+  assert.equal(vOf(a.asked[from]), v1, 'precondition: V read the old version (K = L)');
+  assert.equal(a.fresh.length, 1, 'F skipped (L holds K), so only the first resolution read fresh');
+  assert.equal(a.plainUpstream.length, 1, 'the plain read went upstream');
+  assert.equal(routeAnswer(r, 'rolled-out'), 200, `the page renders, got ${JSON.stringify(pagesOf(r))}`);
+  assert.equal(r.stale, false);
+});
+
+test('D-77 REFUSE: no state of a refused v answers 500: a page the stored site lacks is a 404 in both K states', async () => {
+  for (const probe of ['up', 'slow'] as const) {
+    const { a } = await plainCopyBeforeSave(probe);
+    const r = await a.shell();
+    assert.equal(routeAnswer(r, 'never-made'), 404, `probe ${probe}: a page the plain read lacks is not found, never a 500`);
+    assert.equal(routeAnswer(r, 'about'), 200, `probe ${probe}: control, a present page renders`);
+  }
+  // The plain read upstream meets the Client's edge copy from before the save
+  // (inside its 60 s): unmarked all the same (T3a's rule), so still never a 500.
+  const clock = fakeClock();
+  const client = fakeClient(clock);
+  const a = instance(client, clock, { floor: true });
+  await a.shell('known');
+  await a.shell();
+  clock.advance(1_000);
+  client.save(['about', 'compare', 'rolled-out']);
+  client.mode.V = 'refuse';
+  client.mode.F = 'refuse';
+  clock.advance(5_000);
+  const r = await a.shell();
+  assert.equal(a.plainUpstream.length, 1, 'the plain read went upstream and met the edge copy');
+  assert.equal(routeAnswer(r, 'never-made'), 404, 'an older edge copy after a refusal: a 404, not a 500');
+});
+
+test('D-77 control: with no refusal (V a 5xx, F a timeout) the plain copy is still read from the data cache and stays stale, the phase a rule', async () => {
+  const { a } = await plainCopyBeforeSave('up', { V: 'fail', F: 'hang' });
+  const r = await a.shell();
+  assert.equal(a.plainUpstream.length, 0, 'no refusal, no upstream plain read');
+  assert.equal(r.stale, true, 'older than K and not a refusal: stale');
+  assert.equal(routeAnswer(r, 'rolled-out'), 500, 'so a page the old copy lacks still refuses, never a 404');
 });

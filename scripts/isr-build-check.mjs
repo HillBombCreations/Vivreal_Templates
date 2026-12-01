@@ -282,12 +282,21 @@ export function startFixtureUpstream({ port = UPSTREAM_PORT, items = FIXTURE_ITE
       // `v` other than the stored version (a fresh read). The answer is built
       // when it is sent, so a held read answers the site as it is then.
       const v = url.searchParams.get('v');
-      if (state.refuseV && v !== null) return send(400, null);
-      if (state.shellDown) return send(503, null);
+      // D-77: what each F41 phase's precondition reads (the versioned reads it
+      // refused, and how many shell reads it held or failed).
+      if (state.refuseV && v !== null) {
+        state.refusedV = [...(state.refusedV ?? []), v];
+        return send(400, null);
+      }
+      if (state.shellDown) {
+        state.downReads = (state.downReads ?? 0) + 1;
+        return send(503, null);
+      }
       // RW-4 (I9, N1): a preview read carries `x-vivreal-preview`. Presence
       // only, read here and never logged, as the request-header rule above.
       const preview = req.headers['x-vivreal-preview'] !== undefined;
       const delayMs = state.shellHoldMs || (v !== null && v !== state.updatedAt ? state.foreignVDelayMs : 0);
+      if (state.shellHoldMs) state.heldReads = (state.heldReads ?? 0) + 1;
       if (delayMs) return void setTimeout(() => send(200, fixtureSiteDetails(state, { preview })), delayMs);
       return send(200, fixtureSiteDetails(state, { preview }));
     }
@@ -300,6 +309,7 @@ export function startFixtureUpstream({ port = UPSTREAM_PORT, items = FIXTURE_ITE
     // (RW-4) an answer later than the probe waits while `versionSlowMs` is.
     if (url.pathname === '/tenant/siteVersion') {
       state.versionAsked = (state.versionAsked ?? 0) + 1;
+      state.versionAskedAt = Date.now();
       const answer = () => send(200, { siteId: SITE_ID, updatedAt: state.updatedAt ?? '2026-11-01T00:00:00.000Z' });
       if (state.versionDown || state.versionSlowMs) state.versionFailures = (state.versionFailures ?? 0) + 1;
       if (state.versionDown) return send(500, null);
@@ -676,7 +686,11 @@ export function checkWebhookProbe({ hook, read, shellReads, updatedAt }) {
  * RW-4 (I3 with L, T11): after a purge, the Client holds every shell read.
  * The page answers from the newest shell this server served, within 4.7 s.
  */
-export function checkHeldShell({ read, elapsedMs }) {
+export function checkHeldShell({ read, elapsedMs, heldReads }) {
+  // D-77: the phase tests the hold only when a shell read was held. A read
+  // answered from the data cache (the webhook's purge runs after its answer)
+  // held nothing: "precondition not met", never a pass on 13 ms.
+  if (!(heldReads > 0)) return [`F41 g precondition not met: no shell read was held (/${NEW_PAGE_SLUG} answered ${read?.status} in ${elapsedMs} ms), so the hold was not tested`];
   const failures = [];
   if (elapsedMs > 4_700 + RENDER_ALLOWANCE_MS) failures.push(`/${NEW_PAGE_SLUG} took ${elapsedMs} ms with every shell read held (ceiling 4700 ms)`);
   if (!shows(read, CHANGED_TEXT)) failures.push(`/${NEW_PAGE_SLUG} answered ${read?.status} without its page while every shell read was held`);
@@ -687,7 +701,9 @@ export function checkHeldShell({ read, elapsedMs }) {
  * RW-4 (I1, I4, T11): after a purge, every shell read fails. The page answers
  * from the newest shell this server served, never the floor or a 5xx.
  */
-export function checkShellDown({ read }) {
+export function checkShellDown({ read, downReads }) {
+  // D-77: as phase g, the phase tests the failure only when a shell read failed.
+  if (!(downReads > 0)) return [`F41 h precondition not met: no shell read failed (/${NEW_PAGE_SLUG} answered ${read?.status}), so the outage was not tested`];
   return shows(read, CHANGED_TEXT) ? [] : [`/${NEW_PAGE_SLUG} answered ${read?.status} without its page while every shell read failed (the floor, not the newest shell served)`];
 }
 
@@ -696,7 +712,10 @@ export function checkShellDown({ read }) {
  * #137). A page saved meanwhile answers from the plain read (K learned above
  * L by the probe), and a page already served still answers.
  */
-export function checkRefusedV({ rolled, kept }) {
+export function checkRefusedV({ rolled, kept, savedVRefused }) {
+  // D-77: "K above L" holds only when the probe learned the save, which shows
+  // as the Client refusing a read carrying the saved version.
+  if (!savedVRefused) return [`F41 i precondition not met: no read carrying the saved version was refused, so K above L was not tested (/${ROLLED_PAGE_SLUG} answered ${rolled?.status})`];
   const failures = [];
   if (!shows(rolled, ROLLED_PAGE_TEXT)) failures.push(`/${ROLLED_PAGE_SLUG} answered ${rolled?.status} without its page while the Client refused v (K above L)`);
   if (!shows(kept, CHANGED_TEXT)) failures.push(`/${NEW_PAGE_SLUG} answered ${kept?.status} without its page while the Client refused v (K = L)`);
@@ -841,6 +860,28 @@ const siteUpdated = () => postSigned('/api/revalidate', { id: `evt-${Date.now()}
 
 const wait = (ms) => new Promise((res) => setTimeout(res, ms));
 
+/** The site's probe interval (`SITE_VERSION_INTERVAL_MS`, 5 s) and a margin. */
+export const PROBE_SLOT_MS = 5_500;
+/** The longest an F41 phase waits for its precondition before it fails as not met. */
+export const PRECONDITION_CEILING_MS = 15_000;
+
+/**
+ * D-77: wait until the server's next ordinary read will probe, read from the
+ * stub's own log (the last version route request), not a fixed 5.5 s from the
+ * end of the previous phase. A probe made later than that phase's read (a
+ * second render pass, a regeneration) used to put a phase one interval out of
+ * step. Resolves false at the ceiling.
+ */
+export async function probeSlotFree(state, { now = Date.now, sleep = wait, ceilingMs = PRECONDITION_CEILING_MS } = {}) {
+  const start = now();
+  for (;;) {
+    const since = now() - (state.versionAskedAt ?? 0);
+    if (since >= PROBE_SLOT_MS) return true;
+    if (now() - start >= ceilingMs) return false;
+    await sleep(Math.min(PROBE_SLOT_MS - since, 250));
+  }
+}
+
 async function read(p) {
   const r = await get(p);
   return { status: r.status, body: r.body };
@@ -933,6 +974,11 @@ async function main() {
     },
     state,
   });
+  // D-77: an F41 phase starts when the server's next ordinary read will probe
+  // (`probeSlotFree`), and a slot that never frees fails as not met.
+  const probeSlot = async (phase) => {
+    if (!(await probeSlotFree(state))) failures.push(`F41 ${phase} precondition not met: the probe slot never freed in ${PRECONDITION_CEILING_MS} ms`);
+  };
   const env = {
     ...process.env,
     NEXT_PUBLIC_CLIENT_API: `http://127.0.0.1:${UPSTREAM_PORT}`,
@@ -1019,7 +1065,7 @@ async function main() {
           // F41 b (RW-4 row 2, R3, G6): still a server with nothing learned.
           // Home first (it reads plain and teaches nothing), then with the
           // probe slow the fresh read answers like a cold Client, in 4,950 ms.
-          await wait(5500);
+          await probeSlot('b');
           state.foreignVDelayMs = COLD_FRESH_MS;
           await read('/');
           const coldFrom = shellReads.length;
@@ -1116,11 +1162,11 @@ async function main() {
         if (!gateOn) {
           // F41 f, gate unset (RW-4 P1, I1): home is a KNOWN reader, so it
           // never shows words older than a page this server served.
-          await wait(5500);
+          await probeSlot('f');
           const homeBefore = await read('/');
           state.homeTitle = HOME_AFTER_TEXT;
           state.updatedAt = new Date().toISOString();
-          await wait(5500);
+          await probeSlot('f');
           const page = await read('/about');
           const homeAfter = await read('/');
           console.log(`  F41 f home after an ordinary page served the save: ${homeAfter.status} ${homeAfter.body.includes(HOME_AFTER_TEXT) ? 'new words' : 'old words'} /`);
@@ -1130,7 +1176,7 @@ async function main() {
         if (gateOn) {
           // F41 ALLOW: the owner adds a page; no webhook is sent. Past one
           // interval first, so a probe runs.
-          await new Promise((res) => setTimeout(res, 5500));
+          await probeSlot('c');
           const before = await get(`/${NEW_PAGE_SLUG}`);
           state.newPage = true;
           state.updatedAt = new Date().toISOString();
@@ -1176,7 +1222,7 @@ async function main() {
           // F41 e (RW-4 I2, G5): inside the probe interval, the owner changes
           // the page's words and the save sends a signed site.updated. The
           // webhook makes the probe due, so the next read carries the new v.
-          await wait(5500);
+          await probeSlot('e');
           await read(`/${NEW_PAGE_SLUG}`); // a probe runs now
           state.newPageText = CHANGED_TEXT;
           state.updatedAt = new Date().toISOString();
@@ -1188,43 +1234,63 @@ async function main() {
 
           // F41 g (RW-4 I3 with L, T11): after a purge the Client holds every
           // shell read; the page answers from the newest shell served, in time.
-          await wait(5500);
-          await siteUpdated();
-          state.shellHoldMs = HOLD_MS;
-          const held = await timedRead(`/${NEW_PAGE_SLUG}`);
-          state.shellHoldMs = 0;
-          console.log(`  F41 g every shell read held: ${held.read.status} in ${held.elapsedMs} ms /${NEW_PAGE_SLUG}`);
+          // D-77: the webhook's purge runs after its answer, so a read can still
+          // meet the data cache and hold nothing. The phase waits for its
+          // precondition (a shell read held), up to three reads, never a pass
+          // on a read that held nothing.
+          let held;
+          for (let attempt = 1; attempt <= 3; attempt += 1) {
+            await probeSlot('g');
+            await siteUpdated();
+            state.heldReads = 0;
+            state.shellHoldMs = HOLD_MS;
+            held = { ...(await timedRead(`/${NEW_PAGE_SLUG}`)), heldReads: state.heldReads };
+            state.shellHoldMs = 0;
+            console.log(`  F41 g every shell read held (read ${attempt}): ${held.read.status} in ${held.elapsedMs} ms, shell reads held ${held.heldReads} /${NEW_PAGE_SLUG}`);
+            if (held.heldReads > 0) break;
+          }
           failures.push(...checkHeldShell(held));
 
           // F41 h (RW-4 I1, I4, T11): after a purge every shell read fails.
-          await wait(5500);
-          await siteUpdated();
-          state.shellDown = true;
-          const down = await read(`/${NEW_PAGE_SLUG}`);
-          state.shellDown = false;
-          console.log(`  F41 h every shell read failing: ${down.status} ${down.body.includes(CHANGED_TEXT) ? 'its page' : 'not its page'} /${NEW_PAGE_SLUG}`);
-          failures.push(...checkShellDown({ read: down }));
+          // D-77: as g, up to three reads until a shell read failed.
+          let down;
+          let downReads = 0;
+          for (let attempt = 1; attempt <= 3; attempt += 1) {
+            await probeSlot('h');
+            await siteUpdated();
+            state.downReads = 0;
+            state.shellDown = true;
+            down = await read(`/${NEW_PAGE_SLUG}`);
+            state.shellDown = false;
+            downReads = state.downReads;
+            console.log(`  F41 h every shell read failing (read ${attempt}): ${down.status} ${down.body.includes(CHANGED_TEXT) ? 'its page' : 'not its page'}, shell reads failed ${downReads} /${NEW_PAGE_SLUG}`);
+            if (downReads > 0) break;
+          }
+          failures.push(...checkShellDown({ read: down, downReads }));
 
           // F41 i (RW-4 B1, G2): the Client refuses every v (a rollback past
           // #137). A page saved meanwhile, and a page already served, answer.
-          await wait(5500);
+          await probeSlot('i');
           state.rolledPage = true;
           state.updatedAt = new Date().toISOString();
+          state.refusedV = [];
           state.refuseV = true;
           await siteUpdated();
           const rolled = await read(`/${ROLLED_PAGE_SLUG}`);
+          // D-77: K above L shows as a refused read carrying the saved version.
+          const savedVRefused = state.refusedV.includes(state.updatedAt);
           const keptPage = await read(`/${NEW_PAGE_SLUG}`);
           state.refuseV = false;
-          console.log(`  F41 i Client refusing v: ${rolled.status} /${ROLLED_PAGE_SLUG}, ${keptPage.status} /${NEW_PAGE_SLUG}`);
-          failures.push(...checkRefusedV({ rolled, kept: keptPage }));
+          console.log(`  F41 i Client refusing v: ${rolled.status} /${ROLLED_PAGE_SLUG}, ${keptPage.status} /${NEW_PAGE_SLUG}; saved version refused (K above L): ${savedVRefused ? 'yes' : 'no'}`);
+          failures.push(...checkRefusedV({ rolled, kept: keptPage, savedVRefused }));
 
           // F41 d (RW-4 follow-up, B4): the owner adds a page with its own
           // share image; no webhook. Past one interval before each step.
-          await wait(5500);
+          await probeSlot('d');
           const shareBefore = { og: await read(`/og/${SHARE_PAGE_SLUG}`), sitemap: await read('/sitemap.xml'), indexnow: await postSnapshot() };
           state.sharePage = true;
           state.updatedAt = new Date().toISOString();
-          await wait(5500);
+          await probeSlot('d');
           // The first reads after the save, the share image first, then a burst
           // of all four readers, all inside one probe interval.
           const askedFrom = state.versionAsked;
@@ -1244,7 +1310,7 @@ async function main() {
           // Then the version route fails for an interval: the sitemap holds.
           state.versionDown = true;
           const shareFailuresFrom = state.versionFailures;
-          await wait(5500);
+          await probeSlot('d');
           const sitemapKeptFrom = shellReads.length;
           const sitemapKept = await read('/sitemap.xml');
           const sitemapKeptShellReads = shellReads.slice(sitemapKeptFrom);
@@ -1277,7 +1343,7 @@ async function main() {
           // draft first, and then, with every public shell read failing, the
           // public page answers from the newest PUBLIC shell this server
           // served. A preview classed FULL would teach L the draft here.
-          await wait(5500);
+          await probeSlot('j');
           state.updatedAt = new Date().toISOString();
           const preview = await previewRead(`/${NEW_PAGE_SLUG}`);
           console.log(`  F41 j preview render: ${preview.status} ${preview.body.includes(DRAFT_TEXT) ? 'draft words' : 'public words'}, hops ${preview.hops.join(' ')}, cookies ${preview.cookies} /${NEW_PAGE_SLUG}`);

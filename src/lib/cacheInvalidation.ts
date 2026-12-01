@@ -257,8 +257,20 @@ export type ShellStep = 'V' | 'F' | 'Pl';
 
 /** The shell reads one resolution may make. Each takes the abort signal of its deadline. */
 export interface ShellReads<T> {
-  /** A data-cache read of `path` (the plain key, or `path&v=<K>`). An aborted signal makes it cache-only. */
-  readonly cached: (path: string, signal: AbortSignal) => Promise<T>;
+  /**
+   * A data-cache read of `path` (the plain key, or `path&v=<K>`). An aborted
+   * signal makes it cache-only. `onRefused` runs when the Client refused the
+   * read with a 4xx (a Client without #137 refuses any `v`, R1).
+   */
+  readonly cached: (path: string, signal: AbortSignal, onRefused?: () => void) => Promise<T>;
+  /**
+   * D-77: the plain path read upstream, past the data cache. A Client without
+   * #137 answers only plain reads, so once it refused a `v` this is how a FULL
+   * reader learns what is stored now: a plain data-cache copy can be older
+   * than the save (another instance's, or this one's before the webhook's
+   * purge applied), and serving it made a page saved meanwhile answer 500.
+   */
+  readonly plain: (signal: AbortSignal) => Promise<T>;
   /**
    * A read no cache can answer from before it began (past the data cache,
    * keyed at the edge by its own start instant). `refused` is true only when
@@ -452,7 +464,10 @@ export function createSiteVersionFence(deps: SiteVersionFenceDeps): SiteVersionF
           target === 'V' ? (reader === 'full' ? ['V', 'F', 'Pl'] : ['V', 'Pl']) : target === 'F' ? ['F', 'Pl'] : ['Pl'];
 
         // 2 and 3. The chain, inside the budget.
+        // `refused`: V or F was refused with a 4xx in this resolution (R1).
         let refused = false;
+        // D-77: Pl was read upstream because a `v` was refused (FULL only).
+        let plainUpstream = false;
         let nonLive: T | undefined;
         const lives: Array<{ step: ShellStep; value: T; u: string | null }> = [];
         for (const step of chain) {
@@ -465,8 +480,16 @@ export function createSiteVersionFence(deps: SiteVersionFenceDeps): SiteVersionF
               value = out.value;
               if (out.refused) refused = true;
             }
+          } else if (step === 'V') {
+            const out = await bounded((signal) => reads.cached(versionedPath(path, planKnown), signal, () => { refused = true; }));
+            if (out !== TIMED_OUT) value = out;
           } else {
-            const out = await bounded((signal) => reads.cached(step === 'V' ? versionedPath(path, planKnown) : path, signal));
+            // D-77 (G2's fallback): a Client that refused `v` is answered by the
+            // plain read, whether or not the probe learned K above L, so a FULL
+            // reader reads it upstream, never a data-cache copy older than the
+            // save. A KNOWN reader makes no uncached call (design section 6).
+            plainUpstream = refused && reader === 'full';
+            const out = await bounded((signal) => (plainUpstream ? reads.plain(signal) : reads.cached(path, signal)));
             if (out !== TIMED_OUT) value = out;
           }
           if (value === undefined) continue;
@@ -506,9 +529,13 @@ export function createSiteVersionFence(deps: SiteVersionFenceDeps): SiteVersionF
         }
 
         // 5. Stale: older than K, the floor, or a FULL plain read of unknown age (T3b, R1).
+        // D-77: never the upstream plain read after a refusal. It is the only
+        // answer a Client without #137 gives (T3a's rule, R1), so a page it
+        // lacks is the route's ordinary 404, not a 500 for a refused `v`.
+        const servedPlainUpstream = answeredBy === 'Pl' && plainUpstream;
         const stale =
           answeredBy === 'floor' ||
-          (known !== null && servedU !== undefined && (servedU === null || isLater(known, servedU))) ||
+          (!servedPlainUpstream && known !== null && servedU !== undefined && (servedU === null || isLater(known, servedU))) ||
           (reader === 'full' && answeredBy === 'Pl' && planKnown === null && !planNoVersion && !refused);
 
         // 7. One line when the answer is not the target (I8).
