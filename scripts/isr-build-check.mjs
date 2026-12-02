@@ -82,6 +82,11 @@ import { passesWithoutScripts, readWithoutScripts } from './no-script-read.mjs';
 
 export const SITE_ID = '6a0000000000000000000a01';
 export const POSTS = '6a0000000000000000000c01';
+/** D-698T: the menu collection the F698 repro's stored `/menu` draws (`state.storedMenu`). */
+export const MENU = '6a0000000000000000000c02';
+/** D-698T: the menu item's name before and after the repro's save (design-f698 8.1, step 5). */
+export const MENU_ITEM_BEFORE = 'Lemon Tart';
+export const MENU_ITEM_AFTER = 'Lemon Pie';
 const UPSTREAM_PORT = 4711;
 const APP_PORT = 4712;
 /** The fixture site's revalidate webhook secret (never a real one). */
@@ -205,8 +210,18 @@ export function fixtureSiteDetails(state = {}, { preview = false } = {}) {
       { slug: 'book', name: 'Book', format: 'about', blocks: [block('b1', 'section-header', { labels: { title: OWNER_BOOK_TEXT } })] },
       { slug: 'booking', name: 'Booking', format: 'about', blocks: [block('b2', 'section-header', { labels: { title: 'Booking info' } })] },
       // A standard page with a coordinated storefront, a schedule and a lookup:
-      // each must stay dynamic.
-      { slug: 'menu', name: 'Menu', format: 'standard', blocks: [block('m1', 'section-header', { labels: { title: 'Menu' } }), storefrontGroup('m2')] },
+      // each must stay dynamic. D-698T: the F698 repro (only) asks for a STORED
+      // `/menu` instead (`state.storedMenu`), a list of the menu collection's
+      // items, so a new instance's first answer for it can be judged.
+      state.storedMenu
+        ? {
+            slug: 'menu', name: 'Menu', format: 'standard',
+            blocks: [
+              block('m1', 'section-header', { labels: { title: 'Menu' } }),
+              { id: 'm3', type: { kind: 'layout', dispatchId: 'cards' }, order: 1, enabled: true, config: { role: 'primary', bindings: [{ collectionId: MENU, displayAs: 'cards', role: 'primary' }] } },
+            ],
+          }
+        : { slug: 'menu', name: 'Menu', format: 'standard', blocks: [block('m1', 'section-header', { labels: { title: 'Menu' } }), storefrontGroup('m2')] },
       { slug: 'events', name: 'Events', format: 'schedule', blocks: [block('e1', 'section-header', { labels: { title: 'Events' } })] },
       {
         slug: 'faq', name: 'FAQ', format: 'lookup',
@@ -274,6 +289,8 @@ export function startFixtureUpstream({ port = UPSTREAM_PORT, items = FIXTURE_ITE
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(status < 300 ? { success: true, data } : { success: false, data: null, error: 'Not found' }));
     };
+    // D-698T (the repro's C3): a Client that refuses everything after the build.
+    if (state.allDown) return send(503, null);
     if (url.pathname === '/tenant/siteDetails') {
       // The shell read's query is logged (fixture ids only), so F41 can see `v`.
       log(`${req.method} ${url.pathname}${url.search}`);
@@ -318,7 +335,8 @@ export function startFixtureUpstream({ port = UPSTREAM_PORT, items = FIXTURE_ITE
       return answer();
     }
     if (url.pathname === '/tenant/collectionObjects') {
-      const list = url.searchParams.get('collectionId') === POSTS ? items : [];
+      const id = url.searchParams.get('collectionId');
+      const list = id === POSTS ? items : id === MENU ? (state.menuItems ?? []) : [];
       return send(200, { items: list, totalCount: list.length });
     }
     if (url.pathname === '/tenant/integrationObjects') return send(200, { items: [], totalCount: 0 });
