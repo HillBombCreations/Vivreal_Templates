@@ -123,6 +123,27 @@ function productsOverrideProps(page: StoredShop): Record<string, unknown>[] {
   return seen;
 }
 
+/**
+ * The shop's tiles as the REAL engine draws them (its own `ProductsPage`, the
+ * arm the Studio preview renders, handed `detailEnabled` by composition as the
+ * live wrapper now hands it on), read by D-116's tile test reader.
+ */
+async function drawnTiles(page: StoredShop) {
+  const reader = (await import('../../../scripts/shop-tile-links.mjs')) as unknown as {
+    tileLinks(html: string, shopPath: string): string[];
+    tileCounts(html: string): { tiles: number; openers: number };
+  }; // a plain .mjs with no types: the two functions used here
+  const input = {
+    page,
+    pages: [page],
+    data: { getItems: () => [], getIntegrationItems: (type: string) => (type === 'stripe' ? PRODUCTS : []), siteData: { name: 'QA scratch-2 site', primary: '#365b99' } },
+    isHome: false,
+    options: { mode: 'live', emitSectionAnchors: false },
+  } as unknown as Parameters<typeof composition.composePage>[0]; // The stored page shape the engine reads, not Templates' declared type.
+  const html = renderToStaticMarkup(createElement(SiteRendererProvider, { children: composition.composePage(input) } as never)); // JS leaf import: its props type is not resolved by path.
+  return { links: reader.tileLinks(html, '/shop'), ...reader.tileCounts(html) };
+}
+
 /** The one `<ProductsPage ... />` (or `<ProductsProvider ...>`) element's attributes in a wrapper's source. */
 function elementAttributes(src: string, tag: 'ProductsPage' | 'ProductsProvider'): string {
   const start = src.indexOf(`<${tag}\n`);
@@ -175,4 +196,19 @@ test('D-116 REFUSE: the live monolith wrapper hands the switch on to the engine,
 
 test('D-116 ALLOW: the coordinated wrapper hands the same switch to the engine provider', () => {
   assert.match(elementAttributes(COORDINATED, 'ProductsProvider'), /\bdetailEnabled=\{shaped\.detailEnabled\}/);
+});
+
+// D-116's engine half, re-pinned (1.103.2): the engine's own shop, drawn for QA scratch-2's page.
+test('D-116 REFUSE (engine 1.103.2): with Detail pages off no tile links to /shop/<id>; every tile opens the in-page view', async () => {
+  const off = await drawnTiles(SHOP);
+  assert.equal(off.tiles, PRODUCTS.length, 'control: the two tiles are drawn');
+  assert.deepEqual(off.links, [], 'no tile links to an item page the route answers 404 to');
+  assert.equal(off.openers, off.tiles, 'each tile opens the in-page view instead');
+});
+
+test('D-116 ALLOW (engine 1.103.2): with Detail pages on, or never set, every tile links to its item page', async () => {
+  for (const page of [SHOP_ON, SHOP_UNSET]) {
+    const on = await drawnTiles(page);
+    assert.deepEqual(on.links, PRODUCTS.map((p) => `/shop/${p.id}`), JSON.stringify(page.detailPage));
+  }
 });
