@@ -38,7 +38,12 @@
     --destructive: 0 84% 60%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 214 32% 91%;
+    /* BRAND-FALLBACK (release D, design/brand-fallback/design.md, T2): a real
+       colour that follows each element's ink, for a site with no brand colour.
+       Byte equal to the engine's NEUTRAL_BORDER (renderer 1.103.3), so the
+       Studio preview and the live page draw the same line. Every site with a
+       brand colour gets a 25% brand tint from the engine's builder instead. */
+    --border: color-mix(in srgb, currentColor 15%, transparent);
     --input: 214 32% 91%;
     --ring: 220 14% 20%;
 
@@ -55,7 +60,8 @@
   }
 
   * {
-    border-color: hsl(var(--border));
+    /* BRAND-FALLBACK (T3): --border is a colour now, never an HSL triplet. */
+    border-color: var(--border);
   }
 
   /* Site typography — overridden at runtime by Providers from

@@ -25,10 +25,15 @@ test('ALLOW (W25-6ca): a site with the three contact button keys emits the three
   assert.equal(style['--contact-button-tracking'], '0.14em');
 });
 
-test('REFUSE (W25-6ca): a site without them emits none, byte-identical to the output before 1.85.3', () => {
+test('REFUSE (W25-6ca): a site without them emits none, byte-identical to the output before 1.85.3 but for the 1.103.3 derived border', () => {
   // The literal is what the pre-change function (d2a2b71, src/app/layout.tsx) returned for SITE.
-  const before = '{"--primary":"#1f3a5f","--surface":"#ffffff","--text-primary":"#111111","--accent-readable":"#1f3a5f","--text-secondary":"color-mix(in oklab, #111111 55%, #ffffff)"}';
-  assert.equal(JSON.stringify(themeTokenStyle(SITE)), before);
+  // BRAND-FALLBACK (renderer 1.103.3, design/brand-fallback/design.md): SITE stores no border, so it
+  // now gains the engine's derived --border (its main colour at 25%; themeParity.test.ts group (v)
+  // pins the rule); every other property is the old literal, value for value.
+  const before = { '--primary': '#1f3a5f', '--surface': '#ffffff', '--text-primary': '#111111', '--accent-readable': '#1f3a5f', '--text-secondary': 'color-mix(in oklab, #111111 55%, #ffffff)' };
+  const { '--border': border, ...rest } = themeTokenStyle(SITE) as Record<string, string>;
+  assert.deepEqual(rest, before);
+  assert.equal(border, 'rgba(31, 58, 95, 0.25)');
   assert.doesNotMatch(JSON.stringify(themeTokenStyle(SITE)), /contact-button/);
 });
 
