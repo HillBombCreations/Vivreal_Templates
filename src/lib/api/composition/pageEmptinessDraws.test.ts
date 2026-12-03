@@ -300,8 +300,10 @@ test('SOURCE PIN (D-10): buildPageContext asks the renderer over the same input 
   assert.ok(code.includes("import { pageDrawsContent } from '@hillbombcreations/site-renderer';"), 'from the published package entry');
   // F270 (TP-10): the base path joins only when set, so with no base (every
   // site but help, and these fixtures) the input is exactly the one copied.
+  // Release D SEO B6: faqStructuredData joins it, on for a live site only; it
+  // adds no section and no draw, only the FAQPage block (faqStructuredData.test.ts).
   assert.ok(
-    code.includes("options: { mode: 'live', emitSectionAnchors: false, ...(SITE_BASE_PATH ? { basePath: SITE_BASE_PATH } : {}) },"),
+    code.includes("options: { mode: 'live', emitSectionAnchors: false, faqStructuredData: !isDemoSite(siteData), ...(SITE_BASE_PATH ? { basePath: SITE_BASE_PATH } : {}) },"),
     'the input these fixtures copy',
   );
 });

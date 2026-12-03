@@ -28,7 +28,8 @@ const PAGE = {
 test('ALLOW: on a base path site the options are exactly mode, emitSectionAnchors and basePath', async () => {
   configureClientStub({ api: (requestPath: string) => assert.fail(`no read is expected, got ${requestPath}`) });
   const { input } = await buildPageContext({ siteData: { name: 'Help', pageConfigs: [PAGE], emptyPhotoBands: 'hide' } as never, page: PAGE, isHome: false }); // the fields this page reads
-  assert.deepEqual(Object.keys(input.options ?? {}).sort(), ['basePath', 'emitSectionAnchors', 'mode']);
+  // Release D SEO B6: faqStructuredData joined.
+  assert.deepEqual(Object.keys(input.options ?? {}).sort(), ['basePath', 'emitSectionAnchors', 'faqStructuredData', 'mode']);
   assert.equal(input.options?.basePath, '/help');
   assert.equal(input.options?.mode, 'live');
 });

@@ -22,6 +22,7 @@ import { applyReadableLinks, readableLinkCollections, type ReadablePage } from '
 import { PAGE_LIST_LIMIT, readCollectionPageList, usesProductBridge } from '@/lib/api/snapshot/fill';
 import { toRendererSiteData } from './rendererSiteData';
 import { SITE_BASE_PATH } from '@/lib/sitePath';
+import { isDemoSite } from '@/lib/seo/demoSafety';
 
 export interface PageContextResult {
   /** Ready to hand straight to `composePage(input)`. */
@@ -221,7 +222,10 @@ export async function buildPageContext(args: BuildArgs): Promise<PageContextResu
     isHome,
     // F270 (TP-10): server layouts take the base path as a prop. Only when set,
     // so every other site composes with exactly the options it had.
-    options: { mode: 'live', emitSectionAnchors: false, ...(SITE_BASE_PATH ? { basePath: SITE_BASE_PATH } : {}) },
+    // Release D SEO fold, B6 (with the engine's A2, 1.103.3): one FAQPage block
+    // from the page's Questions sections, on live sites only; a demo site (a
+    // near-duplicate of the prospect's real one) never claims the answers.
+    options: { mode: 'live', emitSectionAnchors: false, faqStructuredData: !isDemoSite(siteData), ...(SITE_BASE_PATH ? { basePath: SITE_BASE_PATH } : {}) },
   };
 
   // 5. Emptiness verdict for the generic-format `notFound()` parity.

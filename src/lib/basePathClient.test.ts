@@ -62,9 +62,10 @@ test('[TP-11 REFUSE] under a base path the cart never mounts, even with product 
 
 test('[TP-10 ALLOW] the renderer gets the base: provider prop, composition option, contact bar prop', () => {
   assert.match(source('../components/Providers/index.tsx'), /basePath=\{SITE_BASE_PATH\}/);
+  // Release D SEO B6: re-pointed at the literal with its faqStructuredData switch (faqStructuredData.test.ts).
   assert.match(
     source('./api/composition/buildPageContext.ts'),
-    /options: \{ mode: 'live', emitSectionAnchors: false, \.\.\.\(SITE_BASE_PATH \? \{ basePath: SITE_BASE_PATH \} : \{\}\) \}/,
+    /options: \{ mode: 'live', emitSectionAnchors: false, faqStructuredData: !isDemoSite\(siteData\), \.\.\.\(SITE_BASE_PATH \? \{ basePath: SITE_BASE_PATH \} : \{\}\) \}/,
   );
   assert.match(source('../components/ContactButtonsChrome.tsx'), /basePath=\{SITE_BASE_PATH\}/);
 });
