@@ -404,6 +404,13 @@ from this same `stable` branch. vivreal-hq
   `env.VIVREAL_SITE_BASE_PATH`, which Next writes into every bundle at build,
   so the stored buildSpec never matters for it. Read it as `SITE_BASE_PATH`
   from `src/lib/sitePath.ts`, never from `process.env` at run time.
+- **The host's side (release D SEO fold, B1).** `SITE_PATH_SITES` (Amplify env,
+  the vivreal app only: `/help`) names the sites served under a path of this
+  host, a comma list in the same grammar, checked in `next.config.ts` beside
+  `SITE_BASE_PATH` (a wrong value FAILS the build) and inlined as
+  `VIVREAL_SITE_PATH_SITES`. `robots.txt` (`src/lib/seo/robotsPolicy.ts`, the
+  inlined value only) then lists one more `Sitemap:` line per entry on a live
+  site; a demo lists none. Unset on every other site: robots.txt unchanged.
 - **What Next prefixes itself:** `Link`, `router.push`/`replace`,
   `redirect()`/`permanentRedirect()`, `headers()`, `rewrites()` sources and
   destinations, `/_next` assets. Do not wrap these

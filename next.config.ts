@@ -8,7 +8,7 @@ import { ISR_REVALIDATE_SECONDS } from "./src/lib/renderMode.ts";
 import { scriptPolicyHeaders, scriptPolicyMode } from "./src/lib/scriptPolicy.ts";
 import { baseSecurityHeaders, FRAME_ANCESTORS_DIRECTIVE, imageRouteHeaderRules } from "./src/lib/securityHeaders.ts";
 import { parseSiteCacheTtlSeconds } from "./src/lib/siteCacheTtl.ts";
-import { readSiteBasePath } from "./src/lib/siteBasePath.ts";
+import { readSitePathSites, readSiteBasePath } from "./src/lib/siteBasePath.ts";
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/i;
 
@@ -58,10 +58,16 @@ const sentryRelease = sentryReleaseName(process.env.AWS_COMMIT_ID, readGitHead);
 // Unset on every other site: no `basePath` key and an empty value, so their
 // builds are unchanged.
 const siteBasePath = readSiteBasePath(process.env.SITE_BASE_PATH);
+// Release D SEO fold, B1: the sites served under a path of this host (today
+// vivreal.io's /help), read and checked here beside SITE_BASE_PATH so a bad
+// value fails the build, and inlined the same way, so robots.txt never reads
+// the run-time environment (src/lib/seo/robotsPolicy.ts). Unset everywhere
+// else: an empty value, robots.txt unchanged.
+const sitePathSites = readSitePathSites(process.env.SITE_PATH_SITES);
 
 const nextConfig: NextConfig = {
   ...(siteBasePath ? { basePath: siteBasePath } : {}),
-  env: { VIVREAL_SITE_BASE_PATH: siteBasePath },
+  env: { VIVREAL_SITE_BASE_PATH: siteBasePath, VIVREAL_SITE_PATH_SITES: sitePathSites.join(",") },
   allowedDevOrigins: ['10.0.0.90'],
   transpilePackages: ['@hillbombcreations/site-renderer'],
   // F698 (release D): a build copy is dated at its build (`routeCacheLastModified`,
