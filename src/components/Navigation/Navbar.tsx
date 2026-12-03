@@ -111,6 +111,10 @@ const Navbar = async ({
   return (
     <NavbarChrome
       siteName={siteName}
+      // Release D SEO fold, B2 (the engine's A5, 1.103.3): the business name
+      // names the logo when the header prints no name (alt `siteName ||
+      // brandName || 'Logo'`); a printed name keeps its alt exactly.
+      brandName={businessName}
       logoUrl={logoUrl}
       logoScrolledUrl={logoScrolledUrl}
       // W25 review C2 (renderer 1.85.8): seed-only pages answer 404, so their
