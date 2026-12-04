@@ -141,7 +141,7 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
   // defensively (absent settings are today's cart, word for word), and the
   // shopper's choices. Every rule is re-checked by VR_Client_API at checkout.
   const settings = useMemo(() => readCartSettings(siteData?.cart), [siteData?.cart]);
-  const joinBox = showsJoinBox(settings, siteData?.paymentsProvider, businessInfo?.name);
+  const joinBox = showsJoinBox(settings, siteData?.paymentsProvider, businessInfo?.name, siteData?.subscribersCollectionId);
   const deliveryConfig = useMemo(() => deliveryConfigOf(siteData?.pageConfigs), [siteData?.pageConfigs]);
   const deliveryOn = deliveryConfig?.enabled === true;
   // F54 L-10 D9: no 25 mile default, and no radius line when zones decide the area.
@@ -922,7 +922,8 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
             <>
               {/* F557, F643 (release C, SQP-T2; mockup M-SQ-1): the newsletter
                   box above Checkout, on a Stripe or a Square shop with the
-                  owner's switch on. It always starts unticked. */}
+                  owner's switch on and a mailing list (release D). It always
+                  starts unticked. */}
               {joinBox && itemsArray.length > 0 && businessInfo?.name ? (
                 <label className="mt-3 flex cursor-pointer items-start gap-2.5 text-sm" data-cart-join-list="">
                   <input
