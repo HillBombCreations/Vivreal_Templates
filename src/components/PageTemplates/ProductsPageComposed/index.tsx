@@ -39,6 +39,7 @@ export default function ProductsPageComposed({
   sectionConfig,
   showHeader,
   pageHeadingLevel,
+  holdShopControls,
   query,
 }: ProductsPageProps & { query: ProductQuery }) {
   const siteData = useSiteData();
@@ -61,12 +62,21 @@ export default function ProductsPageComposed({
         labels={labels}
         slug={slug}
         displayAs={displayAs}
+        // D-116: the page's Detail pages switch, which the engine reads to draw
+        // no tile link when it is off (1.103.2, D-116's engine half). Dropped
+        // here, the live shop would keep linking every tile to an item page the
+        // route answers 404 to (`[slug]/[itemId]`, `detailPage.enabled ===
+        // false`) while the Studio preview, which gets it from composition, drew
+        // none. The coordinated wrapper already forwards it.
+        detailEnabled={detailEnabled}
         sectionConfig={sectionConfig}
         // NEW-A (Item 8): both header props MUST forward or the fix lands in
         // the Studio preview (bare arm) and never reaches live. showHeader was
         // also silently dropped here before this round — same defect class.
         showHeader={showHeader}
         pageHeadingLevel={pageHeadingLevel}
+        // F648: passed only when true (liveProductsOverrides), so absent stays absent.
+        {...(holdShopControls ? { holdShopControls: true } : {})}
         siteData={siteData as unknown as RendererSiteData}
         initialFilters={adapters.initialFilters}
         initialSort={adapters.initialSort}

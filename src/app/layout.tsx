@@ -44,7 +44,9 @@ import SiteConsent from '@/components/SiteConsent';
 import { resolveBannerPrivacyHref } from '@/components/SiteConsent/bannerPolicy';
 import { isVivrealOwnSite } from '@/lib/vivrealApex';
 import EmailPopup from '@/components/HomeSections/EmailPopup';
-import { getSeedOnlyPaths } from '@/lib/seo/getSeedOnlyPaths';
+import { getHiddenPaths } from '@/lib/seo/getSeedOnlyPaths';
+import SocialMarksReady from '@/components/SocialMarksReady';
+import { siteSocialPlatforms } from '@/lib/socialMarkPlatforms';
 import { resolvePrivacyPolicyHref } from '@/lib/pages/policyPage';
 import { customerConsentTags } from '@/lib/adsTag';
 import { draftMode } from 'next/headers';
@@ -178,9 +180,9 @@ const RootLayout = async ({ children }: { children: ReactNode }) => {
   // page this site stores and the route would serve (see
   // lib/pages/policyPage.ts): there is no built-in /privacy any more, so a
   // default /privacy link would 404.
-  // `getSeedOnlyPaths` is per-request `cache`d and the Navbar and Footer
+  // `getHiddenPaths` (F815: seed-only plus empty pages) is per-request `cache`d and the Navbar and Footer
   // already ask it, so this adds no read; it fails open to `[]`.
-  const privacyHref = resolvePrivacyPolicyHref(siteData.pageConfigs, await getSeedOnlyPaths());
+  const privacyHref = resolvePrivacyPolicyHref(siteData.pageConfigs, await getHiddenPaths());
   // `siteInfo.templateType` plumbed through VR_Client_API getSiteDetails +
   // getSiteData (2026-04-18). Restaurant sites render a Reserve-a-Table CTA.
   const templateType = siteData.siteInfo?.templateType;
@@ -281,6 +283,10 @@ const RootLayout = async ({ children }: { children: ReactNode }) => {
             }
         >
             <Providers siteData={siteData} vivrealOwnSite={vivrealOwnSite}>
+              {/* F649: this site's social brand marks are loaded before the chrome
+                  renders, in the chrome's own module graph, so a reader with no
+                  scripts gets each mark drawn (see the component). */}
+              <SocialMarksReady platforms={siteSocialPlatforms(siteData)}>
                 {isDraft && <PreviewLinkNonce />}
                 {/*
                   Route-transition feedback. Any page this site's content
@@ -421,6 +427,7 @@ const RootLayout = async ({ children }: { children: ReactNode }) => {
                     analytics={siteData.analytics}
                     privacyHref={resolveBannerPrivacyHref(privacyHref, vivrealOwnSite)}
                 />
+              </SocialMarksReady>
             </Providers>
         </body>
     </html>

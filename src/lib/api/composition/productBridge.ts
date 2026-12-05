@@ -2,6 +2,7 @@ import 'server-only';
 
 import type { ContentItem } from '@hillbombcreations/site-renderer';
 import { getProductsRead } from '@/lib/api/products';
+import type { Product } from '@/types/Products';
 import { getSafeFieldValue } from '@/lib/utils/variantUtils';
 import { offerVariantKey } from '@/lib/detail/productOffer';
 
@@ -24,6 +25,31 @@ import { offerVariantKey } from '@/lib/detail/productOffer';
  * here — the server builder has no `siteData`; the renderer card falls back to
  * `siteData.logo` at render time.
  */
+/**
+ * One provider product as the renderer's content item: the shop grid's map, and
+ * (F771 A3) the product page's related row, so a related tile shows what the
+ * shop's own card shows.
+ */
+export function productToContentItem(product: Product, integrationType: string) {
+  // W1 (D14): the card's title and price are the first size that sells, the
+  // size the renderer's quick add puts in the cart (`firstSellableVariant`,
+  // which `offerVariantKey` mirrors). With no size listed: the first, as before.
+  const defaultVariant = offerVariantKey(product.usingVariant, product.notForSaleVariants);
+  return {
+    id: String(product._id ?? ''),
+    title: getSafeFieldValue(product, 'name', defaultVariant) ?? '',
+    description: getSafeFieldValue(product, 'description', defaultVariant) ?? '',
+    imageUrl: getSafeFieldValue(product, 'imageUrl', defaultVariant) || undefined,
+    imageSrcSet: getSafeFieldValue(product, 'imageSrcSet', defaultVariant) || undefined,
+    price: getSafeFieldValue(product, 'price', defaultVariant) ?? undefined,
+    source: 'integration' as const,
+    integrationType,
+    raw: product as unknown as Record<string, unknown>,
+    stock: product.stock,
+    lowStockThreshold: product.lowStockThreshold,
+  };
+}
+
 export async function getProductsAsContentItems(opts: {
   integrationType: string;
   filters?: Record<string, string>;
@@ -57,25 +83,7 @@ export async function getProductsAsContentItems(opts: {
     sortVal: opts.sort,
   });
 
-  const items = products.map((product) => {
-    // W1 (D14): the card's title and price are the first size that sells, the
-    // size the renderer's quick add puts in the bag (`firstSellableVariant`,
-    // which `offerVariantKey` mirrors). With no size listed: the first, as before.
-    const defaultVariant = offerVariantKey(product.usingVariant, product.notForSaleVariants);
-    return {
-      id: String(product._id ?? ''),
-      title: getSafeFieldValue(product, 'name', defaultVariant) ?? '',
-      description: getSafeFieldValue(product, 'description', defaultVariant) ?? '',
-      imageUrl: getSafeFieldValue(product, 'imageUrl', defaultVariant) || undefined,
-      imageSrcSet: getSafeFieldValue(product, 'imageSrcSet', defaultVariant) || undefined,
-      price: getSafeFieldValue(product, 'price', defaultVariant) ?? undefined,
-      source: 'integration' as const,
-      integrationType: opts.integrationType,
-      raw: product as unknown as Record<string, unknown>,
-      stock: product.stock,
-      lowStockThreshold: product.lowStockThreshold,
-    };
-  });
+  const items = products.map((product) => productToContentItem(product, opts.integrationType));
 
   return { items, degraded, fromFloor, richTextImageUrls, sourceCount: products.length };
 }

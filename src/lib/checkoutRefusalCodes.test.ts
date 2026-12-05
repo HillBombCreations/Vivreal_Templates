@@ -23,7 +23,7 @@ const CLIENT_CHECKOUT_CODES = [
 ] as const;
 
 const GENERIC = new Set([
-  'Something in your bag is no longer available. Refresh the page, then try again.',
+  'Something in your cart is no longer available. Refresh the page, then try again.',
   'We could not start checkout. Refresh the page, then try again.',
   'We could not start checkout just now. Please try again in a moment.',
   'Checkout is busy right now. Wait a moment, then try again.',
@@ -72,7 +72,7 @@ test('ALLOW: ITEM_NO_LONGER_AVAILABLE names its lines, and the bag takes them ou
   const out = (withoutLines as (c: Cart, ids: string[]) => { cart: Cart; removed: string[] })(bag, r.unavailable ?? []); // checked above
   assert.deepEqual(out.removed, ['Rye loaf', 'Lemon tart']);
   assert.deepEqual(Object.keys(out.cart), ['b'], 'a line checkout did not name stays');
-  assert.match(dialog, /if \(err instanceof CheckoutUnavailableError\) \{\s*\/\/[^\n]*\n\s*setUnavailable\(\{ message: err\.message, priceIds: err\.priceIds \?\? \[\] \}\);\s*return;/);
+  assert.match(dialog, /if \(err instanceof CheckoutUnavailableError\) \{\s*\/\/[^\n]*\n\s*setUnavailable\(\{ message: err\.message, priceIds: err\.priceIds \?\? \[\], \.\.\.\(err\.seasons \? \{ seasons: err\.seasons \} : \{\}\) \}\);\s*return;/);
   assert.match(dialog, /setCart\(withoutUnavailableLines\(cart \|\| \{\}, unavailable\.priceIds\)\.cart\);/);
   assert.match(dialog, /\{REMOVE_UNAVAILABLE_LABEL\}/);
 });

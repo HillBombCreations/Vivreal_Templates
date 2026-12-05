@@ -4,7 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { themeTokenStyle, resolveMonoFamily, THEME_TOKEN_KEYS } from '@hillbombcreations/site-renderer/theme';
+// BRAND-FALLBACK (renderer 1.103.3): a namespace import, so an engine without
+// the helper fails group (v) on its own assertions rather than the file failing to load.
+import * as rendererTheme from '@hillbombcreations/site-renderer/theme';
 import { resolveThemeTokens } from '@hillbombcreations/site-renderer/contrast';
+// F676 (release D, scope-part-C.md F676 note 1): the engine's own chip and price
+// ink functions, by path (not a public export). Group (iv) is judged against
+// what they give on THIS site's colours, not against any hex colour.
+import { brandTextTokens, chipTokenStyle, CUTOUT_CARD_FALLBACK } from '../../../node_modules/@hillbombcreations/site-renderer/dist/contrast/pairings/chips.js';
+import { parseColor } from '../../../node_modules/@hillbombcreations/site-renderer/dist/contrast/color.js';
 
 /**
  * Owner find 3, gate G-T step 6: the parity run for the theme builder.
@@ -52,6 +60,17 @@ import { resolveThemeTokens } from '@hillbombcreations/site-renderer/contrast';
  * all (no server value and no after-load stamp) and the value is a hex colour,
  * and the fleet run pins the exact set of sites below. A changed value, a
  * property outside the four, or a non-colour value is still a violation.
+ *
+ * Renderer 1.103.3 (BRAND-FALLBACK, release D; vivreal-hq
+ * `design/brand-fallback/design.md`, T4; look approved by the owners,
+ * BRAND-FALLBACK-LOOK-APPROVED) adds group (v), the derived border: a site
+ * that stores no border now gains `--border`, a 25% tint of its accent, else
+ * its main colour, else that made readable, else its text colour, the first
+ * that clears 1.2:1 on its page. A gain is group (v) only when the site stores
+ * no non-blank `border` and the value equals the engine's own exported
+ * `brandFallbackBorder` for this site's colours; the fleet run pins the exact
+ * 25 rows of `mockups/fleet-default-lines.txt` (Blackbird Hall's the readable
+ * brand colour). A stored border is still emitted as stored (group (ii)).
  *
  * Fleet data: `__fixtures__/fleetThemeSettings.json`, built by
  * `scripts/theme-parity-fixture.mjs` from the Client API responses the gate
@@ -228,6 +247,8 @@ type SiteResult = {
   groupIII: Array<[string, string, string]>;
   /** Group (iv): [property, value], a release C chip or price ink the old writers never set. */
   groupIV: Array<[string, string]>;
+  /** Group (v): [property, value], the derived border of a site that stores none (BRAND-FALLBACK). */
+  groupV: Array<[string, string]>;
   dropped: string[];
   violations: string[];
 };
@@ -237,9 +258,15 @@ const CHIP_INK_PROPERTIES = ['--inverse-readable', '--accent-on-white', '--brand
 
 const NEW_KEYS = THEME_TOKEN_KEYS.filter((key) => !(LEGACY_THEME_TOKEN_KEYS as readonly string[]).includes(key));
 
+type ResolvedTheme = ReturnType<typeof resolveThemeTokens>;
+/** The engine's own BRAND-FALLBACK helper (1.103.3), or undefined on an engine without it. */
+const brandFallbackBorder = (rendererTheme as Record<string, unknown>).brandFallbackBorder as ((theme: ResolvedTheme) => string) | undefined; // a namespace import, read by name
+/** The engine's line for a site with no brand colour, which Templates' root must equal (T2). */
+const NEUTRAL_BORDER = (rendererTheme as Record<string, unknown>).NEUTRAL_BORDER as string | undefined; // the same namespace import
+
 /** `build` is injectable only so the controls below can prove a wrong builder is caught. */
 function checkSite(siteData: Site, hasReader: (property: string) => boolean, build: (siteData: Site) => Style = newServerRender): SiteResult {
-  const result: SiteResult = { groupI: [], groupII: [], groupIII: [], groupIV: [], dropped: [], violations: [] };
+  const result: SiteResult = { groupI: [], groupII: [], groupIII: [], groupIV: [], groupV: [], dropped: [], violations: [] };
   const oldServer = legacyThemeVarStyle(siteData);
   const newServer = build(siteData);
   const oldStamps = legacyProvidersStamps(siteData);
@@ -252,12 +279,24 @@ function checkSite(siteData: Site, hasReader: (property: string) => boolean, bui
   const resolved = resolveThemeTokens(siteData);
   const corrected: Record<string, string> = { '--text-secondary': resolved.mutedShown, '--accent-readable': resolved.accentReadable };
   const isGroupIII = (property: string, after: string | undefined) => after !== undefined && corrected[property] === after;
+  // The inks the engine derives for this site's colours, the same calls and guards
+  // as `themeTokenStyle` (dist/theme/themeTokenStyle.js), from the server render's own primary.
+  const engineInks: Record<string, string> = {};
+  const primary = newServer['--primary'];
+  if (primary !== undefined) Object.assign(engineInks, chipTokenStyle(primary, newServer['--text-inverse']));
+  if (primary !== undefined && parseColor(primary)) {
+    Object.assign(engineInks, brandTextTokens(resolved.primary, resolved.surface, resolved.stored['surface-alt'] ? resolved.surfaceAlt : undefined, resolved.text, CUTOUT_CARD_FALLBACK));
+  }
   const isGroupIV = (property: string, before: string | undefined, after: string | undefined) =>
     before === undefined &&
     !oldLoopValue.has(property) &&
     (CHIP_INK_PROPERTIES as readonly string[]).includes(property) &&
     after !== undefined &&
-    /^#[0-9a-f]{6}$/i.test(after);
+    engineInks[property] === after;
+  // Group (v): the derived border, only for a site that stores none, and only the engine's own value.
+  const storesBorder = typeof siteData.border === 'string' && siteData.border.trim() !== '';
+  const isGroupV = (property: string, after: string | undefined) =>
+    property === '--border' && !storesBorder && after !== undefined && typeof brandFallbackBorder === 'function' && brandFallbackBorder(resolved) === after;
 
   for (const property of new Set([...Object.keys(oldServer), ...Object.keys(newServer)])) {
     const before = oldServer[property];
@@ -271,6 +310,8 @@ function checkSite(siteData: Site, hasReader: (property: string) => boolean, bui
       result.groupIV.push([property, after]);
     } else if (isGroupI(property)) {
       result.groupI.push(after);
+    } else if (isGroupV(property, after)) {
+      result.groupV.push([property, after]);
     } else if ((NEW_KEYS as readonly string[]).includes(property.slice(2))) {
       if (oldLoopValue.get(property) === after) result.groupII.push([property, after]);
       else result.violations.push(`server render: ${property} gained ${JSON.stringify(after)}, the old loop stamped ${JSON.stringify(oldLoopValue.get(property))}`);
@@ -293,6 +334,8 @@ function checkSite(siteData: Site, hasReader: (property: string) => boolean, bui
     } else if (before !== undefined && isGroupIII(property, after)) {
       continue;
     } else if (isGroupIV(property, before, after)) {
+      continue;
+    } else if (before === undefined && isGroupV(property, after)) {
       continue;
     } else if (hasReader(property)) {
       result.violations.push(`after load: ${property} ${JSON.stringify(before)} became ${JSON.stringify(after)}`);
@@ -355,10 +398,12 @@ test('G-T step 6: old writers against the renderer builder, over every fetched s
   const groupII: string[] = [];
   const groupIII: string[] = [];
   const groupIV: string[] = [];
+  const groupV: string[] = [];
   const dropped = new Map<string, number>();
   for (const { id, siteData } of fixture.sites) {
     const r = checkSite(siteData, hasReader);
     for (const v of r.violations) violations.push(`${id}: ${v}`);
+    for (const [property, value] of r.groupV) groupV.push(`${id}: ${property} ${value}`);
     for (const mono of r.groupI) groupI.push(`${id}: --font-mono ${mono}`);
     for (const [property, value] of r.groupII) groupII.push(`${id}: ${property} ${value}`);
     for (const [property, before, after] of r.groupIII) groupIII.push(`${id}: ${property} ${before} -> ${after}`);
@@ -372,6 +417,7 @@ test('G-T step 6: old writers against the renderer builder, over every fetched s
   t.diagnostic(`dropped after load, no reader: ${[...dropped].sort().map(([p, n]) => `${p} (${n})`).join(', ')}`);
   t.diagnostic(`group (iii), approved contrast correction: ${groupIII.length}`);
   t.diagnostic(`group (iv), release C chip and price ink: ${groupIV.length}`);
+  t.diagnostic(`group (v), BRAND-FALLBACK derived border: ${groupV.length}`);
   assert.deepEqual(violations, []);
   // Every row is a root-token row of the approved list (fixture of 2026-10-27,
   // names redacted, matched by stored colours): the warm light gray site,
@@ -401,6 +447,40 @@ test('G-T step 6: old writers against the renderer builder, over every fetched s
     '6abf2e0604c8fdb7032a2105: --brand-text-readable #f4f5f8',
     '6abf2e1004c8fdb7032a211b: --brand-text-readable-alt #ffffff',
     '6ad5c08f3d418c99a8b8141b: --brand-text-readable-alt #ffffff',
+  ]);
+  // BRAND-FALLBACK (renderer 1.103.3, design T4): the 25 rows of
+  // `design/brand-fallback/mockups/fleet-default-lines.txt`, each the 25% tint
+  // of the colour that row names, owner-approved through the design
+  // (BRAND-FALLBACK-LOOK-APPROVED). Blackbird Hall (6abf2e06...) steps to its
+  // readable brand colour #858b9a. The one site storing a border (68bfac78...,
+  // Doug's Kitchen) keeps it and is not here. A new or changed row is a line
+  // colour the owners have not seen: STOP and show it.
+  assert.deepEqual(groupV, [
+    '6900a3f732b0727413c502b7: --border rgba(74, 111, 184, 0.25)',
+    '6a8d1146a4e1b46a9083e668: --border rgba(0, 18, 51, 0.25)',
+    '6a970dc72d516b82acd56107: --border rgba(111, 143, 138, 0.25)',
+    '6aa1b1a896bf3f53d9beeaea: --border rgba(0, 18, 51, 0.25)',
+    '6abbc536164a79d0b51fcf48: --border rgba(58, 49, 46, 0.25)',
+    '6abbc6f398ed4c767c0b1456: --border rgba(0, 0, 150, 0.25)',
+    '6abbc9a32f8f56089eebf644: --border rgba(63, 58, 55, 0.25)',
+    '6abbca2b2f8f56089eebf6f5: --border rgba(91, 107, 74, 0.25)',
+    '6abbcba13caf19fbc13f5609: --border rgba(22, 96, 90, 0.25)',
+    '6abbccc32f8f56089eebf884: --border rgba(55, 48, 42, 0.25)',
+    '6abbcd7d8e8e28f586e28b33: --border rgba(244, 115, 152, 0.25)',
+    '6abbce338e8e28f586e28bac: --border rgba(199, 115, 172, 0.25)',
+    '6abe6af21018752e7b06f723: --border rgba(165, 17, 122, 0.25)',
+    '6abe6b021018752e7b06f73b: --border rgba(31, 64, 51, 0.25)',
+    '6abe6b0e1018752e7b06f74c: --border rgba(16, 80, 200, 0.25)',
+    '6abf2e0604c8fdb7032a2105: --border rgba(133, 139, 154, 0.25)',
+    '6abf2e1004c8fdb7032a211b: --border rgba(11, 11, 11, 0.25)',
+    '6abf2e1b04c8fdb7032a212c: --border rgba(52, 52, 52, 0.25)',
+    '6acac947003526380bb8e960: --border rgba(244, 115, 152, 0.25)',
+    '6ace83d512dcdf05def4dcea: --border rgba(16, 80, 200, 0.25)',
+    '6ad2755e8cd83f003a3ecc97: --border rgba(244, 115, 152, 0.25)',
+    '6ad5c08f3d418c99a8b8141b: --border rgba(199, 115, 172, 0.25)',
+    '6ad905fbadc0e8de121991a2: --border rgba(104, 132, 179, 0.25)',
+    '6ad9d07b27baf29bffdf80d4: --border rgba(104, 132, 179, 0.25)',
+    '6adb31f95537a00f6013166d: --border rgba(165, 17, 122, 0.25)',
   ]);
 });
 
@@ -491,6 +571,13 @@ test('REFUSE control (iv): a chip ink the old loop stamped from a stored key is 
   ]);
 });
 
+test('REFUSE control (iv), F676: a chip ink that is a hex colour but not the one the engine derives for this site is reported', () => {
+  const wrong = (site: Site): Style => ({ ...newServerRender(site), '--inverse-readable': '#123456' });
+  const r = checkSite({ primary: '#f5e6a8' }, hasReader, wrong);
+  assert.ok(!r.groupIV.some(([property]) => property === '--inverse-readable'), JSON.stringify(r.groupIV));
+  assert.ok(r.violations.some((v) => v.startsWith('server render: --inverse-readable gained "#123456"')), JSON.stringify(r.violations));
+});
+
 test('REFUSE control (iv): a chip ink that is not a hex colour, or a property outside the four, is reported', () => {
   const wrong = (site: Site): Style => ({ ...newServerRender(site), '--brand-text-readable': 'var(--primary)', '--x-chip-probe': '#000000' });
   const r = checkSite({ primary: '#1f3a5f' }, (property) => property === '--x-chip-probe' || hasReader(property), wrong);
@@ -501,4 +588,41 @@ test('REFUSE control (iv): a chip ink that is not a hex colour, or a property ou
     'after load: --brand-text-readable undefined became "var(--primary)"',
     'after load: --x-chip-probe undefined became "#000000"',
   ]);
+});
+
+/* ── group (v), BRAND-FALLBACK derived border (renderer 1.103.3, design T4) ── */
+
+test('ALLOW control (v): a site storing no border gains the 25% accent tint the engine helper gives, as group (v)', () => {
+  assert.equal(typeof brandFallbackBorder, 'function', 'the engine exports brandFallbackBorder');
+  const site = { primary: '#1f3a5f', secondary: '#4A6FB8' };
+  const r = checkSite(site, hasReader);
+  assert.deepEqual(r.groupV, [['--border', 'rgba(74, 111, 184, 0.25)']]);
+  assert.equal(r.groupV[0]?.[1], brandFallbackBorder?.(resolveThemeTokens(site)), 'the value is the helper\'s, not a restated one');
+  assert.deepEqual(r.violations, []);
+});
+
+test('REFUSE control (v): a derived border the engine helper did not give, or one over a stored border, is reported', () => {
+  const wrongTint = (site: Site): Style => ({ ...newServerRender(site), '--border': 'rgba(0, 0, 0, 0.08)' });
+  const r = checkSite({ primary: '#1f3a5f', secondary: '#4A6FB8' }, hasReader, wrongTint);
+  assert.deepEqual(r.groupV, []);
+  assert.deepEqual(r.violations, [
+    'server render: --border gained "rgba(0, 0, 0, 0.08)", the old loop stamped undefined',
+    'after load: --border undefined became "rgba(0, 0, 0, 0.08)"',
+  ]);
+  // A stored border replaced by the derived one: never group (v).
+  const overStored = (site: Site): Style => ({ ...newServerRender(site), '--border': 'rgba(74, 111, 184, 0.25)' });
+  const s = checkSite({ primary: '#1f3a5f', secondary: '#4A6FB8', border: '#e4e4e7' }, hasReader, overStored);
+  assert.deepEqual(s.groupV, []);
+  assert.ok(s.violations.some((v) => v.startsWith('server render: --border gained "rgba(74, 111, 184, 0.25)"')), JSON.stringify(s.violations));
+});
+
+test('T2, T3: the root line is the engine\'s NEUTRAL_BORDER, and the bare border rule reads var(--border)', () => {
+  assert.equal(NEUTRAL_BORDER, 'color-mix(in srgb, currentColor 15%, transparent)', 'the engine exports the neutral line');
+  const css = fs.readFileSync(path.join(REPO, 'src/styles/globals.css'), 'utf8');
+  const root = /:root\s*\{[^}]*?--border:\s*([^;]+);/.exec(css);
+  assert.equal(root?.[1].trim(), NEUTRAL_BORDER, 'globals.css --border equals the engine\'s line for a site with no brand colour');
+  assert.match(css, /\*\s*\{\s*(?:\/\*[\s\S]*?\*\/\s*)?border-color:\s*var\(--border\);\s*\}/, 'the bare border rule reads the colour itself');
+  assert.doesNotMatch(css, /hsl\(var\(--border\)\)/, 'never the HSL-triplet form');
+  // Control: a site with no brand colour gets that same neutral line from the builder.
+  assert.equal((themeTokenStyle({ surface: '#ffffff' }) as Style)['--border'], NEUTRAL_BORDER);
 });

@@ -104,6 +104,16 @@ export function pagesNeedCart(pages: CartGatePage[]): boolean {
  * no shop; this stops a silent money-path misroute on any later one. With no
  * base path it is exactly `pagesNeedCart`.
  */
+/**
+ * F784 (release D): the pages the cart gate walks, Home included. A shop on Home
+ * has Add buttons, so the site mounts the cart for it as for any other page; a
+ * Home with no payments binding adds nothing to the verdict.
+ */
+export function cartGatePages(siteData: { pageConfigs?: unknown[] | null; homePageConfig?: unknown }): CartGatePage[] {
+  const pages = (siteData.pageConfigs ?? []) as CartGatePage[];
+  return siteData.homePageConfig ? [...pages, siteData.homePageConfig as CartGatePage] : pages;
+}
+
 export function siteMountsCart(basePath: string, pages: CartGatePage[]): boolean {
   return basePath === "" && pagesNeedCart(pages);
 }

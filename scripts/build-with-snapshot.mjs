@@ -20,6 +20,15 @@
  *     unchanged when it fails. When it succeeds, every `.map` under `.next`
  *     outside `.next/cache` is removed (`scripts/build-source-maps.mjs`,
  *     Amplify's output cap); a map that cannot be removed exits 1.
+ *  2b. SEED DATING (F698, release D; `scripts/build-seed-dates.mjs`). Every
+ *     stored page the build listed gets `routeCacheLastModified` = the instant
+ *     taken immediately before `next build` started, in both server copies,
+ *     so a new instance judges a build copy by its real age. Logs
+ *     `build seeds: dated <n> of <m> stored pages at <ISO>`, or
+ *     `build seeds: OFF by VIVREAL_SEED_DATING` when the switch is `off`.
+ *     An unknown switch value (checked before `next build`) or any refusal
+ *     exits 1 naming it (`build seeds: REFUSED <check> <route>`), so Amplify
+ *     keeps the last deployment.
  *  3. MERGE the recorder's shards and the fill pass's manifest, drop every key
  *     naming a storefront collection (owner decision 2), trim past the size
  *     budget, and compute `snapshot_uncovered` (expected keys never recorded).
@@ -55,6 +64,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { judgePrerenderOutput, measurePrerenderOutput } from './build-size-guard.mjs';
 import { removeSourceMaps } from './build-source-maps.mjs';
+import { dateBuildSeeds, SEED_DATING_ENV, SEED_OFF_LINE, SeedDatingRefusal, seedDatedLine, seedDatingMode } from './build-seed-dates.mjs';
 
 /** Twin of `SNAPSHOT_FILE_NAME` in src/lib/api/snapshot/constants.ts. */
 export const SNAPSHOT_FILE_NAME = 'site-snapshot.json';
@@ -382,8 +392,18 @@ export async function main(deps = {}) {
   }
   log(`site snapshot: preflight ok (siteDetails read in ${pre.attempts} attempt${pre.attempts === 1 ? '' : 's'})`);
 
+  // F698: the switch is read before the build, so a bad value costs seconds, not a build.
+  const seedMode = seedDatingMode(env[SEED_DATING_ENV]);
+  if (seedMode === null) {
+    logError(`build seeds: REFUSED switch ${SEED_DATING_ENV} (use on or off); the previous deployment stays live`);
+    return 1;
+  }
+
   const recordDir = fs.mkdtempSync(path.join(deps.tmpDir ?? os.tmpdir(), 'vivreal-snapshot-'));
   try {
+    // F698: the build's instant, taken immediately before `next build` starts, so
+    // no prerender read in the build begins before it.
+    const stampMs = (deps.now ?? Date.now)();
     const code = await (deps.spawnBuild ?? defaultSpawnBuild)({ root, env: { ...env, [RECORD_DIR_ENV]: recordDir }, recordDir });
     if (code !== 0) {
       logError(`site snapshot: next build exited ${code}; no snapshot written`);
@@ -398,6 +418,16 @@ export async function main(deps = {}) {
       return 1;
     }
     log(`source maps: removed ${maps.files} files, ${maps.bytes} bytes from the build output`);
+    if (seedMode === 'off') {
+      log(SEED_OFF_LINE);
+    } else {
+      try {
+        log(seedDatedLine((deps.dateBuildSeeds ?? dateBuildSeeds)({ root, stampMs }), stampMs));
+      } catch (err) {
+        logError(err instanceof SeedDatingRefusal ? `${err.message}; the previous deployment stays live` : `build seeds: REFUSED error ${err?.name ?? 'Error'}; the previous deployment stays live`);
+        return 1;
+      }
+    }
     const mergeStarted = Date.now();
     const { entries, manifests } = readRecords(recordDir);
     const manifest = mergeManifests(manifests, siteId);

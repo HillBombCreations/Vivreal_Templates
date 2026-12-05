@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useCartContext } from "@/contexts/CartContext";
 import { useSiteData } from "@/contexts/SiteDataContext";
 import { X, Plus, Minus, Trash2, ShoppingBag, Check, Loader2, Tag } from "lucide-react";
-import { BrandMark, deliveryConfigOf, pickupWindows } from "@hillbombcreations/site-renderer";
+import * as Dialog from "@radix-ui/react-dialog";
+import { BrandMark, deliveryConfigOf, lookShopRule, nowInZone, pickupWindows, scheduleTimezone, seasonOutLabel } from "@hillbombcreations/site-renderer";
 import CartChoices from "./CartChoices";
 import {
   checkoutChoice,
@@ -35,8 +36,11 @@ import {
   CheckoutShopRuleError,
   CheckoutStockError,
   CheckoutUnavailableError,
+  checkoutRefusalLine,
   fetchDeliveryQuote,
   validateCoupon,
+  siteSoldWord,
+  refusedBlock,
   type CouponPreview,
   type CartLineItemInput,
 } from "@/lib/utils/cartUtils";
@@ -54,16 +58,15 @@ import {
   showsJoinBox,
   unansweredRequired,
 } from "@/lib/cart/cartAsks";
-import { applyShortStock, atLineCap, clampCartToStock, linesCounted, nextLineQuantity, REMOVE_UNAVAILABLE_LABEL, stockAdjustedMessage, withoutRefusedLine, withoutUnavailableLines } from "@/lib/cartStock";
+import { applyShortStock, atLineCap, clampCartToStock, linesCounted, nextLineQuantity, REMOVE_UNAVAILABLE_LABEL, stockAdjustedMessage, withoutUnavailableLines } from "@/lib/cartStock";
+import { seasonLineWords, withoutRefusedLineWithReasons, type SeasonOut } from "@/lib/seasonOut";
 import { shipsOrders } from "@/lib/shipping";
 import { couponPreviewDiscount, COUPON_NO_EFFECT_COPY } from "@/lib/couponPreview";
+import { cartMoney } from "@/lib/cartPrice";
 import { cartLinesKey, revalidateStoredPromoCode, PROMO_CODE_DROPPED_COPY } from "@/lib/promoCodeRestore";
 
-const currency = (n: number) =>
-  new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-  }).format(n || 0);
+// F769: the cart's one money format, shared with the "Added to your cart" card.
+const currency = cartMoney;
 
 /**
  * Map a VR_Client_API validation `reason` to the §5.5 customer-facing copy.
@@ -108,6 +111,11 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
   // never stack the code on a sale (F4, review-3 BLOCK 5; see lib/cartQuote.ts).
   const [codeNewSubtotal, setCodeNewSubtotal] = useState<number | null>(null);
   const [codeError, setCodeError] = useState<string | null>(null);
+  // D-76: a checkout refusal no other notice owns, drawn directly above
+  // Checkout whatever the promo box shows. `codeError` lives inside that box,
+  // which a shop with no promo codes never draws, so a refusal put there was
+  // silent. `codeError` keeps the code's own refusals.
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
   // F4: a price the bag showed went up (a sale ended). Checkout waits for a
   // second press so the shopper sees the new total first.
   const [saleEnded, setSaleEnded] = useState(false);
@@ -115,7 +123,7 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
   // so the cart-change effect that clears a code's error cannot wipe it.
   const [stockNotice, setStockNotice] = useState<string | null>(null);
   // Client F30: lines checkout no longer sells, by checkout price id, with the words to show.
-  const [unavailable, setUnavailable] = useState<{ message: string; priceIds: string[] } | null>(null);
+  const [unavailable, setUnavailable] = useState<{ message: string; priceIds: string[]; seasons?: Record<string, SeasonOut> } | null>(null);
   // F642 (release C, SQP-T1): a Square shop's product questions, answered in
   // the cart (lib/cart/cartAsks.ts). Answers by product; the box a required
   // question was left empty in, once Checkout was pressed; and the box to
@@ -133,7 +141,7 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
   // defensively (absent settings are today's cart, word for word), and the
   // shopper's choices. Every rule is re-checked by VR_Client_API at checkout.
   const settings = useMemo(() => readCartSettings(siteData?.cart), [siteData?.cart]);
-  const joinBox = showsJoinBox(settings, siteData?.paymentsProvider, businessInfo?.name);
+  const joinBox = showsJoinBox(settings, siteData?.paymentsProvider, businessInfo?.name, siteData?.subscribersCollectionId);
   const deliveryConfig = useMemo(() => deliveryConfigOf(siteData?.pageConfigs), [siteData?.pageConfigs]);
   const deliveryOn = deliveryConfig?.enabled === true;
   // F54 L-10 D9: no 25 mile default, and no radius line when zones decide the area.
@@ -246,8 +254,11 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
   const blocked = choiceBlock({ settings, kind, pickupOffered, pickupAt, deliveryInArea: delivery?.inArea === true });
   const choiceMissing = blocked !== null;
   // Client F30: the bag's own names for the lines checkout no longer sells (none from an older Client).
-  const unavailableNames = unavailable ? withoutUnavailableLines(cart || {}, unavailable.priceIds).removed : [];
-  const totalLeavesOut = withoutRefusedLine(unavailableNames);
+  // F749 (5.4.3): each refused line with its season, the headline and the one button.
+  const refused = unavailable ? refusedBlock(cart || {}, unavailable) : null;
+  const totalLeavesOut = refused ? withoutRefusedLineWithReasons(refused.lines.map((l) => ({ name: l.name, season: Boolean(l.season) }))) : null;
+  // Today on the shop's clock (the engine's shopTodayKey, which the barrel does not export).
+  const shopToday = nowInZone(scheduleTimezone(siteData?.timezone)).dateISO;
 
   const onCheckZip = async () => {
     const clean = cleanZip(zip);
@@ -295,6 +306,8 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
     setDeliveryDay(null);
     // Client F30: once the bag changes, a no-longer-available notice may no longer be true.
     setUnavailable(null);
+    // D-76: nor may a checkout refusal.
+    setCheckoutError(null);
     if (promoCode && promoCode.linesKey !== linesKey) setPromoCode(null);
     // Intentionally keyed on the cart lines only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -398,6 +411,7 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
     setStockNotice(null);
     setRuleNotice(null);
     setUnavailable(null);
+    setCheckoutError(null);
     try {
       // F4: price the bag again right before paying. If a price the shopper was
       // shown went up (a sale ended), show the new total and wait for a second
@@ -464,7 +478,7 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
       }
       if (err instanceof CheckoutUnavailableError) {
         // Keep every choice and the code; the shopper takes the named lines out in one tap.
-        setUnavailable({ message: err.message, priceIds: err.priceIds ?? [] });
+        setUnavailable({ message: err.message, priceIds: err.priceIds ?? [], ...(err.seasons ? { seasons: err.seasons } : {}) });
         return;
       }
       if (err instanceof CheckoutStockError) {
@@ -474,7 +488,7 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
           ? applyShortStock(cart || {}, err.items)
           : clampCartToStock(cart || {});
         if (changed.length > 0) setCart(adjusted);
-        setStockNotice(stockAdjustedMessage(changed));
+        setStockNotice(stockAdjustedMessage(changed, siteSoldWord(siteData?.pageConfigs, lookShopRule)));
         return;
       }
       // Re-validation failed at checkout (e.g. code limit hit between apply and
@@ -485,11 +499,9 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
         setPromoCode(null);
         setCodeNewSubtotal(null);
       }
-      setCodeError(
-        err instanceof Error && err.message
-          ? err.message
-          : "Checkout could not be started. Please try again."
-      );
+      // D-76: above Checkout, not in the promo box, which a shop without codes
+      // never draws (a 409 there used to show nothing at all).
+      setCheckoutError(checkoutRefusalLine(err));
     } finally {
       setLoadingCheckout(false);
     }
@@ -497,19 +509,17 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
 
   if (!open) return null;
 
+  // F772 (A2n): a Radix Dialog shell around today's body: Escape, the scrim and
+  // Close close it (never while checkout is starting), Tab stays inside, and
+  // focus returns to the cart button that opened it.
   return (
-    <div className="fixed inset-0 z-[60]">
-      <button
-        type="button"
-        className="absolute inset-0 bg-black/35 backdrop-blur-[2px]"
-        onClick={() => !loadingCheckout && onClose?.()}
-        aria-label="Close cart backdrop"
-      />
+    <Dialog.Root open onOpenChange={(next) => { if (!next && !loadingCheckout) onClose?.(); }}>
+      <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-[60] bg-black/35 backdrop-blur-[2px]" />
 
-      <section
-        role="dialog"
-        aria-modal="true"
-        className="absolute inset-x-0 bottom-0 h-[85svh] rounded-t-3xl bg-[var(--surface,#fff)] text-[var(--text-primary,#0b1220)] shadow-2xl md:inset-y-0 md:right-0 md:left-auto md:h-full md:w-[420px] md:rounded-none flex flex-col"
+      <Dialog.Content
+        aria-describedby={undefined}
+        className="fixed z-[61] inset-x-0 bottom-0 h-[85svh] rounded-t-3xl bg-[var(--surface,#fff)] text-[var(--text-primary,#0b1220)] shadow-2xl outline-none md:inset-y-0 md:right-0 md:left-auto md:h-full md:w-[420px] md:rounded-none flex flex-col"
       >
         {/* Header */}
         <div className="sticky top-0 z-10 border-b border-black/10 bg-[var(--surface,#fff)] px-4 pt-4 pb-3">
@@ -520,7 +530,9 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
                   center-cropped letter slice. */}
               <BrandMark src={siteLogo} name={siteData?.name} fallbackSrc={siteData?.favicon} shape="avatar" size={40} radius={14} />
               <div className="leading-tight">
-                <div className="text-base font-semibold">{settings.title}</div>
+                <Dialog.Title asChild>
+                  <div className="text-base font-semibold">{settings.title}</div>
+                </Dialog.Title>
                 <div className="text-xs text-black/55">
                   {totalQty
                     ? `${totalQty} item${totalQty === 1 ? "" : "s"}`
@@ -532,7 +544,7 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
             <button
               type="button"
               onClick={() => !loadingCheckout && onClose?.()}
-              className="h-9 w-9 cursor-pointer rounded-xl border border-black/10 bg-white/70 hover:bg-white"
+              className="h-11 w-11 cursor-pointer rounded-xl border border-black/10 bg-white/70 hover:bg-white"
               aria-label="Close cart"
             >
               <X className="mx-auto h-4 w-4" />
@@ -615,9 +627,10 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
                             ) : null}
                           </div>
 
+                          {/* F813: 44 by 44 (PH-5), was 32. */}
                           <button
                             type="button"
-                            className="h-8 w-8 cursor-pointer rounded-xl border border-black/10 bg-white hover:bg-black/5"
+                            className="h-11 w-11 shrink-0 cursor-pointer rounded-xl border border-black/10 bg-white hover:bg-black/5"
                             onClick={() => setQty(item.id, 0)}
                             aria-label="Remove item"
                           >
@@ -825,19 +838,29 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
             </div>
           ) : null}
 
-          {unavailable ? (
+          {unavailable && refused ? (
             <div className="mb-2 text-xs font-medium" role="alert">
-              <div>{unavailable.message}</div>
-              {unavailableNames.length > 0 ? (
-                <div className="mt-1 flex items-center justify-between gap-2">
-                  <span className="min-w-0 truncate text-black/70">{unavailableNames.join(", ")}</span>
+              <div>{refused.headline}</div>
+              {/* F749: a season line on a line of its own, wrapping, never cut. */}
+              {refused.lines.filter((l) => l.season).map((l) => (
+                <div key={`season-${l.name}`} className="mt-1 text-black/70">
+                  {seasonLineWords(l.name, l.season!, seasonOutLabel(l.season, shopToday))}
+                </div>
+              ))}
+              {refused.lines.some((l) => !l.season) ? (
+                <div className="mt-1 min-w-0 truncate text-black/70">{refused.lines.filter((l) => !l.season).map((l) => l.name).join(", ")}</div>
+              ) : null}
+              {/* One Remove under all the named lines, whenever any line is refused. */}
+              {refused.showRemove ? (
+                <div className="mt-1 flex justify-end">
                   <button
                     type="button"
                     onClick={() => {
                       setCart(withoutUnavailableLines(cart || {}, unavailable.priceIds).cart);
                       setUnavailable(null);
                     }}
-                    className="h-8 shrink-0 cursor-pointer rounded-lg border border-black/10 bg-white px-3 text-xs font-semibold hover:bg-black/5"
+                    // F813: 44 px tall (PH-5), was 32.
+                    className="h-11 shrink-0 cursor-pointer rounded-lg border border-black/10 bg-white px-3 text-xs font-semibold hover:bg-black/5"
                   >
                     {REMOVE_UNAVAILABLE_LABEL}
                   </button>
@@ -899,7 +922,8 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
             <>
               {/* F557, F643 (release C, SQP-T2; mockup M-SQ-1): the newsletter
                   box above Checkout, on a Stripe or a Square shop with the
-                  owner's switch on. It always starts unticked. */}
+                  owner's switch on and a mailing list (release D). It always
+                  starts unticked. */}
               {joinBox && itemsArray.length > 0 && businessInfo?.name ? (
                 <label className="mt-3 flex cursor-pointer items-start gap-2.5 text-sm" data-cart-join-list="">
                   <input
@@ -914,6 +938,11 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
                     <span className="block text-xs text-black/60">{JOIN_BOX_LINE}</span>
                   </span>
                 </label>
+              ) : null}
+              {checkoutError ? (
+                <div className="mt-3 text-xs font-medium" role="alert" data-cart-checkout-error="">
+                  {checkoutError}
+                </div>
               ) : null}
               <button
                 type="button"
@@ -942,7 +971,8 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
             </>
           )}
         </div>
-      </section>
-    </div>
+      </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

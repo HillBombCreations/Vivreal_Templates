@@ -51,5 +51,12 @@ export function templatesProductToRenderer(product: Product, siteLogo: string): 
     // Contract C7: the owner's sale name on the product page's sale mark
     // (renderer 1.84.0). An unnamed sale adds no key at all.
     ...(product.saleName ? { saleName: product.saleName } : {}),
+    // F749 (SV-25 S5), and the two W1 keys it rides with (P-neighbours): the
+    // product page reads whether the item, or a size, can be bought now and, out
+    // of season, when it is back. Each spread only when present, so a buyable
+    // product's object is byte for byte as before.
+    ...(product.purchasable === false ? { purchasable: false as const } : {}),
+    ...(product.notForSaleVariants?.length ? { notForSaleVariants: product.notForSaleVariants } : {}),
+    ...(product.purchasable === false && product.seasonOut ? { seasonOut: product.seasonOut } : {}),
   };
 }

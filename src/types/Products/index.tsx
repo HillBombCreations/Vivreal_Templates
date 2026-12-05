@@ -89,6 +89,11 @@ export interface Product {
      * those sizes show "Not for sale right now". Present only when non-empty.
      */
     notForSaleVariants?: string[];
+    /**
+     * F749 (SV-25 S2): out of season and shown, always beside `purchasable: false`;
+     * the engine draws "Back on Sep 1", "Coming Dec 20" or "Season over" where Add was.
+     */
+    seasonOut?: { kind: 'back' | 'coming'; day: string } | { kind: 'over' };
 }
 
 export type ProductVariantKey = "name" | "price" | "description" | "imageUrl" | "imageSrcSet";

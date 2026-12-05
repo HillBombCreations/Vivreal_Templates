@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseCartPrice } from "./cartPrice.ts";
+import { CART_PRICE_CASES } from "./cartPrice.cases.ts";
 // The renderer's compiled parser, imported by PATH: the package's exports map
 // publishes only the barrel, and the barrel pulls `next/link`, which plain Node
 // cannot resolve (the storefrontConfig.parity.test.ts precedent). `sale.js` has
@@ -13,20 +14,7 @@ import { parsePrice } from "../../node_modules/@hillbombcreations/site-renderer/
  * the renderer's parser changes, this goes red here instead of splitting the
  * price a product card shows from the price the bag totals.
  */
-const CASES: unknown[] = [
-  // The H34 shapes.
-  "$24.99", "$18", "$1,299.00", "24.99 USD", "USD 40", " $7.50 ", "$0.99", "12.00/lb",
-  // Plain.
-  "18", "18.00", "0", "-5", 42, 0, -5, 0.1,
-  // Nothing parseable.
-  "", "   ", "Free", "Call for pricing", "$", "-", ".", "$-", "--",
-  // Numeric soup.
-  "18-20", "1.2.3", "1,2,3",
-  // Non-strings.
-  null, undefined, {}, [], true, false, NaN, Infinity, -Infinity,
-  // Separators and symbols from other locales.
-  "£18.50", "€24.99", "¥1800", "18,50",
-];
+const CASES: unknown[] = CART_PRICE_CASES;
 
 test("the bag's price parser agrees with the renderer's, case for case", () => {
   assert.ok(CASES.length >= 40, "built the table");

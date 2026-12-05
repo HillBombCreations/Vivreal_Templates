@@ -208,23 +208,28 @@ test('F41 e (RW-4 I2, G5): the read after a signed site.updated inside the inter
 
 test('F41 g and h (RW-4 I1, I3, I4): with every shell read held or failing, only the page from the newest shell served, in time, passes', () => {
   const page = { status: 200, body: `<h2>${CHANGED_TEXT}</h2>` };
-  assert.deepEqual(checkHeldShell({ read: page, elapsedMs: 3_400 }), []);
-  assert.deepEqual(checkHeldShell({ read: page, elapsedMs: 5_700 }), [], 'the 4.7 s ceiling plus the render passes');
-  assert.equal(checkHeldShell({ read: page, elapsedMs: 5_701 }).length, 1, 'past the 4.7 s ceiling plus the render fails');
-  assert.equal(checkHeldShell({ read: page, elapsedMs: 20_300 }).length, 1, 'a read that waits out the hold fails');
-  assert.equal(checkHeldShell({ read: { status: 500, body: '' }, elapsedMs: 3_400 }).length, 1, 'the floor or a 5xx fails');
-  assert.deepEqual(checkShellDown({ read: page }), []);
-  assert.equal(checkShellDown({ read: { status: 500, body: '' } }).length, 1, 'the floor or a 5xx fails');
-  assert.equal(checkShellDown({ read: { status: 200, body: '<h2>Welcome</h2>' } }).length, 1, 'a page without its own words fails');
+  // D-77: each read here met its precondition (a shell read held, or failed);
+  // the not-met cases are isrF41Preconditions.test.mjs.
+  const held = { heldReads: 1 };
+  assert.deepEqual(checkHeldShell({ read: page, elapsedMs: 3_400, ...held }), []);
+  assert.deepEqual(checkHeldShell({ read: page, elapsedMs: 5_700, ...held }), [], 'the 4.7 s ceiling plus the render passes');
+  assert.equal(checkHeldShell({ read: page, elapsedMs: 5_701, ...held }).length, 1, 'past the 4.7 s ceiling plus the render fails');
+  assert.equal(checkHeldShell({ read: page, elapsedMs: 20_300, ...held }).length, 1, 'a read that waits out the hold fails');
+  assert.equal(checkHeldShell({ read: { status: 500, body: '' }, elapsedMs: 3_400, ...held }).length, 1, 'the floor or a 5xx fails');
+  assert.deepEqual(checkShellDown({ read: page, downReads: 1 }), []);
+  assert.equal(checkShellDown({ read: { status: 500, body: '' }, downReads: 1 }).length, 1, 'the floor or a 5xx fails');
+  assert.equal(checkShellDown({ read: { status: 200, body: '<h2>Welcome</h2>' }, downReads: 1 }).length, 1, 'a page without its own words fails');
 });
 
 test('F41 i (RW-4 B1, G2): with every v refused, only both pages answering passes', () => {
   const rolled = { status: 200, body: `<h2>${ROLLED_PAGE_TEXT}</h2>` };
   const kept = { status: 200, body: `<h2>${CHANGED_TEXT}</h2>` };
-  assert.deepEqual(checkRefusedV({ rolled, kept }), []);
-  assert.equal(checkRefusedV({ rolled: { status: 500, body: '' }, kept }).length, 1, 'the page saved meanwhile answering 500 (B1) fails');
-  assert.equal(checkRefusedV({ rolled: { status: 404, body: '' }, kept }).length, 1, 'a 404 fails');
-  assert.equal(checkRefusedV({ rolled, kept: { status: 500, body: '' } }).length, 1, 'the page already served answering 500 fails');
+  // D-77: the saved version was refused (K above L), the phase's precondition.
+  const k = { savedVRefused: true };
+  assert.deepEqual(checkRefusedV({ rolled, kept, ...k }), []);
+  assert.equal(checkRefusedV({ rolled: { status: 500, body: '' }, kept, ...k }).length, 1, 'the page saved meanwhile answering 500 (B1) fails');
+  assert.equal(checkRefusedV({ rolled: { status: 404, body: '' }, kept, ...k }).length, 1, 'a 404 fails');
+  assert.equal(checkRefusedV({ rolled, kept: { status: 500, body: '' }, ...k }).length, 1, 'the page already served answering 500 fails');
 });
 
 test('F41 f (RW-4 P1): the home regeneration passes only on the known version; with the gate unset, home only with the new words', () => {

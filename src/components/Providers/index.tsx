@@ -17,7 +17,7 @@ import { subscribeUser } from '@/lib/api/subscribe/client';
 import { resolveSubscribersCollectionId } from '@/lib/subscribe/subscribersList';
 import { requestDeliveryQuote } from '@/lib/delivery/quoteClient';
 import { trackLeadConversion } from '@/lib/analytics';
-import { siteMountsCart, type CartGatePage } from '@/lib/payments';
+import { cartGatePages, siteMountsCart } from '@/lib/payments';
 import { rendererCommerce } from '@/lib/rendererCommerce';
 import { SITE_BASE_PATH } from '@/lib/sitePath';
 
@@ -84,7 +84,8 @@ const Providers = ({
         }
     }, [siteData]);
 
-    const pages = siteData.pageConfigs ?? [];
+    // F784: Home is walked too, so a shop on Home mounts the cart.
+    const pages = cartGatePages(siteData);
     // Cart mount gate — extracted to lib/payments.ts (pagesNeedCart) so it is
     // unit-testable. Crucially it walks bindings at ANY depth: a coordinated
     // Products group carries its payments binding on the GRID CHILD
@@ -92,7 +93,7 @@ const Providers = ({
     // the cart never mounted on storefront-unit pages and every add-to-cart
     // silently no-opped (first live Square E2E).
     // F270 (TP-11): never on a site served under a base path (siteMountsCart).
-    const hasProducts = siteMountsCart(SITE_BASE_PATH, pages as CartGatePage[]);
+    const hasProducts = siteMountsCart(SITE_BASE_PATH, pages);
 
     // S2/OD#3: pass the Maps API key so keyed Google Maps Embed API URLs
     // are used in the schedule page's map view. Falls back to the keyless embed

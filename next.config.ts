@@ -8,7 +8,7 @@ import { ISR_REVALIDATE_SECONDS } from "./src/lib/renderMode.ts";
 import { scriptPolicyHeaders, scriptPolicyMode } from "./src/lib/scriptPolicy.ts";
 import { baseSecurityHeaders, FRAME_ANCESTORS_DIRECTIVE, imageRouteHeaderRules } from "./src/lib/securityHeaders.ts";
 import { parseSiteCacheTtlSeconds } from "./src/lib/siteCacheTtl.ts";
-import { readSiteBasePath } from "./src/lib/siteBasePath.ts";
+import { readSitePathSites, readSiteBasePath } from "./src/lib/siteBasePath.ts";
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/i;
 
@@ -58,12 +58,24 @@ const sentryRelease = sentryReleaseName(process.env.AWS_COMMIT_ID, readGitHead);
 // Unset on every other site: no `basePath` key and an empty value, so their
 // builds are unchanged.
 const siteBasePath = readSiteBasePath(process.env.SITE_BASE_PATH);
+// Release D SEO fold, B1: the sites served under a path of this host (today
+// vivreal.io's /help), read and checked here beside SITE_BASE_PATH so a bad
+// value fails the build, and inlined the same way, so robots.txt never reads
+// the run-time environment (src/lib/seo/robotsPolicy.ts). Unset everywhere
+// else: an empty value, robots.txt unchanged.
+const sitePathSites = readSitePathSites(process.env.SITE_PATH_SITES);
 
 const nextConfig: NextConfig = {
   ...(siteBasePath ? { basePath: siteBasePath } : {}),
-  env: { VIVREAL_SITE_BASE_PATH: siteBasePath },
+  env: { VIVREAL_SITE_BASE_PATH: siteBasePath, VIVREAL_SITE_PATH_SITES: sitePathSites.join(",") },
   allowedDevOrigins: ['10.0.0.90'],
   transpilePackages: ['@hillbombcreations/site-renderer'],
+  // F698 (release D): a build copy is dated at its build (`routeCacheLastModified`,
+  // written by scripts/build-seed-dates.mjs from `npm run build`), so on a NEW
+  // Amplify instance, whose copy's file times are its own start, the window below
+  // is still counted from the build: older than it, the copy renders in the
+  // foreground on that instance's first request. `VIVREAL_SEED_DATING=off` per app
+  // is the rollback.
   // `expireTime` decides whether an ISR page regenerates in the BACKGROUND or
   // in the FOREGROUND, and it must never exceed the page's effective
   // `revalidate`: `ISR_REVALIDATE_SECONDS`, or the data TTL when that is lower.
@@ -132,13 +144,13 @@ const nextConfig: NextConfig = {
   // bind every *.vivreal.io host, which this app does not own. A browser
   // ignores the header over plain HTTP, so local dev is unaffected.
   //
-  // F173 (release A T-2, SW-A21): the allowed-sites script policy, report-only,
-  // on the same every-route entry. Its report endpoint is built from the DSN
+  // F173 (release A T-2, SW-A21): the allowed-sites script policy, on the same
+  // every-route entry (blocking by default since release D, F707; below). Its report endpoint is built from the DSN
   // when the build evaluates this, and no DSN means no header
   // (src/lib/scriptPolicy.ts). SEC-1 F455: the build's SITE_ID picks the value.
   // Vivreal's own two sites (vivreal.io, help.vivreal.io) get the stronger
   // SEC-W2, with a narrowed Google tag source and a connect-src; every other
-  // site keeps SW-A21 byte for byte. Both stay report-only.
+  // site keeps SW-A21 byte for byte. Both watch or block by the switch below.
   //
   // F608 (release C, SW-C8): the frame rule (`frame-ancestors 'self'`, in the
   // enforced policy header, alone while the script policy watches), plus
@@ -146,10 +158,10 @@ const nextConfig: NextConfig = {
   // with or without a DSN (src/lib/securityHeaders.ts).
   //
   // PRL-RA11 (release C, SW-C8 SP-1 to SP-3): the app's VIVREAL_SCRIPT_POLICY
-  // build setting switches the script policy from watching to blocking with no
-  // second deployment. Unset or `report-only`: the headers above, byte for
-  // byte. `enforce`: one Content-Security-Policy holding the script policy and
-  // the frame rule, reports tagged csp-site or csp-own. Any other value throws
+  // build setting switches the script policy between watching and blocking with
+  // no second deployment. `report-only`: the report-only header, watching.
+  // Unset or `enforce` (F707, release D, SV-20): one Content-Security-Policy
+  // holding the script policy and the frame rule, reports tagged csp-site or csp-own. Any other value throws
   // here and fails the build (src/lib/scriptPolicy.ts).
   async headers() {
     return [

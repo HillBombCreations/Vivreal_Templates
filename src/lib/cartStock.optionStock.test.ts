@@ -214,7 +214,7 @@ test("[D-P9-5 T-4 ALLOW] checkout naming Small short moves only Small", () => {
   const { cart: next, changed } = cartStock.applyShortStock(cart, [{ priceId: "price_p7", option: "Small", available: 1 }]);
   assert.deepEqual(next["p7_Small"], optionLine("Small", 1, 1));
   assert.deepEqual(changed, [{ name: "QA TEST P7 (Small)", available: 1 }]);
-  assert.equal(cartStock.stockAdjustedMessage(changed), "Only 1 QA TEST P7 (Small) left. We've updated your bag.");
+  assert.equal(cartStock.stockAdjustedMessage(changed), "Only 1 QA TEST P7 (Small) left. We've updated your cart.");
 });
 
 test("[D-P9-5 T-4 REFUSE] the Medium line of the same price is untouched", () => {

@@ -11,6 +11,7 @@
 // Explicit `.ts` extension (allowed by tsconfig `allowImportingTsExtensions`)
 // so this module also loads under the repo's `node --test` harness, which does
 // no extensionless / .js->.ts resolution — see `transformProduct.test.ts`.
+import { readSeasonOut } from "../../seasonOut.ts";
 import { getSignedUrl, getSrcSet } from "../media.ts";
 import { sitemapDate } from "../../seo/sitemap.ts";
 import type { Product, Variantable } from "@/types/Products";
@@ -274,6 +275,10 @@ export function transformProduct(raw: Record<string, unknown>): Product {
     // API without W1 both keep today's keys byte for byte; the renderer reads
     // absent as buyable. `saleState` never arrives and is never read.
     ...(raw.purchasable === false ? { purchasable: false as const } : {}),
+    // F749 (SV-25 S2): a product out of season but shown (VR_Client_API #146),
+    // always beside `purchasable: false`; the engine draws "Back on Sep 1" where
+    // Add was. Only well formed, only on an unbuyable item; else no key at all.
+    ...(raw.purchasable === false && readSeasonOut(raw.seasonOut) ? { seasonOut: readSeasonOut(raw.seasonOut) } : {}),
     ...(notForSaleVariants ? { notForSaleVariants } : {}),
   };
 }

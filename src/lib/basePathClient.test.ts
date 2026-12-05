@@ -53,16 +53,19 @@ test('[TP-11 ALLOW] no base path: exactly today\'s gate', () => {
 
 test('[TP-11 REFUSE] under a base path the cart never mounts, even with product pages', () => {
   const providers = source('../components/Providers/index.tsx');
-  assert.match(providers, /const hasProducts = siteMountsCart\(SITE_BASE_PATH, pages as CartGatePage\[\]\);/);
+  // F784: the gate's pages come from cartGatePages (Home included).
+  assert.match(providers, /const pages = cartGatePages\(siteData\);/);
+  assert.match(providers, /const hasProducts = siteMountsCart\(SITE_BASE_PATH, pages\);/);
   assert.match(providers, /\{hasProducts \? \(\s*<CartProvider>/);
   assert.equal(siteMountsCart('/help', SHOP_PAGES), false);
 });
 
 test('[TP-10 ALLOW] the renderer gets the base: provider prop, composition option, contact bar prop', () => {
   assert.match(source('../components/Providers/index.tsx'), /basePath=\{SITE_BASE_PATH\}/);
+  // Release D SEO B6: re-pointed at the literal with its faqStructuredData switch (faqStructuredData.test.ts).
   assert.match(
     source('./api/composition/buildPageContext.ts'),
-    /options: \{ mode: 'live', emitSectionAnchors: false, \.\.\.\(SITE_BASE_PATH \? \{ basePath: SITE_BASE_PATH \} : \{\}\) \}/,
+    /options: \{ mode: 'live', emitSectionAnchors: false, faqStructuredData: !isDemoSite\(siteData\), \.\.\.\(SITE_BASE_PATH \? \{ basePath: SITE_BASE_PATH \} : \{\}\) \}/,
   );
   assert.match(source('../components/ContactButtonsChrome.tsx'), /basePath=\{SITE_BASE_PATH\}/);
 });

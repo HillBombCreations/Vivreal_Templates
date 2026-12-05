@@ -137,7 +137,9 @@ test("ALLOW (F428): the words, the label and what a pick does are unchanged", ()
   // no longer offered at all (`pickupDaysOffered`, cartSettings.test.ts), so
   // the "No pickup times this day" line it pinned is gone with it.
   assert.equal(code.indexOf("No pickup times this day"), -1, "no empty day is drawn to explain");
-  assert.match(code, /setDay\(d\.date\);\s*onPickupAt\(null\);/, "a new day still clears the time");
+  // T2 (site engine 1.103.4): the days are the engine's bar, whose pick
+  // arrives as the date itself; the rule pinned here is unchanged.
+  assert.match(code, /onSelect=\{\(date\) => \{\s*setDay\(date\);\s*onPickupAt\(null\);\s*\}\}/, "a new day still clears the time");
 });
 
 test("ALLOW (F428): the box keeps the site's font, as the ZIP box does", () => {

@@ -89,9 +89,10 @@ async function contextFor(stamp: string | undefined) {
 const rendered = (input: unknown): string =>
   renderToStaticMarkup(createElement(SiteRendererProvider, { children: composition.composePage(input as never) } as never)); // JS leaf imports: their prop types are not resolved by path.
 
-test('ALLOW: the options a customer page composes with are exactly mode and emitSectionAnchors (no base path)', async () => {
+test('ALLOW: the options a customer page composes with are exactly mode, emitSectionAnchors and faqStructuredData (no base path)', async () => {
   const { input } = await contextFor('hide');
-  assert.deepEqual(Object.keys(input.options ?? {}).sort(), ['emitSectionAnchors', 'mode']);
+  // Release D SEO B6: faqStructuredData joined (faqStructuredData.test.ts); never photoBandPrompt.
+  assert.deepEqual(Object.keys(input.options ?? {}).sort(), ['emitSectionAnchors', 'faqStructuredData', 'mode']);
   assert.equal(input.options?.mode, 'live');
 });
 
@@ -133,7 +134,8 @@ test('REFUSE (sweep): no file under src passes the Studio prompt option to a cus
   // It read the three files only it guards: the two option spreads and the literal.
   assert.ok((texts.get('src/app/[slug]/page.tsx') ?? '').includes('suppressSrTitle'), 'read the [slug] options spread');
   assert.ok((texts.get('src/lib/renderComposedPage.tsx') ?? '').includes('suppressSrTitle'), 'read the renderComposedPage options spread');
-  assert.ok((texts.get('src/lib/api/composition/buildPageContext.ts') ?? '').includes("options: { mode: 'live'"), 'read the options literal');
+  // Release D SEO B6: re-pointed at the literal with its new switch.
+  assert.ok((texts.get('src/lib/api/composition/buildPageContext.ts') ?? '').includes("options: { mode: 'live', emitSectionAnchors: false, faqStructuredData: !isDemoSite(siteData),"), 'read the options literal');
   const holders = [...texts].filter(([, text]) => text.includes('photoBandPrompt')).map(([file]) => file);
   assert.deepEqual(holders, []);
 });

@@ -818,9 +818,11 @@ export interface SiteData {
     updatedAt?: string | null;
     /**
      * N-C6: the subscribers list VR_Client_API resolves for a site that links
-     * none (no synthetic `subscribers` page). Read only through
-     * `resolveSubscribersCollectionId`. Absent on an older payload, or null
-     * when the site claims no list.
+     * none (no synthetic `subscribers` page). The sign-up forms read it only
+     * through `resolveSubscribersCollectionId`. The cart's newsletter box reads
+     * it as is (`showsJoinBox`, release D): getSiteDetails answers it through
+     * `siteSubscribersListId`, the rule checkout joins by, so no list means
+     * no box. Absent on an older payload, or null when the site claims no list.
      */
     subscribersCollectionId?: string | null;
     /**

@@ -10,6 +10,9 @@ import { bagLineStock, capQuantity, isOptionStock, isSharedStock, sharedAllowanc
 import { CHECKOUT_NO_LONGER_AVAILABLE, CHECKOUT_OUT_OF_STOCK, CHECKOUT_SHOP_RULE, type ShortStockLine } from "../../checkoutRequest.ts";
 import { readDeliveryQuote, type CheckoutExtras, type DeliveryQuote } from "../../cart/cartSettings.ts";
 import { sitePath } from "../../sitePath.ts";
+import { cartMoney, parseCartPrice } from "../../cartPrice.ts";
+import { storefrontOf } from "../../storefront/storefrontConfig.ts";
+import { readSeasonOut, SEASON_ONLY_HEADLINE, type SeasonOut } from "../../seasonOut.ts";
 
 interface AddToCartProps {
   product: Product;
@@ -155,10 +158,13 @@ export class CheckoutStockError extends Error {
 export class CheckoutUnavailableError extends Error {
   /** The checkout price ids Client named; absent from an older Client. */
   readonly priceIds?: string[];
-  constructor(message: string, priceIds?: string[]) {
+  /** F749: of those, the lines out of season, by price id; absent when none is. */
+  readonly seasons?: Record<string, SeasonOut>;
+  constructor(message: string, priceIds?: string[], seasons?: Record<string, SeasonOut>) {
     super(message);
     this.name = "CheckoutUnavailableError";
     if (priceIds) this.priceIds = priceIds;
+    if (seasons) this.seasons = seasons;
   }
 }
 
@@ -178,8 +184,101 @@ function lineStock(product: Product, priceID: string, option: string): number | 
   return bagLineStock(product, priceID, option);
 }
 
-/** Shown when Add to cart refuses because the chosen size has none left. */
-export const SOLD_OUT_ITEM_MESSAGE = "Sorry, that one has sold out. Check back soon.";
+/**
+ * F769 and F771 (release D, VP-03 W-769-1..3, W-771-3..5, settled by S-2):
+ * the "Added to your cart" card's words, one shopping word ("cart") on every
+ * site (DS24-OQ). Both layouts of the card read these.
+ */
+export const ADDED_CARD_HEADING = "Added to your cart";
+export const ADDED_CARD_HINT = "You can change your cart before checkout.";
+export function viewCartLabel(count: number): string {
+  return `View cart (${count})`;
+}
+
+/**
+ * F769: the card's quantity line. The price is the stored DISPLAY text ("$1,440.00",
+ * or a map resolved by option before it gets here), read by the cart's own parser
+ * and drawn in the cart's own money format, so it always equals the cart line for
+ * the same item (`linePrice(item, null).unit`). A price with no number in it
+ * ("Ask for price") draws the quantity alone: never "$0.00", which reads as free.
+ */
+export function addedCardLine(quantity: number, rawPrice: unknown, unit?: string): string {
+  const head = `${quantity}${unit ? ` ${unit}` : ""}`;
+  const amount = parseCartPrice(rawPrice);
+  return amount === undefined ? head : `${head} × ${cartMoney(amount)}`;
+}
+
+/** How long the "Added to your cart" card stays with no shopper in it (F771 A2). */
+export const ADDED_CARD_CLOSE_MS = 10_000;
+
+/** One thing that happened to the card, at `at` ms. */
+export type AddedCardEvent = { type: "open" | "focusin" | "focusout" | "pointerenter" | "pointerleave"; at: number };
+
+/**
+ * F771 A2, the card's one close rule (design-f771-resale-product-page.md 5,
+ * 13 (2.2.1)): it closes itself 10 s after it opens unless the shopper has moved
+ * focus inside it (Tab or a press) or the pointer is over it, and then 10 s after
+ * they leave it. Returns the instant it closes, or `null` while it is held. A
+ * screen reader's virtual cursor fires no focus, so it never holds the card; the
+ * card's own focus move to its heading on open is not reported as `focusin`.
+ */
+export function cardCloseAt(events: readonly AddedCardEvent[]): number | null {
+  let focusInside = false;
+  let pointerInside = false;
+  let releasedAt: number | null = null;
+  for (const e of events) {
+    const wasHeld = focusInside || pointerInside;
+    if (e.type === "open") {
+      focusInside = false;
+      pointerInside = false;
+      releasedAt = e.at;
+      continue;
+    }
+    if (e.type === "focusin") focusInside = true;
+    if (e.type === "focusout") focusInside = false;
+    if (e.type === "pointerenter") pointerInside = true;
+    if (e.type === "pointerleave") pointerInside = false;
+    if (wasHeld && !(focusInside || pointerInside)) releasedAt = e.at;
+  }
+  if (releasedAt === null || focusInside || pointerInside) return null;
+  return releasedAt + ADDED_CARD_CLOSE_MS;
+}
+
+/**
+ * F771 W-771-14b (DS24-OQ (2), one name per state): the add-refused notice says
+ * the shop's own sold word, "Sorry, that one is {word}." "Check back soon" is
+ * gone: it promised a restock no shop had made.
+ */
+export function soldOutMessage(soldWord = "Sold out"): string {
+  const word = soldWord.trim().toLowerCase() || "sold out";
+  return `Sorry, that one is ${word}.`;
+}
+
+/** Shown when Add to cart refuses on a standard shop (word "Sold out"). */
+export const SOLD_OUT_ITEM_MESSAGE = soldOutMessage();
+
+type ShopRuleOf = (shell: unknown) => { soldOutWord: string } | null;
+
+/**
+ * F771 W2t: the site's one sold word, read once per site for the add-refused
+ * notice and the cart's lines: the first storefront page's binding's own
+ * `soldLabel`, else its look's word (`ruleOf`, the engine's `lookShopRule`,
+ * passed in because this module runs under plain Node and the engine barrel
+ * cannot load there), else "Sold out". The same order as the engine's
+ * `soldWord`, held to it by `siteSoldWord.test.ts` over the engine's own table.
+ */
+export function siteSoldWord(pages: unknown, ruleOf: ShopRuleOf): string {
+  const list = Array.isArray(pages) ? pages : [];
+  for (const page of list) {
+    const found = storefrontOf(page as { blocks?: unknown });
+    if (!found.found) continue;
+    const config = found.sectionConfig ?? {};
+    const own = config.soldLabel;
+    if (typeof own === "string" && own.trim()) return own.trim();
+    return ruleOf(config.shell)?.soldOutWord ?? "Sold out";
+  }
+  return "Sold out";
+}
 
 /**
  * Why `handleAddToCart` answered `false`, in the shopper's words: the chosen
@@ -189,6 +288,7 @@ export function addRefusal(
   product: Product,
   selectedVariant: string | null,
   cart: Cart = {},
+  soldWord = "Sold out",
 ): { title: string; description: string } {
   const priceID = resolveVariantableString(product.checkoutIdentifier ?? product.default_price, selectedVariant) ?? "";
   const variant = resolveVariant(selectedVariant, product) ?? "default";
@@ -199,14 +299,14 @@ export function addRefusal(
   const sharedGone =
     typeof stock === "number" && isSharedStock(product) && sharedAllowance(cart, product._id, cartKey, stock) === 0;
   if (stock === 0 || sharedGone) {
-    return { title: "Sold out", description: SOLD_OUT_ITEM_MESSAGE };
+    return { title: soldWord.trim() || "Sold out", description: soldOutMessage(soldWord) };
   }
   return { title: "Not available online", description: UNBUYABLE_ITEM_MESSAGE };
 }
 
 /** Storefront Phase 0.2: shown when a bag holds a line with no checkout price. */
 export const UNBUYABLE_LINE_MESSAGE =
-  "Something in your bag can't be bought online yet. Remove it, then check out.";
+  "Something in your cart can't be bought online yet. Remove it, then check out.";
 
 /**
  * Shown when Add to cart refuses because the item carries no checkout price.
@@ -224,6 +324,20 @@ export const UNBUYABLE_ITEM_MESSAGE =
  */
 export const BUY_NOW_FAILED_MESSAGE =
   "We could not start checkout. Refresh the page, then try again.";
+
+/** The cart's words when checkout refused and said nothing the shopper can read. */
+export const CHECKOUT_NOT_STARTED_COPY = "Checkout could not be started. Please try again.";
+
+/**
+ * D-76 (release D): the line the cart draws above Checkout for a refusal no
+ * other notice owns (not a shop rule, a line no longer sold or a stock
+ * shortfall): the refusal's own words (our route's `checkoutRefusal`, or a
+ * line's `CheckoutLineError`), else `CHECKOUT_NOT_STARTED_COPY`. Never empty,
+ * so no refused checkout ends with nothing on screen.
+ */
+export function checkoutRefusalLine(err: unknown): string {
+  return err instanceof Error && err.message.trim() ? err.message : CHECKOUT_NOT_STARTED_COPY;
+}
 
 /** Thrown before any request when a bag line has no checkout price. */
 export class CheckoutLineError extends Error {
@@ -284,16 +398,22 @@ export async function handleCheckout({
   // Re-validation failed (e.g. the code's limit was hit between apply and
   // checkout, or the sale ended). Surface a clear error so the caller can clear
   // the code and never proceeds silently (plan §5.5 / R2).
-  const message =
-    (typeof data.error === "string" && data.error) ||
-    "Checkout could not be started. Please try again.";
+  const message = (typeof data.error === "string" && data.error) || CHECKOUT_NOT_STARTED_COPY;
   if (data.reason === CHECKOUT_SHOP_RULE) {
     throw new CheckoutShopRuleError(message, typeof data.code === "string" ? data.code : undefined);
   }
   if (data.reason === CHECKOUT_NO_LONGER_AVAILABLE) {
     // Our own route already validated `unavailable` (lib/checkoutRequest.ts).
     const ids = Array.isArray(data.unavailable) ? data.unavailable.filter((id: unknown): id is string => typeof id === "string") : [];
-    throw new CheckoutUnavailableError(message, ids.length > 0 ? ids : undefined);
+    // F749: the season lines, re-read so nothing malformed reaches the cart's words.
+    const seasons: Record<string, SeasonOut> = {};
+    if (data.unavailableSeasons && typeof data.unavailableSeasons === "object") {
+      for (const [id, value] of Object.entries(data.unavailableSeasons as Record<string, unknown>)) {
+        const season = readSeasonOut(value);
+        if (season && ids.includes(id)) seasons[id] = season;
+      }
+    }
+    throw new CheckoutUnavailableError(message, ids.length > 0 ? ids : undefined, Object.keys(seasons).length > 0 ? seasons : undefined);
   }
   if (data.reason === CHECKOUT_OUT_OF_STOCK) {
     // Our own route already validated `items` (lib/checkoutRequest.ts).
@@ -430,4 +550,26 @@ export async function fetchDeliveryQuote(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * F749 (design 5.4.3, B7r): what the cart's refused block says. Every refused
+ * line (by price id, in cart order) with its name and its season, when out of
+ * season; the headline (W-749-B3 when EVERY refused line is a season line, else
+ * the message checkout sent); and whether the one Remove button shows (whenever
+ * any line is refused, not only when an unseasoned name is listed).
+ */
+export function refusedBlock(
+  cart: Cart,
+  unavailable: { message: string; priceIds: readonly string[]; seasons?: Record<string, SeasonOut> },
+): { headline: string; lines: Array<{ name: string; season?: SeasonOut }>; showRemove: boolean } {
+  const ids = new Set(unavailable.priceIds);
+  const lines: Array<{ name: string; season?: SeasonOut }> = [];
+  for (const line of Object.values(cart)) {
+    if (!ids.has(line.priceID)) continue;
+    const season = unavailable.seasons?.[line.priceID];
+    lines.push(season ? { name: line.name, season } : { name: line.name });
+  }
+  const allSeason = lines.length > 0 && lines.every((l) => l.season);
+  return { headline: allSeason ? SEASON_ONLY_HEADLINE : unavailable.message, lines, showRemove: unavailable.priceIds.length > 0 };
 }

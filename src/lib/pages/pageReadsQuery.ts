@@ -54,6 +54,15 @@ function hasStorefront(blocks: unknown, depth = 0): boolean {
   return false;
 }
 
+/**
+ * F784 (release D): whether the page holds a shop at any depth (a `products` or
+ * `products-grid` block, or a group coordinated as `products`), the same walk
+ * `pageReadsQuery` uses. The home route reads it to mount the live shop.
+ */
+export function pageHasShop(page: QueryPageLike | null | undefined): boolean {
+  return hasStorefront(page?.blocks);
+}
+
 export function pageReadsQuery(page: QueryPageLike | null | undefined): boolean {
   if (!page) return true;
   if (typeof page.slug === 'string' && CHECKOUT_RESULT_SLUGS.includes(page.slug)) return true;

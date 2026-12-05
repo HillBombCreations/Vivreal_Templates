@@ -189,7 +189,7 @@ async function readSiteDetails(): Promise<{ raw: SiteDetailsResponse | null; fro
   // floor keeps answering by `path`, the key the build wrote. A `stale` answer
   // may be older than the stored site, so it is marked like the floor: every
   // negative claim built from it refuses (I7).
-  const read = (readPath: string, signal: AbortSignal, opts: { fresh?: boolean; onUpstreamError?: (err: unknown) => void } = {}) =>
+  const read = (readPath: string, signal: AbortSignal, opts: { fresh?: boolean; uncached?: boolean; onUpstreamError?: (err: unknown) => void } = {}) =>
     clientFetchCached<SiteDetailsResponse | null>(
       readPath,
       null,
@@ -198,20 +198,24 @@ async function readSiteDetails(): Promise<{ raw: SiteDetailsResponse | null; fro
       SITE_CHROME_TAG,
       { floorPath: path, ...opts }
     );
+  // R1: only a 4xx refusal (a Client without #137 refuses `v`) is a refusal.
+  const isRefusal = (err: unknown) => err instanceof ApiError && err.status >= 400 && err.status < 500;
   const { value: live, stale } = await readShellThroughFence<SiteDetailsResponse | null>(
     {
-      cached: (readPath, signal) => read(readPath, signal),
+      // D-77: a refused versioned read is reported, so the fence answers from the plain read.
+      cached: (readPath, signal, onRefused) =>
+        read(readPath, signal, onRefused ? { onUpstreamError: (err) => { if (isRefusal(err)) onRefused(); } } : {}),
       fresh: async (signal) => {
         let refused = false;
         const value = await read(path, signal, {
           fresh: true,
-          // R1: only a 4xx refusal (a Client without #137 refuses `v`) is a refusal.
           onUpstreamError: (err) => {
-            refused = err instanceof ApiError && err.status >= 400 && err.status < 500;
+            refused = isRefusal(err);
           },
         });
         return { value, refused };
       },
+      plain: (signal) => read(path, signal, { uncached: true }),
       floor: () => floorAnswerFor<SiteDetailsResponse>(path, 'own_read') ?? null,
     },
     path,

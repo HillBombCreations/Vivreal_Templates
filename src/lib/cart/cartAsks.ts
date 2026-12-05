@@ -11,7 +11,8 @@
  *   `answers: [{ line, answer }]` (SV-SQ11), `line` the product's first cart
  *   line id. A Stripe shop has no boxes: Stripe's own page asks.
  * - SQP-T2, the newsletter tick, on a Stripe or a Square shop whose owner
- *   turned on "ask to join the list" (`cart.askToJoinList`): one box above
+ *   turned on "ask to join the list" (`cart.askToJoinList`) and whose site
+ *   has a mailing list (release D, MAILING-JOIN-BOX-FIX-IN-D): one box above
  *   Checkout that always starts unticked; ticked sends `joinList: true`
  *   (SV-SQ13). Owners' answer `decisions.md:1170`: Vivreal's tick on both.
  *
@@ -98,13 +99,27 @@ export function checkoutAnswers(
  * switch on, a shop that takes payments through Stripe or Square, and a
  * business name to put in the words (Studio's preview needs the same, so a
  * shop with no name is asked in neither place).
+ *
+ * MAILING-JOIN-BOX-FIX-IN-D (release D): and a mailing list to join,
+ * `mailingListId` being the site data's `subscribersCollectionId`.
+ * VR_Client_API's getSiteDetails answers it through `siteSubscribersListId`,
+ * the rule its checkout joins by (`readSiteMailingList`), so with no list the
+ * box is not shown: "If this site has no mailing list, customers are not
+ * asked." A ticked box there joined no one.
  */
-export function showsJoinBox(settings: { askToJoinList: boolean }, provider: unknown, businessName: unknown): boolean {
+export function showsJoinBox(
+  settings: { askToJoinList: boolean },
+  provider: unknown,
+  businessName: unknown,
+  mailingListId: unknown,
+): boolean {
   return (
     settings.askToJoinList &&
     (provider === 'stripe' || provider === 'square') &&
     typeof businessName === 'string' &&
-    businessName.trim().length > 0
+    businessName.trim().length > 0 &&
+    typeof mailingListId === 'string' &&
+    mailingListId.trim().length > 0
   );
 }
 

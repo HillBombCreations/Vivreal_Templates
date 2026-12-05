@@ -82,6 +82,16 @@ export function fileOf(href: string, origin: string): string {
  * from another host is unreadable whether it loaded or not, so it counts as
  * failed only with no sheet: guessing would fetch every outside font sheet
  * twice on every page view.
+ *
+ * KNOWN LIMIT, kept on purpose (F676, release D; review-c-tpl.md:202-203): a
+ * sheet from another host (the Google Fonts sheet) that failed BEFORE
+ * hydration keeps a sheet object in Chromium and is never counted failed here,
+ * so it is not tried again and no warning is sent; the page falls back to the
+ * site's next font in the stack. Catching it would need an inline head script
+ * recording each link's `error` before hydration, a new inline script on every
+ * site under the script policy, for a font sheet whose failure leaves the page
+ * readable. `stylesheetLimit.test.ts` pins this limit, so lifting it is a
+ * deliberate change, not a drift.
  */
 export function stylesheetFailed(link: LinkLike, origin: string): boolean {
   const { sheet } = link;

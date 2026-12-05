@@ -1,7 +1,8 @@
 /**
  * F173 (release A T-2; owner decision ND-29 a; plan SW-A21): the allowed-sites
- * script policy, sent on every route: watching (report-only) unless the app's
- * `VIVREAL_SCRIPT_POLICY` build setting says `enforce` (below).
+ * script policy, sent on every route: blocking (`enforce`) unless the app's
+ * `VIVREAL_SCRIPT_POLICY` build setting says `report-only` (below; F707,
+ * release D, made blocking the default).
  *
  * WHY A HOST LIST AND NOT A NONCE. Content pages are ISR: they are rendered
  * with no request, and Next reads a nonce only from the request's own policy
@@ -31,9 +32,10 @@
  * WATCHING OR BLOCKING (release C PRL-RA11, vivreal-hq
  * docs/projects/next-release-C/design-script-policy-switch.md, SP-1 to SP-3).
  * The build setting `VIVREAL_SCRIPT_POLICY` on each app's `stable` branch
- * decides, per app, with no second deployment: unset or `report-only` watches
- * (today's bytes, the policy in `Content-Security-Policy-Report-Only`);
- * `enforce` (trimmed, any case) blocks, with the same directives in the one
+ * decides, per app, with no second deployment: `report-only` (trimmed, any
+ * case) watches (the policy in `Content-Security-Policy-Report-Only`);
+ * unset or `enforce` (trimmed, any case) blocks (F707, release D, SV-20: unset
+ * is the end state, `report-only` the escape hatch), with the same directives in the one
  * `Content-Security-Policy` entry beside F608's frame rule and the report
  * address tagged `sentry_environment=csp-site` or `csp-own`, so the Sentry
  * notice rules can tell an enforced block from a watched one. Anything else
@@ -51,19 +53,27 @@ import { isVivrealOwnSite } from './vivrealApex.ts';
 export const SCRIPT_POLICY_REPORT_ONLY_HEADER = 'Content-Security-Policy-Report-Only';
 export const SCRIPT_POLICY_ENFORCED_HEADER = 'Content-Security-Policy';
 
-/** SP-1: the build setting that switches an app from watching to blocking. */
+/** SP-1: the build setting that switches an app between blocking and watching. */
 export const SCRIPT_POLICY_SETTING = 'VIVREAL_SCRIPT_POLICY';
+
+/**
+ * F766 (release D, SV-28): the setting's only values, the one list the three
+ * readers agree on. Templates parses them here; the hq flip tool writes them and
+ * EventHandler's audit declares them; each repo's test pins its own copy to this
+ * exact literal, so a value added in one place fails the other two.
+ */
+export const SCRIPT_POLICY_VALUES: readonly ['enforce', 'report-only'] = Object.freeze(['enforce', 'report-only'] as const);
 
 export type ScriptPolicyMode = 'watch' | 'enforce';
 
 /**
- * SP-1. `enforce` (trimmed, any case) blocks; unset or `report-only` (trimmed,
- * any case) watches. Anything else, an empty or blank value included, throws
- * with the setting's name, which fails the build: a misspelt switch must never
- * ship a policy nobody chose.
+ * SP-1, as F707 (release D, SV-20) leaves it. Unset or `enforce` (trimmed, any
+ * case) blocks; `report-only` (trimmed, any case) watches, and only when set.
+ * Anything else, an empty or blank value included, throws with the setting's
+ * name, which fails the build: a misspelt switch must never ship a policy nobody chose.
  */
 export function scriptPolicyMode(raw: string | undefined): ScriptPolicyMode {
-  if (raw === undefined) return 'watch';
+  if (raw === undefined) return 'enforce';
   const value = raw.trim().toLowerCase();
   if (value === 'enforce') return 'enforce';
   if (value === 'report-only') return 'watch';
@@ -75,9 +85,13 @@ export function scriptPolicyMode(raw: string | undefined): ScriptPolicyMode {
 /** SP-2: the Sentry environment an enforced report is filed under. */
 const ENFORCED_SENTRY_ENVIRONMENT = { customer: 'csp-site', own: 'csp-own' } as const;
 
-/** SW-A21's directives, byte for byte, up to the report endpoint. Every customer site sends exactly this. */
+/**
+ * SW-A21's directives up to the report endpoint. Every customer site sends
+ * exactly this. F532 (release D, QB-2 (2)): Plausible and Fathom left with the
+ * site's own tag loader, so their two hosts left here too.
+ */
 const SCRIPT_POLICY_DIRECTIVES =
-  "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://*.google-analytics.com https://www.googleadservices.com https://googleads.g.doubleclick.net https://www.clarity.ms https://*.clarity.ms https://plausible.io https://cdn.usefathom.com https://www.instagram.com; object-src 'none'; base-uri 'none'; form-action 'self'";
+  "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://*.google-analytics.com https://www.googleadservices.com https://googleads.g.doubleclick.net https://www.clarity.ms https://*.clarity.ms https://www.instagram.com; object-src 'none'; base-uri 'none'; form-action 'self'";
 
 /**
  * SEC-W2's script sources: SW-A21's, with the Google tag narrowed to the exact
@@ -93,8 +107,6 @@ const OWN_SCRIPT_SOURCES: readonly string[] = Object.freeze([
   'https://googleads.g.doubleclick.net',
   'https://www.clarity.ms',
   'https://*.clarity.ms',
-  'https://plausible.io',
-  'https://cdn.usefathom.com',
   'https://www.instagram.com',
 ]);
 

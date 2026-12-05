@@ -6,7 +6,17 @@ import type { SiteData } from '@/types/SiteData';
 // resolution. Same convention routeMetadata.ts / rootMetadata.ts follow.
 import { isDemoSite } from './demoSafety.ts';
 import { isDegradedSiteData, refuseDegradedClaim } from '../api/siteData/degraded.ts';
-import { resolveSitePublicBase } from '../og/siteOrigin.ts';
+import { resolveSiteOrigin, resolveSitePublicBase } from '../og/siteOrigin.ts';
+
+/**
+ * Release D SEO fold, B1: the sites another app serves under a path of this
+ * site's host (vivreal.io's `/help`), from `SITE_PATH_SITES`, which
+ * `next.config.ts` checks and inlines into every bundle at BUILD time as
+ * `VIVREAL_SITE_PATH_SITES`. Never read from the run-time environment: Amplify
+ * compute gets only the names its stored buildSpec copies (CLAUDE.md, the
+ * `SITE_RENDER_MODE` trap). Empty on every site that does not set it.
+ */
+export const SITE_PATH_SITES: readonly string[] = (process.env.VIVREAL_SITE_PATH_SITES ?? '').split(',').filter((entry) => entry !== '');
 
 type RobotsSiteData = Pick<
   SiteData,
@@ -48,7 +58,7 @@ type RobotsSiteData = Pick<
  * indexing of public content and disallows `/private/` + agent endpoints
  * (so generic search crawlers don't try to follow `/mcp` or `/llms.txt`).
  */
-export function buildRobotsPolicy(siteData: RobotsSiteData): MetadataRoute.Robots {
+export function buildRobotsPolicy(siteData: RobotsSiteData, pathSites: readonly string[] = SITE_PATH_SITES): MetadataRoute.Robots {
   // DEGRADED READ ⇒ REFUSE. Checked FIRST, before the demo gate below, because
   // `robots.txt` is the single most damaging thing in this app to get wrong
   // from missing data: a `Disallow: /` served with a 200 is an authoritative,
@@ -81,6 +91,12 @@ export function buildRobotsPolicy(siteData: RobotsSiteData): MetadataRoute.Robot
   // `durable`, not `deployed`: a robots.txt `Sitemap:` directive sits in
   // crawler caches for days, so it must never advertise an Amplify build host.
   const siteOrigin = resolveSitePublicBase(siteData, { surface: 'durable' });
+  // B1: each site served under a path of this host lists its own sitemap here
+  // too, at the host's origin (never under this site's own base path). Live
+  // sites only: the demo branch above returned already. With none, the one
+  // line below is exactly today's string.
+  const hostOrigin = siteOrigin ? resolveSiteOrigin(siteData, { surface: 'durable' }) : '';
+  const sitemaps = siteOrigin ? [`${siteOrigin}/sitemap.xml`, ...pathSites.map((entry) => `${hostOrigin}${entry}/sitemap.xml`)] : [];
 
   return {
     rules: [
@@ -127,6 +143,6 @@ export function buildRobotsPolicy(siteData: RobotsSiteData): MetadataRoute.Robot
     // `https://<sub>.vivreal.io/sitemap.xml`. Still conditional: an unknown or
     // refused origin must emit NO directive, because a relative `Sitemap:` value
     // is invalid per the sitemaps.org robots.txt extension.
-    ...(siteOrigin ? { sitemap: `${siteOrigin}/sitemap.xml` } : {}),
+    ...(sitemaps.length === 1 ? { sitemap: sitemaps[0] } : sitemaps.length > 1 ? { sitemap: sitemaps } : {}),
   };
 }

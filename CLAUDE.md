@@ -35,6 +35,16 @@ node scripts/isr-build-check.mjs     # NOT in npm test (a full build, minutes). 
                                      # proof of the site version fence, which reads Next internals
                                      # (lib/api/siteData/siteVersionFence.ts) and silently reads as
                                      # before if they move.
+                                     # Its F648 T-4 phase loads held pages in a real headless
+                                     # Chromium (scripts/browser-console.mjs, no dependency): set
+                                     # CHROME_PATH if no Playwright headless shell or Chrome is
+                                     # installed; no browser is a FAIL, never a skip.
+node scripts/view-transition-motion.mjs  # NOT in npm test (starts the same headless Chromium).
+                                     # D-112: measures globals.css's reduced-motion rule for the
+                                     # layout's <ViewTransition>: no page cross-fade with reduced
+                                     # motion, the fade kept for everyone else, and a no-rule
+                                     # control. Its pure parts run in npm test. Run it on any
+                                     # change to that rule or to the layout's <ViewTransition>.
 ```
 
 ### `npm test` runs `tsc --noEmit` first, and that is load-bearing
@@ -213,10 +223,12 @@ API_KEY                        # API key for VR_Client_API authorization
 SITE_ID                        # MongoDB site document ID; 'preview' in local/preview (disables SiteBeacon)
                                #   Also picks the script policy at build (src/lib/scriptPolicy.ts): Vivreal's
                                #   own two ids get the stronger SEC-W2 (SEC-1 F455); every other id keeps SW-A21 byte for byte.
-VIVREAL_SCRIPT_POLICY          # Release C PRL-RA11, per app on its `stable` branch: unset or `report-only` = the script policy
-                               #   WATCHES (Content-Security-Policy-Report-Only); `enforce` (any case) = it BLOCKS, in the one
-                               #   Content-Security-Policy beside the frame rule, reports tagged csp-site / csp-own. Any other
-                               #   value FAILS THE BUILD. Flipped by a branch setting write plus a same-commit rebuild (the hq
+VIVREAL_SCRIPT_POLICY          # Release C PRL-RA11, per app on its `stable` branch. Since release D (F707, SV-20): unset or
+                               #   `enforce` (any case) = the script policy BLOCKS, in the one Content-Security-Policy beside
+                               #   the frame rule, reports tagged csp-site / csp-own; `report-only` (any case) = it WATCHES
+                               #   (Content-Security-Policy-Report-Only), only when set. Any other value FAILS THE BUILD. The
+                               #   values are one list, SCRIPT_POLICY_VALUES (F766, SV-28), pinned beside the hq flip tool's
+                               #   and EventHandler's copies. Flipped by a branch setting write plus a same-commit rebuild (the hq
                                #   flip tool), never a deployment. Every route also sends F608's set whatever this says:
                                #   `frame-ancestors 'self'` (enforced), `X-Content-Type-Options: nosniff`,
                                #   `Referrer-Policy: strict-origin-when-cross-origin` (src/lib/securityHeaders.ts).
@@ -350,7 +362,7 @@ cannot tell those two audiences apart, so that case is on you (see `H36`).
 
 ### Analytics — Two Distinct Components
 
-- **`SiteAnalytics`** (server, in `<head>`): emits the customer's OWN third-party tag from `siteData.analytics` `{ provider: 'google_analytics' | 'plausible' | 'fathom', trackingId }`. Provider IDs are validated fail-closed (GA4 id is interpolated into an inline script). Absent config ⇒ renders nothing
+- **`SiteAnalytics`** (server, in `<head>`): emits the customer's OWN third-party tag from `siteData.analytics` `{ provider: 'google_analytics', trackingId }`; a stored `plausible` or `fathom` loads nothing since release D (F532), and the script policy no longer lists their hosts. Provider IDs are validated fail-closed (GA4 id is interpolated into an inline script). Absent config ⇒ renders nothing
 - **A customer site that connected a Google tag asks first** (owner ideas 2026-10-29, `lib/adsTag.ts`). `analytics.consentMode: true` with a valid GA id, or any valid `adsTagId` (`^AW-[0-9]{6,12}$`), turns `<SiteConsent>` on for that site in the renderer's `CONSENT_COPY` words, and then NOTHING Google loads before Accept: the head GA tag is dropped and the controller injects GA and the Ads config on Accept. Vivreal's own pieces (Clarity, `vr_attr`, `cookie_consent_*`) never run there (`ConsentOptions.ownSite`). Ads conversions fire from `recordSiteGoal` only after Accept, only for ticked results, never under GPC. Every other customer site is unchanged
 - **`SiteBeacon`** (client): Vivreal's first-party cookieless page-view beacon → `collect.vivreal.io/e` via `sendBeacon` (keepalive-fetch fallback). Fires only when `SITE_ID` is set and ≠ `'preview'`; every failure is swallowed — analytics must never break the site
 
@@ -370,8 +382,9 @@ cannot tell those two audiences apart, so that case is on you (see `H36`).
 - **`/book` greys closed days and names services from Client** (next release 2026-11, N3). The subset may carry `timeZone`, `closedWeekdays` (0 = Sunday, as `getUTCDay` and Client's `slotMath.js` number it; absent when the shop has no hours) and `services[].name` for a public item. `readBooking` keeps each field by field and drops a weekday that is not 0 to 6, `bookingDays` marks those days `closed`, both forms use `booking.timeZone ?? siteData.timezone`, and only a service Client did not name is looked up on the pages. Opening times themselves never reach the site.
 - **`/api/booking/*`** forward to Client through `lib/booking/bookingProxy.ts`: 4 KB cap, field allowlist, honeypot never forwarded, the visitor's address forwarded (Client rate-limits per visitor), only the stable `errorCode` back to the browser.
 - **Reserved page names**: every top-level entry in `src/app` must be in the renderer's `RESERVED_PAGE_SLUGS`; `lib/booking/bookPage.test.ts` fails otherwise. Adding a top-level route means a renderer change first.
+- **A build copy is dated at its build (F698, release D).** `npm run build` takes the instant just before `next build` and, after it, writes `routeCacheLastModified` into the `.meta` of every route the build's `prerender-manifest.json` lists at a number, in `.next/server/app` and the standalone copy where Next wrote it, `.next/standalone/<relativeAppDir>/.next/server/app` from the build's `.next/required-server-files.json` (D-78: a lockfile above the app nests it; a standalone folder with no copy there refuses, `standalone-copy-missing`) (`scripts/build-seed-dates.mjs`, plan first, write after). Next dates a build copy by that field before its file time, and Amplify gives each new instance a copy whose file times are its own start, so before this a new instance answered the build's old copy of a changed page as fresh for up to 300 s. The build logs `build seeds: dated <n> of <m> stored pages at <ISO> (<k> copies)`. The switch `VIVREAL_SEED_DATING` (build environment only): unset, empty or `on` dates, `off` skips and logs `build seeds: OFF by VIVREAL_SEED_DATING` (the per-app rollback, a branch setting plus a same-commit rebuild), anything else fails the build. A refusal (`build seeds: REFUSED <check> <route>`) fails the build. `scripts/build-seed-dates.test.mjs` pins Next's own reader (16.4.5) on a real seed; `scripts/new-instance-repro.mjs` is the red proof (W-698-1, a heavy run, not in `npm test`; since D-698T it reads `/`, a stored `/menu` and a listed item page, with controls C1, C2, C3 (the Client down: the build's content, never a 5xx), C5 (a page saved after the build served and listed) and C6, and `--seed-dating-off` is its kept mutation, RED); `scripts/isr-build-check.mjs` builds through the wrapper and checks the stamps (`--seed-dating-off` for the off pass).
 - **Inner and item pages are ISR like the home page.** `[slug]` reads `searchParams` only when `pageReadsQuery(page)` says the page can use it; `[slug]/[itemId]` lists collection items in `generateStaticParams` plus a sentinel that bails. Both rules exist so the build writes NO `dynamicRoutes` fallback (an unlisted address then renders dynamic, never 500). Pages and items added after a build stay dynamic until the next fleet build. `scripts/isr-build-check.mjs` proves it. Inner pages, then item pages, are prerendered only up to a per-site budget (`src/lib/pages/prerenderBudget.ts`, priced from the site record's size), so a site with a large record keeps some or all of them dynamic and `no-store`; `scripts/build-size-guard.mjs` fails the build at 30 MiB of prerender and snapshot output, before Amplify's output cap (2026-10-30, #223).
-- **A prerendered page never reads the query at runtime** (`lib/queryReadGate.ts`, review B2). The query is read only in a dynamic request render or in the build's own prerender. A page cached at build that the owner later gives a storefront, search or schedule renders it UNFILTERED until the next build, never a 500. The gate reads Next 16.4.1 internals; `queryReadGate.test.ts` fails when a Next bump moves them.
+- **A prerendered page never reads the query at runtime** (`lib/queryReadGate.ts`, review B2). The query is read only in a dynamic request render or in the build's own prerender. A page cached at build that the owner later gives a storefront, search or schedule renders it UNFILTERED until the next build, never a 500. In that window it offers no control the server will not apply (F648, release D): `shopControlsHeld(pageReadsQuery(page), mayReadQuery())` is passed as `holdShopControls` to `liveProductsOverrides` (its second argument is required) and to `renderComposedPage`, so the shared shop draws no search, sort or filters and a search page no field or chips; outside the window nothing is passed and the markup is unchanged. The gate reads Next 16.4.1 internals; `queryReadGate.test.ts` fails when a Next bump moves them.
 - **No reserved name is ever in `[slug]`'s build list** (review B1): a fixed route and the build list claiming the same path made `/book` answer 500.
 - **Preview** (`lib/previewGuard.ts`): enable lands on a `vr_pv` nonce, draft-mode links keep it, and an inline backstop reloads a non-draft page once when the `vr_pv_on` marker is set. `/api/preview/disable` ends it.
 - **Cart settings** (`lib/cart/cartSettings.ts`): `siteDetails.values.cart`, read defensively. OPT-IN (owner, 2026-10-29): with no saved `values.cart` the cart is exactly today's, even with Local delivery on: no Ship, Pickup or Delivery choice, and Buy now goes straight to checkout. Once saved, a shop that ships offers "Ship it to me" first and by default (`{kind:'ship'}`). The cart asks; Client decides at checkout. The checkout body never carries a fee.
@@ -391,10 +404,23 @@ from this same `stable` branch. vivreal-hq
   `env.VIVREAL_SITE_BASE_PATH`, which Next writes into every bundle at build,
   so the stored buildSpec never matters for it. Read it as `SITE_BASE_PATH`
   from `src/lib/sitePath.ts`, never from `process.env` at run time.
+- **The host's side (release D SEO fold, B1).** `SITE_PATH_SITES` (Amplify env,
+  the vivreal app only: `/help`) names the sites served under a path of this
+  host, a comma list in the same grammar, checked in `next.config.ts` beside
+  `SITE_BASE_PATH` (a wrong value FAILS the build) and inlined as
+  `VIVREAL_SITE_PATH_SITES`. `robots.txt` (`src/lib/seo/robotsPolicy.ts`, the
+  inlined value only) then lists one more `Sitemap:` line per entry on a live
+  site; a demo lists none. Unset on every other site: robots.txt unchanged.
 - **What Next prefixes itself:** `Link`, `router.push`/`replace`,
   `redirect()`/`permanentRedirect()`, `headers()`, `rewrites()` sources and
-  destinations, `/_next` assets, file-convention icons. Do not wrap these
+  destinations, `/_next` assets. Do not wrap these
   (`withSitePath` is not idempotent: `/help/x` becomes `/help/help/x`).
+- **Icons are the exception (F582, release D).** Next 16.4.5's Turbopack build
+  writes the file-convention icon links (`/icon`, `/apple-icon`) WITHOUT the
+  base path. On a base path build `buildRootMetadata` emits an explicit
+  `icons` entry, `sitePath('/icon')` and `sitePath('/apple-icon')` with the
+  routes' type and sizes (`basePathIcons`, `src/lib/seo/rootMetadata.ts`),
+  which replaces both convention links; every other site keeps no `icons` key.
 - **What `sitePath(url)` must wrap:** every `fetch` to this app's own routes,
   every hand-built `Location`, middleware's redirects (`new URL(sitePath(t),
   request.url)`), the beacon's page path. `usePathname()` and middleware's

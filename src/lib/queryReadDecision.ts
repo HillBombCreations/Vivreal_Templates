@@ -10,3 +10,14 @@ export function queryReadAllowed(
   if (unitStore?.type === 'request') return true;
   return workStore?.isBuildTimePrerendering === true;
 }
+
+/**
+ * F648 (release D, SV-23): the page must not offer a control the server will not
+ * apply. True only where the page can use the query (`pageReadsQuery`) and this
+ * render may not read it (a runtime regeneration of a page the build stored).
+ * Then the engine's shared shop draws no search, sort or filters, and a search
+ * page no search field or prompt chips (`holdShopControls`).
+ */
+export function shopControlsHeld(pageReadsQuery: boolean, mayReadQuery: boolean): boolean {
+  return pageReadsQuery && !mayReadQuery;
+}

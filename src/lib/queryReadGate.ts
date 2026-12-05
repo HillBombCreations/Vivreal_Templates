@@ -1,6 +1,7 @@
 import { workAsyncStorage } from "next/dist/server/app-render/work-async-storage.external";
 import { workUnitAsyncStorage } from "next/dist/server/app-render/work-unit-async-storage.external";
 import { queryReadAllowed } from "./queryReadDecision";
+export { shopControlsHeld } from "./queryReadDecision";
 
 /**
  * May this render read the address query? (owner ideas PR 11, review B2; owner
@@ -20,8 +21,10 @@ import { queryReadAllowed } from "./queryReadDecision";
  *    what makes a storefront page bail to dynamic in the first place.
  * Anywhere else (a runtime ISR regeneration of a prerendered path) the page is
  * rendered with the empty query: the storefront, search or schedule shows its
- * unfiltered default until the next build lists the page as dynamic, and the
- * toolbar's links still navigate. Never a 500.
+ * unfiltered default until the next build lists the page as dynamic. Never a
+ * 500. F648 (release D): in that window the shared shop draws no search, sort
+ * or filters and a search page no field or chips (`shopControlsHeld`, passed
+ * as `holdShopControls`), so no control offers what the server will not apply.
  *
  * Both stores are Next internals (pinned `~16.4.1`; `queryReadGate.test.ts`
  * fails when a bump moves them). If neither answers, the answer is false: an

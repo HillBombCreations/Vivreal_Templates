@@ -59,6 +59,15 @@ function search(blocks: unknown): { found: boolean; sectionConfig?: Loose } {
   return { found: false };
 }
 
+/**
+ * Whether the page holds a storefront, and its first binding's section config.
+ * F771 (`siteSoldWord`) needs "found" apart from "found with no config" (a
+ * standard shop), which `storefrontSectionConfigOf` folds together.
+ */
+export function storefrontOf(page: { blocks?: unknown } | null | undefined): { found: boolean; sectionConfig?: Record<string, unknown> } {
+  return search(page?.blocks);
+}
+
 export function storefrontSectionConfigOf(page: { blocks?: unknown } | null | undefined): Record<string, unknown> | undefined {
   return search(page?.blocks).sectionConfig;
 }

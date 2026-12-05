@@ -32,3 +32,22 @@ export function readSiteBasePath(raw: string | undefined): string {
   if (BASE_PATH_GRAMMAR.test(raw) && !RESERVED_BASE_PATHS.has(raw)) return raw;
   throw new Error(`SITE_BASE_PATH must be one lowercase path segment such as /help, got ${raw}`);
 }
+
+/**
+ * Release D SEO fold, B1 (vivreal-hq `audits/ai-search-universal-design.md`
+ * (b) Templates): `SITE_PATH_SITES`, the sites another app serves under a path
+ * of THIS site's host (today only vivreal.io, whose `/help` is the help app),
+ * so this site's `robots.txt` lists their sitemaps too. A comma list; every
+ * entry passes the base path grammar above. Unset or empty: none, every
+ * site's build unchanged. Anything else throws, so the build fails.
+ */
+export function readSitePathSites(raw: string | undefined): string[] {
+  if (raw === undefined || raw === '') return [];
+  const entries = raw.split(',');
+  for (const entry of entries) {
+    if (!BASE_PATH_GRAMMAR.test(entry) || RESERVED_BASE_PATHS.has(entry)) {
+      throw new Error(`SITE_PATH_SITES must be a comma list of lowercase path segments such as /help, got ${raw}`);
+    }
+  }
+  return entries;
+}

@@ -14,6 +14,8 @@ export interface DetailItemLookup {
   collectionId: string;
   /** Everything in that collection, BEFORE `detailPage.scope` narrowed it. */
   unscopedItems: PoolItem[];
+  /** F771 A3: the list as the page scopes it (scope and the linked-item rule applied), the related row's pool. */
+  scopedItems: PoolItem[];
   /** The addressable item, or undefined when `itemId` matches nothing in scope. */
   item: PoolItem | undefined;
   /**
@@ -98,6 +100,7 @@ export async function lookupDetailItem(
   return {
     collectionId,
     unscopedItems,
+    scopedItems,
     item: resolveItem(scopedItems, itemId, detailPage?.itemKeyField),
     degraded,
     fromFloor,

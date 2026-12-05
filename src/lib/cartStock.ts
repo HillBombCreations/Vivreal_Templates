@@ -48,9 +48,20 @@ function squareVariantKey(objectValue: Record<string, unknown>, lineId: string):
  * map (Stripe `default_price`, Square `price`) AND `stock` is a plain object.
  * A product priced per option, or with one plain count, is never this shape.
  */
+/**
+ * SV-16 (release D, C5-06, F658 with F743): a per-size count exists only when
+ * `stock` is a plain object holding at least one size; `{}` reads as no
+ * tracking (the case file's `stockTracking`), so a product saved with an empty
+ * map sells untracked instead of the cart refusing it as a size it cannot find.
+ * The same rule as VR_Client_API #146's `isTrackedStock` (`optionStock.js`).
+ */
+function isTrackedStock(stock: unknown): boolean {
+  return isPlainObject(stock) && Object.keys(stock).length > 0;
+}
+
 function isOneCountPerOption(provider: StockProvider, objectValue: Record<string, unknown>): boolean {
   const price = provider === "square" ? objectValue.price : objectValue.default_price;
-  return !isPlainObject(price) && isPlainObject(objectValue.stock);
+  return !isPlainObject(price) && isTrackedStock(objectValue.stock);
 }
 
 /**
@@ -432,18 +443,24 @@ export function withoutRefusedLine(names: readonly string[]): string | null {
   return "Without " + listed + ", which are no longer available.";
 }
 
-/** The bag's one-tap button for lines checkout no longer sells. */
-export const REMOVE_UNAVAILABLE_LABEL = "Remove from bag";
+/** The cart's one button for lines checkout no longer sells (F771 W-771-8, S-1). */
+export const REMOVE_UNAVAILABLE_LABEL = "Remove from cart";
 
 /** Shown when checkout refuses for stock and the bag cannot tell which line. */
 export const STOCK_REFUSAL_FALLBACK_COPY =
-  "Some of your bag has sold out since you added it. Lower the amount, then try again.";
+  "Something in your cart has less left than you picked. Lower the amount, then try again.";
 
-/** What the shopper reads after the bag was brought down to stock. */
-export function stockAdjustedMessage(changed: readonly StockAdjustment[]): string {
+/**
+ * What the shopper reads after the cart was brought down to stock. A line with
+ * none left says the shop's own sold word (F771 W-771-10b: "{name} is sold.",
+ * "{name} is sold out.", "{name} is unavailable."), read once per site by
+ * `siteSoldWord`; with no word passed it is the standard shop's "Sold out".
+ */
+export function stockAdjustedMessage(changed: readonly StockAdjustment[], soldWord = "Sold out"): string {
   if (changed.length === 0) return STOCK_REFUSAL_FALLBACK_COPY;
+  const word = soldWord.trim().toLowerCase() || "sold out";
   const sentences = changed.map(({ name, available }) =>
-    available > 0 ? "Only " + available + " " + name + " left." : name + " has sold out.",
+    available > 0 ? "Only " + available + " " + name + " left." : name + " is " + word + ".",
   );
-  return sentences.join(" ") + " We've updated your bag.";
+  return sentences.join(" ") + " We've updated your cart.";
 }

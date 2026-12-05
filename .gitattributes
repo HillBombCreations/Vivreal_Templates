@@ -13,3 +13,8 @@
 #
 # Vivreal_Portal_Mobile pins the same file the same way.
 checks/assert-no-renderer-overlay.mjs text eol=lf
+
+# C5-06 (release D, SV-16): the shared size name case file, byte for byte the plan's
+# 5.3 block (LF, one trailing LF), pinned by sha256 in src/lib/sizeNameCases.test.ts.
+# -text so no checkout rewrites its bytes.
+test/fixtures/size-name-cases.json -text

@@ -82,7 +82,10 @@ test('REFUSE: only client.ts imports the minter; no route handler, MCP, .well-kn
     .filter((f) => /from ['"][^'"]*internalToken(Core)?(\.ts)?['"]/.test(fs.readFileSync(f, 'utf8')))
     .map((f) => path.relative(src, f).split(path.sep).join('/'))
     .sort();
-  assert.deepEqual(importers, ['lib/api/client.ts', 'lib/api/clientFetchCore.ts', 'lib/api/internalToken.ts']);
+  // P3-F1 (release D): the middleware's site map refresh is the fourth reader,
+  // through the Web Crypto core only (never the server-only minter), by design.
+  assert.deepEqual(importers, ['lib/api/client.ts', 'lib/api/clientFetchCore.ts', 'lib/api/internalToken.ts', 'lib/edgeSiteMap.ts']);
+  assert.doesNotMatch(fs.readFileSync(path.join(src, 'lib/edgeSiteMap.ts'), 'utf8'), /from ['"][^'"]*internalToken(\.ts)?['"]/, 'the edge refresh never imports the server-only minter');
   for (const dir of ['app/api', 'app/mcp', 'app/.well-known', 'app/feeds']) {
     const routeFiles = walk(path.join(src, dir));
     assert.ok(routeFiles.length > 0, `positive control: ${dir} has files`);

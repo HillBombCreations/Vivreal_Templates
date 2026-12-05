@@ -74,12 +74,19 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { hydrationErrors, readConsole } from './browser-console.mjs';
+import { seedAppDirs } from './build-seed-dates.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { passesWithoutScripts, readWithoutScripts } from './no-script-read.mjs';
 
 export const SITE_ID = '6a0000000000000000000a01';
 export const POSTS = '6a0000000000000000000c01';
+/** D-698T: the menu collection the F698 repro's stored `/menu` draws (`state.storedMenu`). */
+export const MENU = '6a0000000000000000000c02';
+/** D-698T: the menu item's name before and after the repro's save (design-f698 8.1, step 5). */
+export const MENU_ITEM_BEFORE = 'Lemon Tart';
+export const MENU_ITEM_AFTER = 'Lemon Pie';
 const UPSTREAM_PORT = 4711;
 const APP_PORT = 4712;
 /** The fixture site's revalidate webhook secret (never a real one). */
@@ -164,14 +171,19 @@ export const DRAFT_TEXT = 'Draft words only the owner should see';
 const PREVIEW_TOKEN = 'Zml4dHVyZS1wcmV2aWV3.0123456789abcdef0123456789abcdef';
 
 /** A coordinated storefront group, the shape a Studio "add a shop section" writes. */
-const storefrontGroup = (id) => ({
+const storefrontGroup = (id, { toolbar = false } = {}) => ({
   id,
   type: { kind: 'group' },
   order: 5,
   enabled: true,
   config: {
     coordinated: 'products',
-    children: [block(`${id}-grid`, 'products-grid', { bindings: [{ collectionId: POSTS, role: 'primary' }] })],
+    children: [
+      // F648 (T-3): the shop added to /about after the build carries a toolbar,
+      // so its search box is there to hold (without one the hold check is vacuous).
+      ...(toolbar ? [block(`${id}-toolbar`, 'products-toolbar', {}, 0)] : []),
+      block(`${id}-grid`, 'products-grid', { bindings: [{ collectionId: POSTS, role: 'primary' }] }, 1),
+    ],
   },
 });
 
@@ -184,7 +196,7 @@ export function fixtureSiteDetails(state = {}, { preview = false } = {}) {
   const aboutBlocks = [block('a1', 'section-header', { labels: { title: 'About us', subtitle: 'Our story' } })];
   // RW-4 (I9, N1): a preview read sees the owner's draft of the new page.
   const newPageText = preview ? DRAFT_TEXT : (state.newPageText ?? NEW_PAGE_TEXT);
-  if (state.aboutStorefront) aboutBlocks.push(storefrontGroup('a2'));
+  if (state.aboutStorefront) aboutBlocks.push(storefrontGroup('a2', { toolbar: true }));
   return {
     name: 'Fixture Bakery',
     domainName: 'fixture.example',
@@ -198,13 +210,36 @@ export function fixtureSiteDetails(state = {}, { preview = false } = {}) {
       { slug: 'book', name: 'Book', format: 'about', blocks: [block('b1', 'section-header', { labels: { title: OWNER_BOOK_TEXT } })] },
       { slug: 'booking', name: 'Booking', format: 'about', blocks: [block('b2', 'section-header', { labels: { title: 'Booking info' } })] },
       // A standard page with a coordinated storefront, a schedule and a lookup:
-      // each must stay dynamic.
-      { slug: 'menu', name: 'Menu', format: 'standard', blocks: [block('m1', 'section-header', { labels: { title: 'Menu' } }), storefrontGroup('m2')] },
+      // each must stay dynamic. D-698T: the F698 repro (only) asks for a STORED
+      // `/menu` instead (`state.storedMenu`), a list of the menu collection's
+      // items, so a new instance's first answer for it can be judged.
+      state.storedMenu
+        ? {
+            slug: 'menu', name: 'Menu', format: 'standard',
+            blocks: [
+              block('m1', 'section-header', { labels: { title: 'Menu' } }),
+              { id: 'm3', type: { kind: 'layout', dispatchId: 'cards' }, order: 1, enabled: true, config: { role: 'primary', bindings: [{ collectionId: MENU, displayAs: 'cards', role: 'primary' }] } },
+            ],
+          }
+        : { slug: 'menu', name: 'Menu', format: 'standard', blocks: [block('m1', 'section-header', { labels: { title: 'Menu' } }), storefrontGroup('m2')] },
       { slug: 'events', name: 'Events', format: 'schedule', blocks: [block('e1', 'section-header', { labels: { title: 'Events' } })] },
       {
         slug: 'faq', name: 'FAQ', format: 'lookup',
-        blocks: [block('f1', 'collection', { bindings: [{ collectionId: POSTS, role: 'primary', sectionConfig: { queryFields: ['title'] } }] })],
+        // F648 T-5: the search page's own field, so the check can see it kept.
+        // The help kit's shape (the engine's own held-search fixture): a hero block drawing
+        // `page.hero`, and the results as a bound link-cards layout.
+        hero: { title: 'FAQ', variant: 'search-lede', search: { action: '/faq' } },
+        blocks: [{ id: 'f0', order: -1, enabled: true, type: { kind: 'home-section', dispatchId: 'hero' }, config: {} }, { id: 'f1', order: 0, enabled: true, type: { kind: 'layout', dispatchId: 'link-cards' }, config: { role: 'primary', bindings: [{ collectionId: POSTS, displayAs: 'link-cards', role: 'primary', sectionConfig: { queryFields: ['title'] } }] } }],
       },
+      // F648 T-5: stored at build as an ordinary page, re-typed to a search page
+      // after it (`state.helpLookup`), as a version revert or a re-add would.
+      state.helpLookup
+        ? {
+            slug: 'help', name: 'Help', format: 'lookup',
+            hero: { title: 'Help', variant: 'search-lede', search: { action: '/help' } },
+            blocks: [{ id: 'hl0h', order: -1, enabled: true, type: { kind: 'home-section', dispatchId: 'hero' }, config: {} }, { id: 'hl1', order: 0, enabled: true, type: { kind: 'layout', dispatchId: 'link-cards' }, config: { role: 'primary', bindings: [{ collectionId: POSTS, displayAs: 'link-cards', role: 'primary', sectionConfig: { queryFields: ['title'] } }] } }],
+          }
+        : { slug: 'help', name: 'Help', format: 'about', blocks: [block('hl0', 'section-header', { labels: { title: 'Help desk' } })] },
       {
         slug: 'links', name: 'Links', format: 'links',
         blocks: [
@@ -212,7 +247,9 @@ export function fixtureSiteDetails(state = {}, { preview = false } = {}) {
           block('l2', 'link-stack', { labels: { links: [{ id: 'lnk0001', kind: 'page', slug: 'about', label: 'About us' }] } }, 1),
         ],
       },
-      { slug: 'blog', name: 'Blog', format: 'collection-list', detailPage: { enabled: true, itemCollectionId: POSTS, itemKeyField: 'slug' } },
+      // `state.blogRelated` (off in every phase here) switches the item pages' related row on, for the
+      // payload measurement of review pass 1 B1 and pass 2 B3 (one page read with the row off, then on).
+      { slug: 'blog', name: 'Blog', format: 'collection-list', detailPage: { enabled: true, itemCollectionId: POSTS, itemKeyField: 'slug', ...(state.blogRelated ? { relatedItems: { enabled: true, limit: 4 } } : {}) } },
       { slug: 'shop', name: 'Shop', format: 'catalog', blocks: [block('s1', 'products', { bindings: [{ collectionId: POSTS, role: 'primary' }] })] },
       ...(state.newPage ? [{ slug: NEW_PAGE_SLUG, name: 'New', format: 'about', blocks: [block('n1', 'section-header', { labels: { title: newPageText } })] }] : []),
       ...(state.rolledPage ? [{ slug: ROLLED_PAGE_SLUG, name: 'Rolled out', format: 'about', blocks: [block('r1', 'section-header', { labels: { title: ROLLED_PAGE_TEXT } })] }] : []),
@@ -252,6 +289,8 @@ export function startFixtureUpstream({ port = UPSTREAM_PORT, items = FIXTURE_ITE
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(status < 300 ? { success: true, data } : { success: false, data: null, error: 'Not found' }));
     };
+    // D-698T (the repro's C3): a Client that refuses everything after the build.
+    if (state.allDown) return send(503, null);
     if (url.pathname === '/tenant/siteDetails') {
       // The shell read's query is logged (fixture ids only), so F41 can see `v`.
       log(`${req.method} ${url.pathname}${url.search}`);
@@ -261,12 +300,21 @@ export function startFixtureUpstream({ port = UPSTREAM_PORT, items = FIXTURE_ITE
       // `v` other than the stored version (a fresh read). The answer is built
       // when it is sent, so a held read answers the site as it is then.
       const v = url.searchParams.get('v');
-      if (state.refuseV && v !== null) return send(400, null);
-      if (state.shellDown) return send(503, null);
+      // D-77: what each F41 phase's precondition reads (the versioned reads it
+      // refused, and how many shell reads it held or failed).
+      if (state.refuseV && v !== null) {
+        state.refusedV = [...(state.refusedV ?? []), v];
+        return send(400, null);
+      }
+      if (state.shellDown) {
+        state.downReads = (state.downReads ?? 0) + 1;
+        return send(503, null);
+      }
       // RW-4 (I9, N1): a preview read carries `x-vivreal-preview`. Presence
       // only, read here and never logged, as the request-header rule above.
       const preview = req.headers['x-vivreal-preview'] !== undefined;
       const delayMs = state.shellHoldMs || (v !== null && v !== state.updatedAt ? state.foreignVDelayMs : 0);
+      if (state.shellHoldMs) state.heldReads = (state.heldReads ?? 0) + 1;
       if (delayMs) return void setTimeout(() => send(200, fixtureSiteDetails(state, { preview })), delayMs);
       return send(200, fixtureSiteDetails(state, { preview }));
     }
@@ -279,6 +327,7 @@ export function startFixtureUpstream({ port = UPSTREAM_PORT, items = FIXTURE_ITE
     // (RW-4) an answer later than the probe waits while `versionSlowMs` is.
     if (url.pathname === '/tenant/siteVersion') {
       state.versionAsked = (state.versionAsked ?? 0) + 1;
+      state.versionAskedAt = Date.now();
       const answer = () => send(200, { siteId: SITE_ID, updatedAt: state.updatedAt ?? '2026-11-01T00:00:00.000Z' });
       if (state.versionDown || state.versionSlowMs) state.versionFailures = (state.versionFailures ?? 0) + 1;
       if (state.versionDown) return send(500, null);
@@ -286,7 +335,8 @@ export function startFixtureUpstream({ port = UPSTREAM_PORT, items = FIXTURE_ITE
       return answer();
     }
     if (url.pathname === '/tenant/collectionObjects') {
-      const list = url.searchParams.get('collectionId') === POSTS ? items : [];
+      const id = url.searchParams.get('collectionId');
+      const list = id === POSTS ? items : id === MENU ? (state.menuItems ?? []) : [];
       return send(200, { items: list, totalCount: list.length });
     }
     if (url.pathname === '/tenant/integrationObjects') return send(200, { items: [], totalCount: 0 });
@@ -465,6 +515,111 @@ export function checkAfterFlipNoScript(after) {
 }
 
 /**
+ * F698 (release D, T-6, T-698-6): the build ran through the wrapper, so every
+ * stored page the manifest lists at a number carries `routeCacheLastModified`
+ * equal to the instant the build log names, and `/_not-found` carries none;
+ * with the switch off, none is stamped and the OFF line is logged. `readMeta`
+ * reads one seed `.meta` by route (or null), `buildLog` the build's output.
+ */
+export function checkSeedStamps(manifest, readMeta, buildLog, { off, gateOn = true }) {
+  const failures = [];
+  const routes = Object.entries(manifest?.routes ?? {});
+  const numeric = routes.filter(([, r]) => typeof r?.initialRevalidateSeconds === 'number').map(([route]) => route);
+  const unstampedRoutes = routes.filter(([, r]) => r?.initialRevalidateSeconds === false).map(([route]) => route);
+  if (off) {
+    if (!buildLog.includes('build seeds: OFF by VIVREAL_SEED_DATING')) failures.push('the OFF pass logged no "build seeds: OFF" line');
+    for (const route of numeric) if (readMeta(route)?.routeCacheLastModified !== undefined) failures.push(`${route} was stamped with seed dating off`);
+    return { failures, stampMs: null };
+  }
+  const m = /build seeds: dated (\d+) of (\d+) stored pages at (\S+)/.exec(buildLog);
+  if (!m) return { failures: ['the build logged no "build seeds: dated" line'], stampMs: null };
+  const stampMs = Date.parse(m[3]);
+  // Gate off, nothing is stored at a number, so 0 of 0 is right; gate on, 0 is a broken build.
+  if (Number(m[1]) !== Number(m[2]) || Number(m[2]) !== numeric.length || (gateOn && numeric.length === 0)) failures.push(`build seeds dated ${m[1]} of ${m[2]}, the manifest lists ${numeric.length}`);
+  for (const route of numeric) if (readMeta(route)?.routeCacheLastModified !== stampMs) failures.push(`${route} is not stamped with the build's instant`);
+  for (const route of unstampedRoutes) if (readMeta(route) && readMeta(route).routeCacheLastModified !== undefined) failures.push(`${route} (false) was stamped`);
+  return { failures, stampMs };
+}
+
+/**
+ * F698 (builder brief note 1): the stamp is the build's START, so a phase that
+ * reads stored pages assumes they are inside their 300 s window. Above 240 s
+ * from the stamp to the first read the window phases cannot be judged: VOID.
+ */
+export const SEED_GAP_VOID_SECONDS = 240;
+export function seedGapVerdict(stampMs, firstReadMs) {
+  if (stampMs === null) return { gapSeconds: null, void: false };
+  const gapSeconds = Math.round((firstReadMs - stampMs) / 1000);
+  return { gapSeconds, void: gapSeconds > SEED_GAP_VOID_SECONDS };
+}
+
+/** The shared shop's search box, as the engine draws it (F648). */
+export const SHOP_SEARCH_MARK = 'aria-label="Search products"';
+
+/**
+ * F648 (release D, T-3): no control the server will not apply. Gate ON, the
+ * first after-flip 200 read holding the storefront (a runtime regeneration of a
+ * stored page, which cannot read the query) holds no search box, and in the
+ * same run `/shop` (a request render) still holds it, so the check can see the
+ * mark at all. Gate OFF, the after-flip `/about` is a request render and keeps
+ * its search box. `after` as `checkAfterFlip` takes it; `shopRead` the `/shop` read.
+ */
+export function checkAfterFlipControls(after, shopRead, { gateOn }) {
+  const failures = [];
+  const first = after.find((r) => r.status === 200 && (r.body ?? '').includes(STOREFRONT_TEXT));
+  if (!first) return failures;
+  const held = !(first.body ?? '').includes(SHOP_SEARCH_MARK);
+  if (gateOn && !held) failures.push(`${first.path} after the flip offers a search box the server will not apply (F648)`);
+  if (!gateOn && held) failures.push(`${first.path} after the flip, gate off, lost its search box (a request render reads the query)`);
+  if (!shopRead || !(shopRead.body ?? '').includes(SHOP_SEARCH_MARK)) failures.push('/shop holds no search box, so the F648 check cannot see the mark');
+  return failures;
+}
+
+/** The search page's own field, as the engine draws it (F648 T-5). */
+export const SEARCH_FIELD_MARK = 'data-search-lede-field';
+
+/**
+ * F648 T-5's build leg (review pass 1 B2): `/help`, stored at build as an
+ * ordinary page and re-typed to a search page after it. Gate ON (a runtime
+ * regeneration cannot read the query) its first after-flip read that shows the
+ * list (`STOREFRONT_TEXT`, the index) holds NO search field; in the same run
+ * `/faq?q=loaf` (a request render) holds the field with `value="loaf"`, so the
+ * mark is visible to the check. Gate OFF `/help` is a request render and keeps
+ * its field.
+ */
+export function checkRetypedSearchPage(after, faqRead, { gateOn }) {
+  const failures = [];
+  const first = after.find((r) => r.status === 200 && (r.body ?? '').includes(STOREFRONT_TEXT));
+  if (!first) return ['/help never showed the search results after it was re-typed to a search page'];
+  const held = !(first.body ?? '').includes(SEARCH_FIELD_MARK);
+  if (gateOn && !held) failures.push(`${first.path} after the re-type offers a search field the server will not apply (F648 T-5)`);
+  if (!gateOn && held) failures.push(`${first.path} after the re-type, gate off, lost its search field (a request render reads the query)`);
+  const faq = faqRead?.body ?? '';
+  if (!faq.includes(SEARCH_FIELD_MARK) || !/value="loaf"/.test(faq)) failures.push('/faq?q=loaf holds no search field prefilled with loaf, so the T-5 check cannot see the mark');
+  return failures;
+}
+
+/**
+ * F648 T-4 (review pass 1 B2): the held pages, in a real browser at 390 and
+ * 1440, log no hydration error, and the planted mismatch in the same run DOES
+ * log one (else the reader is blind). `results` from `readConsole`; the
+ * control is the one with `control: true`.
+ */
+export function checkHydration(results) {
+  const failures = [];
+  const control = results.find((r) => r.control);
+  if (!control) failures.push('T-4 ran no planted control');
+  else if (!control.planted) failures.push('T-4 could not plant its mismatch (the word was not in the page)');
+  else if (hydrationErrors(control.lines).length === 0) failures.push('T-4 is blind: the planted mismatch logged no hydration error');
+  for (const r of results.filter((x) => !x.control)) {
+    if (!r.loaded) failures.push(`T-4: ${r.url} at ${r.width} never finished loading`);
+    const errors = hydrationErrors(r.lines);
+    if (errors.length) failures.push(`T-4: ${r.url} at ${r.width} logged a hydration error: ${errors[0].slice(0, 160)}`);
+  }
+  return failures;
+}
+
+/**
  * RW-4, the server's first ordinary read with the version route slow. `reads`
  * are the reads of the page added after the build (status, body), the first
  * of them the server's first ordinary read; `shellReads` the shell reads
@@ -550,7 +705,11 @@ export function checkWebhookProbe({ hook, read, shellReads, updatedAt }) {
  * RW-4 (I3 with L, T11): after a purge, the Client holds every shell read.
  * The page answers from the newest shell this server served, within 4.7 s.
  */
-export function checkHeldShell({ read, elapsedMs }) {
+export function checkHeldShell({ read, elapsedMs, heldReads }) {
+  // D-77: the phase tests the hold only when a shell read was held. A read
+  // answered from the data cache (the webhook's purge runs after its answer)
+  // held nothing: "precondition not met", never a pass on 13 ms.
+  if (!(heldReads > 0)) return [`F41 g precondition not met: no shell read was held (/${NEW_PAGE_SLUG} answered ${read?.status} in ${elapsedMs} ms), so the hold was not tested`];
   const failures = [];
   if (elapsedMs > 4_700 + RENDER_ALLOWANCE_MS) failures.push(`/${NEW_PAGE_SLUG} took ${elapsedMs} ms with every shell read held (ceiling 4700 ms)`);
   if (!shows(read, CHANGED_TEXT)) failures.push(`/${NEW_PAGE_SLUG} answered ${read?.status} without its page while every shell read was held`);
@@ -561,7 +720,9 @@ export function checkHeldShell({ read, elapsedMs }) {
  * RW-4 (I1, I4, T11): after a purge, every shell read fails. The page answers
  * from the newest shell this server served, never the floor or a 5xx.
  */
-export function checkShellDown({ read }) {
+export function checkShellDown({ read, downReads }) {
+  // D-77: as phase g, the phase tests the failure only when a shell read failed.
+  if (!(downReads > 0)) return [`F41 h precondition not met: no shell read failed (/${NEW_PAGE_SLUG} answered ${read?.status}), so the outage was not tested`];
   return shows(read, CHANGED_TEXT) ? [] : [`/${NEW_PAGE_SLUG} answered ${read?.status} without its page while every shell read failed (the floor, not the newest shell served)`];
 }
 
@@ -570,7 +731,10 @@ export function checkShellDown({ read }) {
  * #137). A page saved meanwhile answers from the plain read (K learned above
  * L by the probe), and a page already served still answers.
  */
-export function checkRefusedV({ rolled, kept }) {
+export function checkRefusedV({ rolled, kept, savedVRefused }) {
+  // D-77: "K above L" holds only when the probe learned the save, which shows
+  // as the Client refusing a read carrying the saved version.
+  if (!savedVRefused) return [`F41 i precondition not met: no read carrying the saved version was refused, so K above L was not tested (/${ROLLED_PAGE_SLUG} answered ${rolled?.status})`];
   const failures = [];
   if (!shows(rolled, ROLLED_PAGE_TEXT)) failures.push(`/${ROLLED_PAGE_SLUG} answered ${rolled?.status} without its page while the Client refused v (K above L)`);
   if (!shows(kept, CHANGED_TEXT)) failures.push(`/${NEW_PAGE_SLUG} answered ${kept?.status} without its page while the Client refused v (K = L)`);
@@ -715,6 +879,28 @@ const siteUpdated = () => postSigned('/api/revalidate', { id: `evt-${Date.now()}
 
 const wait = (ms) => new Promise((res) => setTimeout(res, ms));
 
+/** The site's probe interval (`SITE_VERSION_INTERVAL_MS`, 5 s) and a margin. */
+export const PROBE_SLOT_MS = 5_500;
+/** The longest an F41 phase waits for its precondition before it fails as not met. */
+export const PRECONDITION_CEILING_MS = 15_000;
+
+/**
+ * D-77: wait until the server's next ordinary read will probe, read from the
+ * stub's own log (the last version route request), not a fixed 5.5 s from the
+ * end of the previous phase. A probe made later than that phase's read (a
+ * second render pass, a regeneration) used to put a phase one interval out of
+ * step. Resolves false at the ceiling.
+ */
+export async function probeSlotFree(state, { now = Date.now, sleep = wait, ceilingMs = PRECONDITION_CEILING_MS } = {}) {
+  const start = now();
+  for (;;) {
+    const since = now() - (state.versionAskedAt ?? 0);
+    if (since >= PROBE_SLOT_MS) return true;
+    if (now() - start >= ceilingMs) return false;
+    await sleep(Math.min(PROBE_SLOT_MS - since, 250));
+  }
+}
+
 async function read(p) {
   const r = await get(p);
   return { status: r.status, body: r.body };
@@ -776,6 +962,8 @@ async function waitUp() {
 
 async function main() {
   const gateOn = !process.argv.includes('--gate-off');
+  // F698 (T-6): one pass with the switch off proves no seed is stamped.
+  const seedOff = process.argv.includes('--seed-dating-off');
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const seen = new Set();
   const shellReads = [];
@@ -805,6 +993,11 @@ async function main() {
     },
     state,
   });
+  // D-77: an F41 phase starts when the server's next ordinary read will probe
+  // (`probeSlotFree`), and a slot that never frees fails as not met.
+  const probeSlot = async (phase) => {
+    if (!(await probeSlotFree(state))) failures.push(`F41 ${phase} precondition not met: the probe slot never freed in ${PRECONDITION_CEILING_MS} ms`);
+  };
   const env = {
     ...process.env,
     NEXT_PUBLIC_CLIENT_API: `http://127.0.0.1:${UPSTREAM_PORT}`,
@@ -820,12 +1013,16 @@ async function main() {
   };
   if (gateOn) env.SITE_RENDER_MODE = 'isr';
   else delete env.SITE_RENDER_MODE;
+  if (seedOff) env.VIVREAL_SEED_DATING = 'off';
+  else delete env.VIVREAL_SEED_DATING;
 
   const failures = [];
   // A clean build every time: a data cache left by an earlier build (another
   // TTL, another commit) would be served instead of this build's renders.
   fs.rmSync(path.join(root, '.next'), { recursive: true, force: true });
-  const build = await run('npx', ['next', 'build'], { cwd: root, env });
+  // F698 (T-6): through the wrapper, the shipped build path (`npm run build`:
+  // preflight, next build, source maps, seed dating, snapshot, size guard).
+  const build = await run('npm', ['run', 'build'], { cwd: root, env });
   if (build.code !== 0) {
     console.log(build.out.split('\n').slice(-60).join('\n'));
     failures.push(`next build exited ${build.code}`);
@@ -835,6 +1032,30 @@ async function main() {
     console.log('\nprerender-manifest route table:');
     for (const row of routeTable(manifest)) console.log(`  ${row.kind.padEnd(10)} ${row.route}`);
     failures.push(...checkManifest(manifest, { gateOn }));
+    const readSeedMeta = (appDir) => (route) => {
+      const rel = route === '/' ? 'index' : route.slice(1);
+      try {
+        return JSON.parse(fs.readFileSync(path.join(appDir, ...rel.split('/')) + '.meta', 'utf8'));
+      } catch {
+        return null;
+      }
+    };
+    // D-78: every copy the build holds, the standalone one where Next put it
+    // (the stamp step's own lookup); a standalone folder with no copy fails.
+    let seedDirs = [path.join(root, '.next', 'server', 'app')];
+    try {
+      seedDirs = seedAppDirs(root);
+    } catch (err) {
+      failures.push(err?.message ?? String(err));
+    }
+    const seeds = checkSeedStamps(manifest, readSeedMeta(seedDirs[0]), build.out, { off: seedOff, gateOn });
+    for (const dir of seedDirs.slice(1)) {
+      const where = path.relative(root, dir).split(path.sep).join('/');
+      failures.push(...checkSeedStamps(manifest, readSeedMeta(dir), build.out, { off: seedOff, gateOn }).failures.map((f) => `${where}: ${f}`));
+    }
+    console.log(build.out.split('\n').filter((l) => l.startsWith('build seeds:')).join('\n'));
+    console.log(`  build seeds: ${seedDirs.length} ${seedDirs.length === 1 ? 'copy' : 'copies'} read`);
+    failures.push(...seeds.failures);
 
     // A server left on the port by an earlier run would answer for this build.
     if ((await get('/robots.txt')).status > 0) {
@@ -850,6 +1071,14 @@ async function main() {
     try {
       if (!(await waitUp())) failures.push('next start did not come up');
       else {
+        const gap = seedGapVerdict(seeds.stampMs, Date.now());
+        if (gap.gapSeconds !== null) console.log(`  build seeds: ${gap.gapSeconds} s from the stamp to the first read`);
+        if (gap.void) {
+          console.log(`\nVOID: ${gap.gapSeconds} s from the build's stamp to the first read is over ${SEED_GAP_VOID_SECONDS} s, so the stored-page window phases cannot be judged (F698 T-6). Neither PASS nor FAIL.`);
+          await stopServer(server);
+          upstream.close();
+          process.exit(2);
+        }
         if (gateOn) {
           // F41 a (RW-4 I3, I7, T3b): the server's first ordinary read, the
           // version route slow and every fresh read held. The data cache holds
@@ -868,7 +1097,7 @@ async function main() {
           // F41 b (RW-4 row 2, R3, G6): still a server with nothing learned.
           // Home first (it reads plain and teaches nothing), then with the
           // probe slow the fresh read answers like a cold Client, in 4,950 ms.
-          await wait(5500);
+          await probeSlot('b');
           state.foreignVDelayMs = COLD_FRESH_MS;
           await read('/');
           const coldFrom = shellReads.length;
@@ -932,15 +1161,44 @@ async function main() {
         }
         failures.push(...checkAfterFlip(flip, after));
         failures.push(...checkAfterFlipNoScript(after));
+        failures.push(...checkAfterFlipControls(after, reads.find((r) => r.path === '/shop')?.second, { gateOn }));
+
+        // F648 T-5 build leg: /help, stored at build, is re-typed to a search page.
+        state.helpLookup = true;
+        await postSigned('/api/revalidate', { id: 'evt-help', event: 'site.updated', timestamp: new Date().toISOString(), data: { siteId: SITE_ID, slug: 'help' } });
+        const helpAfter = [];
+        for (let i = 0; i < 8; i += 1) {
+          const r = await get('/help?q=loaf');
+          helpAfter.push({ path: '/help?q=loaf', status: r.status, body: r.body });
+          console.log(`  after re-type: ${String(r.status).padEnd(4)} ${(r.headers['x-nextjs-cache'] ?? '-').toString().padEnd(6)} ${r.body.includes(SEARCH_FIELD_MARK) ? (/value="loaf"/.test(r.body) ? 'field(loaf)' : 'field(empty)') : 'no field   '} /help?q=loaf`);
+          if (r.status === 200 && r.body.includes(STOREFRONT_TEXT)) break;
+          await new Promise((res) => setTimeout(res, 1000));
+        }
+        const faqRead = await get('/faq?q=loaf');
+        failures.push(...checkRetypedSearchPage(helpAfter, faqRead, { gateOn }));
+
+        // F648 T-4: the held pages hydrate clean in a real browser; a planted mismatch is caught.
+        try {
+          const base = `http://127.0.0.1:${APP_PORT}`;
+          const visits = [];
+          for (const width of [390, 1440]) for (const p of ['/about', '/help?q=loaf']) visits.push({ url: base + p, width, height: width < 768 ? 844 : 900 });
+          const control = { url: `${base}/about`, width: 390, height: 844, plant: 'Fixture Bakery' };
+          const results = await readConsole([...visits, control]);
+          results[results.length - 1].control = true;
+          for (const r of results) console.log(`  hydration: ${r.control ? 'control' : 'page   '} ${String(r.width).padEnd(5)} ${hydrationErrors(r.lines).length} error(s) ${r.url.replace(base, '')}`);
+          failures.push(...checkHydration(results));
+        } catch (err) {
+          failures.push(`T-4 could not run: ${err?.message ?? err}`);
+        }
 
         if (!gateOn) {
           // F41 f, gate unset (RW-4 P1, I1): home is a KNOWN reader, so it
           // never shows words older than a page this server served.
-          await wait(5500);
+          await probeSlot('f');
           const homeBefore = await read('/');
           state.homeTitle = HOME_AFTER_TEXT;
           state.updatedAt = new Date().toISOString();
-          await wait(5500);
+          await probeSlot('f');
           const page = await read('/about');
           const homeAfter = await read('/');
           console.log(`  F41 f home after an ordinary page served the save: ${homeAfter.status} ${homeAfter.body.includes(HOME_AFTER_TEXT) ? 'new words' : 'old words'} /`);
@@ -950,7 +1208,7 @@ async function main() {
         if (gateOn) {
           // F41 ALLOW: the owner adds a page; no webhook is sent. Past one
           // interval first, so a probe runs.
-          await new Promise((res) => setTimeout(res, 5500));
+          await probeSlot('c');
           const before = await get(`/${NEW_PAGE_SLUG}`);
           state.newPage = true;
           state.updatedAt = new Date().toISOString();
@@ -996,7 +1254,7 @@ async function main() {
           // F41 e (RW-4 I2, G5): inside the probe interval, the owner changes
           // the page's words and the save sends a signed site.updated. The
           // webhook makes the probe due, so the next read carries the new v.
-          await wait(5500);
+          await probeSlot('e');
           await read(`/${NEW_PAGE_SLUG}`); // a probe runs now
           state.newPageText = CHANGED_TEXT;
           state.updatedAt = new Date().toISOString();
@@ -1008,43 +1266,63 @@ async function main() {
 
           // F41 g (RW-4 I3 with L, T11): after a purge the Client holds every
           // shell read; the page answers from the newest shell served, in time.
-          await wait(5500);
-          await siteUpdated();
-          state.shellHoldMs = HOLD_MS;
-          const held = await timedRead(`/${NEW_PAGE_SLUG}`);
-          state.shellHoldMs = 0;
-          console.log(`  F41 g every shell read held: ${held.read.status} in ${held.elapsedMs} ms /${NEW_PAGE_SLUG}`);
+          // D-77: the webhook's purge runs after its answer, so a read can still
+          // meet the data cache and hold nothing. The phase waits for its
+          // precondition (a shell read held), up to three reads, never a pass
+          // on a read that held nothing.
+          let held;
+          for (let attempt = 1; attempt <= 3; attempt += 1) {
+            await probeSlot('g');
+            await siteUpdated();
+            state.heldReads = 0;
+            state.shellHoldMs = HOLD_MS;
+            held = { ...(await timedRead(`/${NEW_PAGE_SLUG}`)), heldReads: state.heldReads };
+            state.shellHoldMs = 0;
+            console.log(`  F41 g every shell read held (read ${attempt}): ${held.read.status} in ${held.elapsedMs} ms, shell reads held ${held.heldReads} /${NEW_PAGE_SLUG}`);
+            if (held.heldReads > 0) break;
+          }
           failures.push(...checkHeldShell(held));
 
           // F41 h (RW-4 I1, I4, T11): after a purge every shell read fails.
-          await wait(5500);
-          await siteUpdated();
-          state.shellDown = true;
-          const down = await read(`/${NEW_PAGE_SLUG}`);
-          state.shellDown = false;
-          console.log(`  F41 h every shell read failing: ${down.status} ${down.body.includes(CHANGED_TEXT) ? 'its page' : 'not its page'} /${NEW_PAGE_SLUG}`);
-          failures.push(...checkShellDown({ read: down }));
+          // D-77: as g, up to three reads until a shell read failed.
+          let down;
+          let downReads = 0;
+          for (let attempt = 1; attempt <= 3; attempt += 1) {
+            await probeSlot('h');
+            await siteUpdated();
+            state.downReads = 0;
+            state.shellDown = true;
+            down = await read(`/${NEW_PAGE_SLUG}`);
+            state.shellDown = false;
+            downReads = state.downReads;
+            console.log(`  F41 h every shell read failing (read ${attempt}): ${down.status} ${down.body.includes(CHANGED_TEXT) ? 'its page' : 'not its page'}, shell reads failed ${downReads} /${NEW_PAGE_SLUG}`);
+            if (downReads > 0) break;
+          }
+          failures.push(...checkShellDown({ read: down, downReads }));
 
           // F41 i (RW-4 B1, G2): the Client refuses every v (a rollback past
           // #137). A page saved meanwhile, and a page already served, answer.
-          await wait(5500);
+          await probeSlot('i');
           state.rolledPage = true;
           state.updatedAt = new Date().toISOString();
+          state.refusedV = [];
           state.refuseV = true;
           await siteUpdated();
           const rolled = await read(`/${ROLLED_PAGE_SLUG}`);
+          // D-77: K above L shows as a refused read carrying the saved version.
+          const savedVRefused = state.refusedV.includes(state.updatedAt);
           const keptPage = await read(`/${NEW_PAGE_SLUG}`);
           state.refuseV = false;
-          console.log(`  F41 i Client refusing v: ${rolled.status} /${ROLLED_PAGE_SLUG}, ${keptPage.status} /${NEW_PAGE_SLUG}`);
-          failures.push(...checkRefusedV({ rolled, kept: keptPage }));
+          console.log(`  F41 i Client refusing v: ${rolled.status} /${ROLLED_PAGE_SLUG}, ${keptPage.status} /${NEW_PAGE_SLUG}; saved version refused (K above L): ${savedVRefused ? 'yes' : 'no'}`);
+          failures.push(...checkRefusedV({ rolled, kept: keptPage, savedVRefused }));
 
           // F41 d (RW-4 follow-up, B4): the owner adds a page with its own
           // share image; no webhook. Past one interval before each step.
-          await wait(5500);
+          await probeSlot('d');
           const shareBefore = { og: await read(`/og/${SHARE_PAGE_SLUG}`), sitemap: await read('/sitemap.xml'), indexnow: await postSnapshot() };
           state.sharePage = true;
           state.updatedAt = new Date().toISOString();
-          await wait(5500);
+          await probeSlot('d');
           // The first reads after the save, the share image first, then a burst
           // of all four readers, all inside one probe interval.
           const askedFrom = state.versionAsked;
@@ -1064,7 +1342,7 @@ async function main() {
           // Then the version route fails for an interval: the sitemap holds.
           state.versionDown = true;
           const shareFailuresFrom = state.versionFailures;
-          await wait(5500);
+          await probeSlot('d');
           const sitemapKeptFrom = shellReads.length;
           const sitemapKept = await read('/sitemap.xml');
           const sitemapKeptShellReads = shellReads.slice(sitemapKeptFrom);
@@ -1097,7 +1375,7 @@ async function main() {
           // draft first, and then, with every public shell read failing, the
           // public page answers from the newest PUBLIC shell this server
           // served. A preview classed FULL would teach L the draft here.
-          await wait(5500);
+          await probeSlot('j');
           state.updatedAt = new Date().toISOString();
           const preview = await previewRead(`/${NEW_PAGE_SLUG}`);
           console.log(`  F41 j preview render: ${preview.status} ${preview.body.includes(DRAFT_TEXT) ? 'draft words' : 'public words'}, hops ${preview.hops.join(' ')}, cookies ${preview.cookies} /${NEW_PAGE_SLUG}`);
