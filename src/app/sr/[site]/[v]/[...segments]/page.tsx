@@ -4,9 +4,15 @@ import { resolveMissingItemRedirect } from "@/lib/redirects";
 import { assertUpstreamHealthy, isDegradedSiteData, refuseNegativeClaimFromFloor } from "@/lib/api/siteData/degraded";
 import { nestedItemRoute } from "@/lib/pages/nestedItemRoute";
 import DynamicItemPage, { generateMetadata as itemMetadata } from "../[slug]/[itemId]/page";
+import { enterSiteRoute, type SiteRouteParams } from "@/lib/site/siteRoute";
 
-export const dynamic = "force-dynamic";
-export const fetchCache = "force-no-store";
+// T2 (B5): ISR like the pages it hands to; the site from the params first.
+export const revalidate = 300;
+
+// T2: no page is built ahead; each renders on its first request and is then cached (ISR).
+export async function generateStaticParams(): Promise<{ segments: string[] }[]> {
+  return [];
+}
 
 /**
  * Phase-0 gap, closed (two-axis detail-route design §5.1/§7.2 step 10 —
@@ -57,12 +63,13 @@ export const fetchCache = "force-no-store";
  * that decide the same class of redirect.
  */
 interface Props {
-  params: Promise<{ segments: string[] }>;
+  params: Promise<SiteRouteParams & { segments: string[] }>;
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }
 
 export default async function DeepRedirectCatchAll({ params, searchParams }: Props) {
-  const { segments } = await params;
+  const { segments, ...site } = await params;
+  await enterSiteRoute(site);
   const siteData = await getSiteData();
   // This route's whole job is to answer "no such path", so a degraded read is
   // the one state in which it must not answer at all. `siteData.redirects` is
@@ -70,7 +77,7 @@ export default async function DeepRedirectCatchAll({ params, searchParams }: Pro
   // and 404 instead, losing the link equity the redirect map exists to keep.
   assertUpstreamHealthy(siteData);
   const item = nestedItemRoute(siteData.pageConfigs, segments);
-  if (item) return DynamicItemPage({ params: Promise.resolve(item), searchParams });
+  if (item) return DynamicItemPage({ params: Promise.resolve({ ...site, ...item }), searchParams });
   const path = `/${segments.join("/")}`;
   const redirectTarget = resolveMissingItemRedirect(siteData.redirects, path);
   if (redirectTarget) permanentRedirect(redirectTarget);
@@ -80,7 +87,8 @@ export default async function DeepRedirectCatchAll({ params, searchParams }: Pro
 }
 
 export async function generateMetadata({ params }: Props) {
-  const { segments } = await params;
+  const { segments, ...site } = await params;
+  await enterSiteRoute(site);
   const siteData = await getSiteData();
   // RW4-7: on a degraded read the page list is empty because nothing was
   // read, so the branches below would title a 500 "Not Found". The render
@@ -88,7 +96,7 @@ export async function generateMetadata({ params }: Props) {
   // pattern rootMetadata.ts set for the same state.
   if (isDegradedSiteData(siteData)) return {};
   const item = nestedItemRoute(siteData.pageConfigs, segments);
-  if (item) return itemMetadata({ params: Promise.resolve(item) });
+  if (item) return itemMetadata({ params: Promise.resolve({ ...site, ...item }) });
   const siteName = siteData?.businessInfo?.name || siteData?.name || "";
   return { title: `Not Found | ${siteName}` };
 }

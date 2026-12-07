@@ -13,7 +13,7 @@ import type { PageConfig as RendererPageConfig } from "@hillbombcreations/site-r
 import Navbar from "@/components/Navigation/Navbar";
 import { darkRenderedHero } from "@/components/Navigation/darkRenderedHero";
 import Footer from "@/components/Footer";
-import { enforceDynamicUnlessIsr } from "@/lib/renderGate";
+import { enterSiteRoute, type SiteRouteParams } from "@/lib/site/siteRoute";
 import { homeMetaText, readBusinessFacts } from "@/lib/seo/pageMetaText";
 import type { PageWithBlocks } from "@hillbombcreations/site-renderer/bindings";
 import { reportDisplayMismatches } from "@/lib/reportDisplayMismatch";
@@ -110,11 +110,9 @@ async function Resolved() {
 //
 // The degraded-render guard below still runs here, first, so a failed read is
 // refused before any of the page is drawn.
-export default async function HomePage() {
-  // ISR gate. FIRST statement: with SITE_RENDER_MODE unset nothing below this
-  // line runs during `next build`, which is what keeps a fleet build's upstream
-  // traffic identical to the pre-change build.
-  await enforceDynamicUnlessIsr();
+export default async function HomePage({ params }: { params: Promise<SiteRouteParams> }) {
+  // T2 (B5): the site from the params first, and no render-mode gate: this page is ISR.
+  await enterSiteRoute(params);
   // The 2026-08-31 incident in one line. A degraded read has no
   // `homePageConfig`, so `Resolved()` served the customer's home page as
   // `<h1>Welcome</h1>` with a `Home` title and zero occurrences of their brand,
@@ -133,11 +131,9 @@ export default async function HomePage() {
   return <Resolved />;
 }
 
-export const generateMetadata = async () => {
-  // Same gate as the page. Without it a gate-off build would still run this
-  // function and make a `siteDetails` read per gated route that
-  // `force-dynamic` used to skip entirely.
-  await enforceDynamicUnlessIsr();
+export const generateMetadata = async ({ params }: { params: Promise<SiteRouteParams> }) => {
+  // T2: the site from the params, as the page.
+  await enterSiteRoute(params);
   const siteData = await getSiteData();
   const siteName = siteData?.businessInfo?.name || siteData?.name || "Home";
   // Home's page config is keyed as slug/format "home" (getSiteData); its `seo`
