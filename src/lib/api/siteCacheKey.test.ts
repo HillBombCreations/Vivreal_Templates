@@ -64,7 +64,7 @@ test('REFUSE: a read of site B never joins site A\'s read in flight; ALLOW: a se
 
 test('client.ts keys the data cache and the memo through siteCacheKey (it cannot load under node --test, so its source is read)', () => {
   const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'client.ts'), 'utf8');
-  assert.match(src, /unstable_cache\(\s*async \(\) => renderRead\(path\),\s*\/\/[^\n]*\n\s*dataCacheKey\(siteId, version, path\),/);
+  assert.match(src, /unstable_cache\(\s*async \(\) => readAndKeep\(path\),\s*\/\/[^\n]*\n\s*dataCacheKey\(siteId, version, path\),/);
   assert.match(src, /path: siteReadKey\(siteId, /);
   // REFUSE: the path-alone key is gone.
   assert.doesNotMatch(src, /\['vr-client-api', path\]/);

@@ -846,7 +846,8 @@ test('SOURCE: one shell call site, the fence on globalThis, a stale answer marke
   assert.match(client, /doClientFetch<unknown>\(CLIENT_API, siteVersionPath\(siteId\), null, \{ signal \}\)/);
   // D-77: the plain read upstream has a memo key of its own as well.
   assert.match(client, /path: opts\?\.fresh \? `\$\{path\}#fresh` : opts\?\.uncached \? `\$\{path\}#plain` : path,/, 'I5: concurrent fresh reads share one memo key');
-  assert.match(client, /const uncached = \(\) => renderRead\(path\);/, 'D-77: the plain read upstream is the path itself, past the data cache');
+  // R-SPIKE-SERVER T8: through readAndKeep (renderRead, then the spike floor).
+  assert.match(client, /const uncached = \(\) => readAndKeep\(path\);/, 'D-77: the plain read upstream is the path itself, past the data cache');
   assert.match(client, /onFailure: \(err\) => \{\s*opts\?\.onUpstreamError\?\.\(err\);/);
   const { siteVersionPath } = api();
   assert.equal(siteVersionPath(SITE), `/tenant/siteVersion?siteId=${SITE}`);

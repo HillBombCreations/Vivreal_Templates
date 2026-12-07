@@ -61,8 +61,11 @@ test('ALLOW: clientFetchCached mints inside its data-cache closure, once', () =>
     // R-SPIKE-SERVER T7: the config is the site's own (`meter`, resolved outside the closure).
     /const renderRead = async \(readPath: string\) =>\s*doClientFetch<T>\(api, readPath, null, init, await internalTokenFor\(meter, readPath, init\)\);/,
   );
-  assert.match(cached, /unstable_cache\(\s*async \(\) => renderRead\(path\),/);
-  assert.match(cached, /const fresh = \(\) => renderRead\(versionedPath\(path, new Date\(\)\.toISOString\(\)\)\);/);
+  // R-SPIKE-SERVER T8: each read goes through readAndKeep, which calls renderRead and keeps the
+  // answer on the spike floor.
+  assert.match(cached, /const readAndKeep = async \(readPath: string\) => keepOnFloor\(spikeFloor, floorSite, floorPath, await renderRead\(readPath\)\);/);
+  assert.match(cached, /unstable_cache\(\s*async \(\) => readAndKeep\(path\),/);
+  assert.match(cached, /const fresh = \(\) => readAndKeep\(versionedPath\(path, new Date\(\)\.toISOString\(\)\)\);/);
   assert.equal((client.match(/internalTokenFor\(/g) ?? []).length, 1, 'one call site in client.ts');
   assert.match(client, /import \{ internalTokenFor \} from '\.\/internalToken';/);
 });

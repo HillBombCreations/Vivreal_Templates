@@ -32,6 +32,8 @@ import { currentApiKey, currentSite, currentSiteId } from '../site/currentSite';
 import { dataCacheKey, siteReadKey } from './siteCacheKey';
 import { getSpikeResolver } from '../spike/resolver';
 import { meterConfigForSite } from '../spike/siteMeter';
+import { getSpikeFloorStore } from '../spike/floor';
+import { keepOnFloor, readLiveOrFloor } from '../spike/floorCore';
 
 export { ApiError, isQuotaError };
 
@@ -376,16 +378,23 @@ export async function clientFetchCached<T>(
   const meter = await meterConfigForSite(getSpikeResolver(), siteId);
   const renderRead = async (readPath: string) =>
     doClientFetch<T>(api, readPath, null, init, await internalTokenFor(meter, readPath, init));
+  // T8: the spike floor (spike bucket, `floor/<siteId>/<version>/<path>`), never for a read that
+  // opts out of the floor. Every successful upstream read is kept on it under the read's floor path;
+  // a data cache hit writes nothing.
+  const spikeFloor = opts?.floor === false ? null : getSpikeFloorStore();
+  const floorSite = { siteId, version };
+  const floorPath = opts?.floorPath ?? path;
+  const readAndKeep = async (readPath: string) => keepOnFloor(spikeFloor, floorSite, floorPath, await renderRead(readPath));
   const cached = unstable_cache(
-    async () => renderRead(path),
+    async () => readAndKeep(path),
     // T6: keyed by site and version, never by the path alone (./siteCacheKey.ts).
     dataCacheKey(siteId, version, path),
     { revalidate: revalidateSeconds, ...(tags && tags.length ? { tags } : {}) }
   );
-  const fresh = () => renderRead(versionedPath(path, new Date().toISOString()));
+  const fresh = () => readAndKeep(versionedPath(path, new Date().toISOString()));
   // D-77: `path` itself, past the data cache (the shell's plain read after a
   // Client refused `v`); it neither reads nor writes the cached entry.
-  const uncached = () => renderRead(path);
+  const uncached = () => readAndKeep(path);
 
   // V2: a read whose failures have REPEATED in the last 5 s answers without
   // going upstream again, so an outage costs one call per page request rather
@@ -411,12 +420,13 @@ export async function clientFetchCached<T>(
       // T6: the failure memo and the in-flight join are keyed by site, so one site's failing read
       // never pauses or joins another's.
       path: siteReadKey(siteId, opts?.fresh ? `${path}#fresh` : opts?.uncached ? `${path}#plain` : path),
-      floorPath: opts?.floorPath ?? path,
+      floorPath,
       fallback,
       floorOptOut: opts?.floor === false,
       // Never cache preview traffic, and never answer it from the floor.
       preview: previewToken ? () => clientFetchSafe<T>(path, fallback, init) : null,
-      read: opts?.fresh ? fresh : opts?.uncached ? uncached : cached,
+      // T8: when the live read fails, the spike floor answers this site's last good copy of it.
+      read: readLiveOrFloor(spikeFloor, floorSite, floorPath, opts?.fresh ? fresh : opts?.uncached ? uncached : cached),
       onFailure: (err) => {
         opts?.onUpstreamError?.(err);
         // Let 402 (quota, NOT freeze) bubble up so pages can show the quota page;
