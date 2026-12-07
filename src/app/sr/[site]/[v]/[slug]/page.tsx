@@ -271,8 +271,7 @@ export default async function DynamicPage({
   params: Promise<SiteRouteParams & { slug: string }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  // ISR gate. FIRST statement: with SITE_RENDER_MODE unset nothing below this
-  // line runs during `next build`.
+  // T2 (B5): the site from the params first, and no render-mode gate: this page is ISR.
   await enterSiteRoute(params);
   const { slug } = await params;
   const siteData = await getSiteData();

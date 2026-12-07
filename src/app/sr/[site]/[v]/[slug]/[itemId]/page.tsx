@@ -232,8 +232,7 @@ interface Props {
 }
 
 export default async function DynamicItemPage({ params, searchParams }: Props) {
-  // ISR gate. FIRST statement: with SITE_RENDER_MODE unset nothing below this
-  // line runs during `next build`.
+  // T2 (B5): the site from the params first, and no render-mode gate: this page is ISR.
   await enterSiteRoute(params);
   const { slug, itemId } = await params;
   // The bailing sentinel (T11): never a real address, and the reason this route
