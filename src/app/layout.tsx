@@ -96,6 +96,7 @@ export async function generateMetadata(): Promise<Metadata> {
 import { Suspense } from "react";
 import RouteProgress from "@/components/Navigation/RouteProgress";
 import ContactButtonsChrome from "@/components/ContactButtonsChrome";
+import { currentSiteId } from "@/lib/site/currentSite";
 
 const RootLayout = async ({ children }: { children: ReactNode }) => {
   // F102 (react-hooks 7, `error-boundaries`): the try guards the site read
@@ -167,7 +168,9 @@ const RootLayout = async ({ children }: { children: ReactNode }) => {
   // rendering (see lib/vivrealApex.ts); <SiteBeacon> below reads the same
   // variable already. False on every customer site, and false whenever
   // SITE_ID is unset or unrecognised, which is the safe direction.
-  const vivrealOwnSite = isVivrealOwnSite(process.env.SITE_ID);
+  // T1: the site this render serves (the one site context).
+  const siteId = await currentSiteId();
+  const vivrealOwnSite = isVivrealOwnSite(siteId);
   // Owner ideas T6 (D20): a customer site that connected a Google tag asks
   // its visitors first; null on every other customer site (no banner, head
   // tag unchanged) and always null on Vivreal's own site, which has its own.
@@ -392,7 +395,7 @@ const RootLayout = async ({ children }: { children: ReactNode }) => {
                 {/* Vivreal first-party analytics beacon (cookieless). Fires only
                     on real deployed sites (SITE_ID set + != 'preview'); collection
                     is ON by default for every site (basic analytics is bundled). */}
-                <SiteBeacon siteId={process.env.SITE_ID ?? ''} vivrealOwnSite={vivrealOwnSite} />
+                <SiteBeacon siteId={siteId} vivrealOwnSite={vivrealOwnSite} />
                 {/* Vivreal campaign attribution (G12/C1) and Vivreal cookie
                     consent (G13/C2). BOTH are gated on the SITE ID, resolved
                     right here because `SITE_ID` is server only and a client

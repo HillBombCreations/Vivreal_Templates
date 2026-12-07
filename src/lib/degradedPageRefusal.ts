@@ -1,4 +1,5 @@
 import 'server-only';
+import { boundSiteIdForTags } from '@/lib/site/currentSite';
 import * as Sentry from '@sentry/nextjs';
 import { DegradedUpstreamError } from '@/lib/api/siteData/degraded';
 import {
@@ -48,7 +49,7 @@ export function refuseUnknownEmptiness(format: string | undefined): never {
   );
   Sentry.captureException(
     refusal,
-    buildDegradedRefusalCapture({ siteId: process.env.SITE_ID, format }),
+    buildDegradedRefusalCapture({ siteId: boundSiteIdForTags(), format }),
   );
   throw refusal;
 }
@@ -83,7 +84,7 @@ export function refuseUnknownItemExistence(format: string | undefined): never {
   Sentry.captureException(
     refusal,
     buildDegradedRefusalCapture({
-      siteId: process.env.SITE_ID,
+      siteId: boundSiteIdForTags(),
       format,
       fingerprint: DEGRADED_DETAIL_REFUSAL_FINGERPRINT,
     }),

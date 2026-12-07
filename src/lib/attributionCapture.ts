@@ -40,7 +40,7 @@
  * ── THE GATE IS THE SITE ID, NOT THE HOST ───────────────────────────────
  *
  * `vivrealOwnSite` is resolved once in the server layout from
- * `process.env.SITE_ID` and passed down. It is REQUIRED rather than defaulted,
+ * `currentSiteId()` and passed down. It is REQUIRED rather than defaulted,
  * so a caller that forgets it is a type error instead of a silent fail-open.
  * See `lib/vivrealApex.ts` for why a hostname could never do this job.
  *
@@ -53,7 +53,7 @@ import { captureAttribution, type AttributionPage } from './attribution.ts';
 export interface AttributionCaptureOptions {
   /**
    * Is this deployment one of Vivreal's own sites? Resolved on the server by
-   * `isVivrealOwnSite(process.env.SITE_ID)`. False on every customer site, and
+   * `isVivrealOwnSite(currentSiteId())`. False on every customer site, and
    * false whenever `SITE_ID` is unset or unrecognised.
    */
   vivrealOwnSite: boolean;

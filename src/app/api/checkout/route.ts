@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { currentSiteAndKey } from "@/lib/site/currentSite";
 import { redactSecrets, topLevelKeys } from "@/lib/log/redact";
 import { checkoutRefusal, checkoutSiteId } from "@/lib/checkoutRequest";
 import { forwardedCheckoutExtras } from "@/lib/cart/cartSettings";
@@ -77,8 +78,10 @@ export async function POST(request: NextRequest) {
   //    VR_Client_API (CL-S2, release A v2.22.0) builds the return address from
   //    that site itself. Without a `siteId` it could not find the site either,
   //    so then no checkout starts.
-  const siteId = checkoutSiteId(process.env.SITE_ID);
-  const siteMap = await getEdgeSiteMap();
+  // T1: the site and key of this request (the one site context); the edge map is that site's.
+  const current = await currentSiteAndKey();
+  const siteId = checkoutSiteId(current.siteId);
+  const siteMap = await getEdgeSiteMap(current);
   const originUrl = siteMap?.origin;
   if (siteMap ? !originUrl : !siteId) {
     console.error(
@@ -102,7 +105,7 @@ export async function POST(request: NextRequest) {
       : undefined;
 
   // Forward to VR_Client_API — Stripe key is resolved server-side from group integrations
-  const apiKey = process.env.API_KEY;
+  const apiKey = current.apiKey;
   // Owner ideas T13/T15 (3.9, 3.10): the shopper's note and how the order is
   // fulfilled, re-checked here and forwarded only with a site id (VR_Client_API
   // reads the shop's rules off the site). Never a fee: the server decides it

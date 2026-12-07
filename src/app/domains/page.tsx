@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { currentSiteId } from "@/lib/site/currentSite";
 import { notFound } from "next/navigation";
 import Navbar from "@/components/Navigation/Navbar";
 import Footer from "@/components/Footer";
@@ -93,7 +94,7 @@ export async function generateMetadata(): Promise<Metadata> {
   // it a gate-off build would still run this function and make a `siteDetails`
   // read per route that the pre-ISR `force-dynamic` skipped entirely.
   await enforceDynamicUnlessIsr();
-  if (!servesPublicDomainSearch(process.env.SITE_ID)) return {};
+  if (!servesPublicDomainSearch(await currentSiteId())) return {};
 
   const siteData = await getSiteData();
   return {
@@ -115,7 +116,7 @@ export default async function DomainsPage() {
 
   // Fails closed. An unset or unexpected SITE_ID renders no page rather than
   // the wrong one, which on a fleet app is the only safe direction.
-  if (!servesPublicDomainSearch(process.env.SITE_ID)) notFound();
+  if (!servesPublicDomainSearch(await currentSiteId())) notFound();
 
   return (
     <>

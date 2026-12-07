@@ -3,6 +3,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { HARD_INVALIDATION } from "@/lib/cacheInvalidation";
 import { purgesWholeSite, tagsForEvent } from "@/lib/revalidateTags";
 import { markSiteVersionProbeDue } from "@/lib/api/siteData/siteVersionFence";
+import { currentSiteId } from "@/lib/site/currentSite";
 import crypto from "node:crypto";
 
 // MUST be the Node.js runtime, not edge: revalidateTag drives the Next.js Data
@@ -37,7 +38,6 @@ export const dynamic = "force-dynamic";
  *   integration:<type>      — a specific integration's objects (e.g. stripe)
  */
 
-const SITE_ID = process.env.SITE_ID || "";
 
 interface WebhookBody {
   id?: string;
@@ -83,7 +83,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ revalidated: false, error: "Missing event" }, { status: 400 });
   }
 
-  const tags = tagsForEvent(event, body.data, SITE_ID);
+  // T1: the site this request was resolved to (the middleware's headers), never a process value.
+  const siteId = await currentSiteId();
+  const tags = tagsForEvent(event, body.data, siteId);
   for (const tag of tags) {
     // HARD_INVALIDATION ({ expire: 0 }) drops the entry outright. The previous
     // 'max' profile was stale-while-revalidate, which left the customer's own
@@ -99,7 +101,7 @@ export async function POST(request: NextRequest) {
   // render probe first, even inside the probe interval. Only marked, never
   // awaited: delivery gives this request 5 s, and 10 failures in a row disable
   // the subscription.
-  if (event.startsWith("site.")) markSiteVersionProbeDue();
+  if (event.startsWith("site.")) markSiteVersionProbeDue(siteId);
 
   return NextResponse.json({ revalidated: true, event, tags, now: Date.now() });
 }

@@ -12,11 +12,11 @@ import {
   type ShellResolution,
   type SiteVersionFence,
 } from '@/lib/cacheInvalidation';
+import { currentSiteId } from '@/lib/site/currentSite';
 
-const SITE_ID = process.env.SITE_ID || '';
 
 /** The process-wide slot this instance's fence lives in. */
-const FENCE_SLOT = Symbol.for('vivreal.templates.siteVersionFence');
+const FENCE_SLOT = Symbol.for('vivreal.templates.siteVersionFences');
 
 /**
  * This instance's site version fence (F41, RW-4): ONE per server process, on
@@ -27,10 +27,16 @@ const FENCE_SLOT = Symbol.for('vivreal.templates.siteVersionFence');
  * `K`, `NV` and `L` (I5). The rule is `createSiteVersionFence` in
  * `@/lib/cacheInvalidation`.
  */
-const slot = globalThis as unknown as Record<symbol, SiteVersionFence | undefined>; // a symbol-keyed slot on the process global
-const FENCE: SiteVersionFence = (slot[FENCE_SLOT] ??= createSiteVersionFence({
-  siteId: SITE_ID,
-  probe: (signal) => fetchSiteVersion(SITE_ID, signal),
+const slot = globalThis as unknown as Record<symbol, Map<string, SiteVersionFence> | undefined>; // a symbol-keyed slot on the process global
+// T1: one server serves many sites, so one fence per site id (it was one per process, for SITE_ID).
+const FENCES: Map<string, SiteVersionFence> = (slot[FENCE_SLOT] ??= new Map());
+
+function fenceFor(siteId: string): SiteVersionFence {
+  const held = FENCES.get(siteId);
+  if (held) return held;
+  const fence = createSiteVersionFence({
+  siteId,
+  probe: (signal) => fetchSiteVersion(siteId, signal),
   now: Date.now,
   // Armed at the full deadline, never early (review pass 7 B1): an awake
   // timer expires on its next 100 ms tick at or after its budget, and design
@@ -40,8 +46,11 @@ const FENCE: SiteVersionFence = (slot[FENCE_SLOT] ??= createSiteVersionFence({
   startTimeout: (ms, onExpire) => startAwakeTimeout(ms, onExpire),
   startStopwatch: startAwakeStopwatch,
   onProbeFailure: (reason) => console.warn(`[siteVersion] probe failed: ${reason}`),
-  onDegraded: (line) => console.warn(JSON.stringify({ event: 'site.shell.degraded', siteId: SITE_ID || 'unknown', ...line })),
-}));
+  onDegraded: (line) => console.warn(JSON.stringify({ event: 'site.shell.degraded', siteId: siteId || 'unknown', ...line })),
+  });
+  FENCES.set(siteId, fence);
+  return fence;
+}
 
 /** Inside `next build` (or the snapshot wrapper's build): PLAIN, as `client.ts`'s floor decides. */
 function isBuildPhase(): boolean {
@@ -49,8 +58,8 @@ function isBuildPhase(): boolean {
 }
 
 /** This render's reader class (design section 6). */
-async function readerClass(): Promise<ReaderClass> {
-  if (!SITE_ID || isBuildPhase()) return 'plain';
+async function readerClass(siteId: string): Promise<ReaderClass> {
+  if (!siteId || isBuildPhase()) return 'plain';
   if (await isPreviewRender()) return 'plain';
   try {
     return readerClassFor(workUnitAsyncStorage.getStore(), workAsyncStorage.getStore());
@@ -85,12 +94,15 @@ export function readShellThroughFence<T>(
   }
   const shared = request ? RESOLUTIONS.get(request) : undefined;
   if (shared) return shared as Promise<ShellResolution<T>>; // the one shell read of this request, always this type
-  const resolution = (async () => FENCE.resolve(await readerClass(), reads, path, isLive))();
+  const resolution = (async () => {
+    const siteId = await currentSiteId();
+    return fenceFor(siteId).resolve(await readerClass(siteId), reads, path, isLive);
+  })();
   if (request) RESOLUTIONS.set(request, resolution);
   return resolution;
 }
 
 /** A `site.*` webhook reached this instance: the next FULL render probes first. Never waits (G5). */
-export function markSiteVersionProbeDue(): void {
-  FENCE.markProbeDue();
+export function markSiteVersionProbeDue(siteId: string): void {
+  fenceFor(siteId).markProbeDue();
 }

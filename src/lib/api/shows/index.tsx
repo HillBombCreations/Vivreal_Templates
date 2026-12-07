@@ -7,9 +7,9 @@ import { readRichTextImageUrls } from '@/lib/api/richTextImageUrls';
 import { getSignedUrl, getSrcSet } from '@/lib/api/media';
 import { withRecordDate } from '@/lib/api/recordDate';
 import { cmsSlugField } from '@/lib/detail/readableSegment';
+import { currentSiteId } from '@/lib/site/currentSite';
 
 const SHOWS_ID = process.env.SHOWS_ID || '';
-const SITE_ID = process.env.SITE_ID || '';
 
 /**
  * Window `getShows()` reads. Unchanged from the value it has always passed
@@ -93,6 +93,8 @@ export async function getShowsRead(
   // the page is misconfigured and its detail URLs genuinely address nothing.
   if (!id) return { shows: [], degraded: false, fromFloor: false, richTextImageUrls: {} };
 
+  // T1: the current site, from the one site context.
+  const siteId = await currentSiteId();
   const { value: res, degraded, fromFloor } = await readOrDegrade<PaginatedResponse<CMSShowData>>(
     () => ({ items: [], totalCount: 0 }),
     (fallback) =>
@@ -101,7 +103,7 @@ export async function getShowsRead(
         fallback,
         SITE_CACHE_TTL_SECONDS,
         undefined,
-        collectionTags(SITE_ID, id)
+        collectionTags(siteId, id)
       )
   );
 

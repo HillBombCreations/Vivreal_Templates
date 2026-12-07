@@ -35,7 +35,7 @@ export interface EmailPopupProps {
   config?: EmailPopupConfig | null;
   siteData: SiteData;
   /**
-   * `isVivrealOwnSite(process.env.SITE_ID)` from the root layout. Forwarded to
+   * `isVivrealOwnSite(currentSiteId())` from the root layout. Forwarded to
    * `trackLeadConversion`, which is the only thing here that reads Vivreal's
    * consent state.
    */

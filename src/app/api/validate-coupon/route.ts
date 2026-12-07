@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { currentSiteAndKey } from "@/lib/site/currentSite";
 import { redactSecrets } from "@/lib/log/redact";
 import { upstreamErrorForVisitor } from "@/lib/upstreamErrorText";
 
@@ -62,7 +63,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid cart line item format" }, { status: 400 });
   }
 
-  const apiKey = process.env.API_KEY;
+  // T1: the key of this request's site (the one site context).
+  const { apiKey } = await currentSiteAndKey();
   const clientApiUrl =
     process.env.NEXT_PUBLIC_CLIENT_API ?? "https://client.vivreal.io";
 

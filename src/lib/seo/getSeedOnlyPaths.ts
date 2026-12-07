@@ -1,4 +1,5 @@
 import 'server-only';
+import { boundSiteIdForTags } from '@/lib/site/currentSite';
 import { cache } from 'react';
 import { unstable_rethrow } from 'next/navigation';
 import * as Sentry from '@sentry/nextjs';
@@ -41,7 +42,7 @@ function failOpenReporter(area: string): SeedOnlyErrorReport {
     if (reported) return;
     reported = true;
     console.error(`[${area}] check failed open, nothing hidden (page ${slug ?? 'all'})`, err);
-    Sentry.captureException(err, { tags: { area, siteId: process.env.SITE_ID || 'unknown' } });
+    Sentry.captureException(err, { tags: { area, siteId: boundSiteIdForTags() || 'unknown' } });
   };
 }
 
@@ -97,7 +98,7 @@ export const getHiddenPaths = cache(async (): Promise<string[]> => {
     },
     failOpenReporter('hidden-paths'),
     (skipped) =>
-      console.info(JSON.stringify({ event: 'site.hiddenPaths.capped', siteId: process.env.SITE_ID || 'unknown', cap: HIDDEN_CANDIDATE_CAP, skipped })),
+      console.info(JSON.stringify({ event: 'site.hiddenPaths.capped', siteId: boundSiteIdForTags() || 'unknown', cap: HIDDEN_CANDIDATE_CAP, skipped })),
   );
   return combineHiddenPaths(seedOnly, empty);
 });

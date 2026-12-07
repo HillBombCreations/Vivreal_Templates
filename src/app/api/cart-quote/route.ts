@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { currentSiteAndKey } from "@/lib/site/currentSite";
 import { redactSecrets } from "@/lib/log/redact";
 import { isCartQuoteRequestLine } from "@/lib/cartQuote";
 import { cleanZip } from "@/lib/cart/cartSettings";
@@ -41,10 +42,12 @@ export async function POST(request: NextRequest) {
   // never read. Upstream answers `delivery` beside the lines.
   const rawFulfilment = (body as { fulfilment?: { kind?: unknown; zip?: unknown } } | null)?.fulfilment;
   const zip = rawFulfilment?.kind === "delivery" && typeof rawFulfilment.zip === "string" ? cleanZip(rawFulfilment.zip) : null;
-  const siteId = checkoutSiteId(process.env.SITE_ID);
+  // T1: the site and key of this request (the one site context).
+  const current = await currentSiteAndKey();
+  const siteId = checkoutSiteId(current.siteId);
   const delivery = zip && siteId ? { siteId, fulfilment: { kind: "delivery", zip } } : {};
 
-  const apiKey = process.env.API_KEY;
+  const apiKey = current.apiKey;
   const clientApiUrl = process.env.NEXT_PUBLIC_CLIENT_API ?? "https://client.vivreal.io";
 
   try {

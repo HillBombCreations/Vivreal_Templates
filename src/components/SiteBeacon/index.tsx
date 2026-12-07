@@ -47,7 +47,7 @@ export default function SiteBeacon({
   vivrealOwnSite,
 }: {
   siteId?: string;
-  /** `isVivrealOwnSite(process.env.SITE_ID)` from the root layout. Required, so a mount that forgets it does not compile. */
+  /** `isVivrealOwnSite(currentSiteId())` from the root layout. Required, so a mount that forgets it does not compile. */
   vivrealOwnSite: boolean;
 }) {
   const pathname = usePathname();

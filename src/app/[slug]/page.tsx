@@ -56,6 +56,7 @@ import { slugsForStaticParams } from "@/lib/pages/staticParams";
 import { authoredStaticSlugs, capSlugParams, describePrerenderLimits, planPrerenderLimits, siteDataBytes } from "@/lib/pages/prerenderBudget";
 import { pageReadsQuery } from "@/lib/pages/pageReadsQuery";
 import { mayReadQuery, shopControlsHeld } from "@/lib/queryReadGate";
+import { currentSiteId } from "@/lib/site/currentSite";
 
 // ISR migration Phase 3. Both values MUST be literals — Next 16 parses route
 // segment config out of this file's source and hard-fails the build on any
@@ -112,7 +113,7 @@ export async function generateStaticParams(): Promise<{ slug: string }[]> {
   // config) writes a shell-only manifest the wrapper reports as
   // `snapshot_fill_error`, so the build still succeeds on a valid siteDetails.
   await fillSnapshotAtBuild(siteData, {
-    siteId: process.env.SITE_ID || "",
+    siteId: await currentSiteId(),
     recorder: SNAPSHOT_RECORDER,
     targetsOf: collectBindingTargets,
     getCollectionItems,

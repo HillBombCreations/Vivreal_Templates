@@ -1,4 +1,5 @@
 import 'server-only';
+import { boundSiteIdForTags } from '@/lib/site/currentSite';
 import * as Sentry from '@sentry/nextjs';
 import type { PageWithBlocks } from '@hillbombcreations/site-renderer/bindings';
 import { createReportThrottle, displayMismatchReport, displayMismatchThrottleKey } from './displayMismatch';
@@ -17,7 +18,7 @@ const SENT = createReportThrottle();
  * line is throttled with it, since it is the same per-visit volume).
  */
 export function reportDisplayMismatches(page: PageWithBlocks | null | undefined, slug: string): void {
-  const report = displayMismatchReport(page, { siteId: process.env.SITE_ID || '', slug });
+  const report = displayMismatchReport(page, { siteId: boundSiteIdForTags(), slug });
   if (!report) return;
   if (!SENT.shouldSend(displayMismatchThrottleKey(report))) return;
   console.warn(JSON.stringify({ event: report.message, ...report.capture.tags }));

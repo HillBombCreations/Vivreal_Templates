@@ -14,8 +14,8 @@ import {
 // handlers stamp X-Robots-Tag themselves, so a cold or failed edge map in
 // middleware cannot expose a demo.
 
-process.env.API_KEY = 'test-api-key';
-process.env.SITE_ID = 'test-site-id';
+// R-SPIKE-SERVER T1: the site is passed by the caller (the one site context), never the process.
+const SITE = { siteId: 'test-site-id', apiKey: 'test-api-key' };
 
 function siteDetailsWith(values: Record<string, unknown>, status = 200) {
   globalThis.fetch = (async () =>
@@ -31,17 +31,17 @@ beforeEach(() => __resetEdgeSiteMapCacheForTests());
 
 test('ALLOW (route layer): a COLD edge map on a demo still answers "demo", so llms.txt carries the header', async () => {
   siteDetailsWith({ lifecycleState: 'demo' });
-  assert.equal(await edgeRouteIsDemo(), true);
+  assert.equal(await edgeRouteIsDemo(SITE), true);
 });
 
 test('REFUSE (route layer): a live site is not a demo', async () => {
   siteDetailsWith({ lifecycleState: 'live' });
-  assert.equal(await edgeRouteIsDemo(), false);
+  assert.equal(await edgeRouteIsDemo(SITE), false);
 });
 
 test('REFUSE (route layer): a failed read fails open (no header), like the edge map everywhere else', async () => {
   siteDetailsWith({}, 500);
-  assert.equal(await edgeRouteIsDemo(), false);
+  assert.equal(await edgeRouteIsDemo(SITE), false);
 });
 
 test('ALLOW: withDemoRobotsHeader adds the header to a demo response, keeping status and body', async () => {

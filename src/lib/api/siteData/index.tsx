@@ -51,8 +51,8 @@ import { logSitemapBuilt } from '@/lib/seo/sitemapSignals';
 import { readableSegments } from '@/lib/detail/readableSegment';
 import { applyScope, collectRichTextImageKeys, itemSegment, stableRichTextImageUrl } from '@hillbombcreations/site-renderer';
 import { firstRichTextImageUrl } from '@/lib/media/richTextImage';
+import { currentSiteId } from '@/lib/site/currentSite';
 
-const SITE_ID = process.env.SITE_ID || '';
 
 // Site chrome (theme, nav, footer, page configs) changes rarely, but the
 // siteDetails read is hit on EVERY page render of EVERY site. Cache it so
@@ -66,7 +66,10 @@ const SITE_DETAILS_REVALIDATE_SECONDS = SITE_CACHE_TTL_SECONDS;
 // Cache tag for site-chrome reads. The site's /api/revalidate route invalidates
 // this tag on site.* (Studio save) and collection.* webhook events, so a chrome
 // edit is reflected on the next render without waiting for the time backstop.
-const SITE_CHROME_TAG = SITE_ID ? [`site:${SITE_ID}`] : undefined;
+// T1: built per read for the current site (one server serves many).
+function siteChromeTag(siteId: string): string[] | undefined {
+  return siteId ? [`site:${siteId}`] : undefined;
+}
 
 interface SiteDetailsResponse {
   siteDetails: {
@@ -180,7 +183,9 @@ function indexNowKeyField(value: unknown): Pick<SiteData, 'indexNowKey'> {
  * instead (`refuseNegativeClaimFromFloor`).
  */
 async function readSiteDetails(): Promise<{ raw: SiteDetailsResponse | null; fromFloor: boolean }> {
-  const path = siteDetailsPath(SITE_ID);
+  // T1: the current site, from the one site context.
+  const siteId = await currentSiteId();
+  const path = siteDetailsPath(siteId);
   // F41 and RW-4: every shell reader resolves through the site version fence
   // (vivreal-hq design-t2-fence-state.md, ./siteVersionFence and
   // `createSiteVersionFence`). This is the ONE `clientFetchCached` call for the
@@ -195,7 +200,7 @@ async function readSiteDetails(): Promise<{ raw: SiteDetailsResponse | null; fro
       null,
       SITE_DETAILS_REVALIDATE_SECONDS,
       { signal },
-      SITE_CHROME_TAG,
+      siteChromeTag(siteId),
       { floorPath: path, ...opts }
     );
   // R1: only a 4xx refusal (a Client without #137 refuses `v`) is a refusal.
@@ -272,7 +277,7 @@ export const getSiteData = cache(async (): Promise<SiteData> => {
     if (gate.capture) {
       Sentry.captureMessage(
         SITE_DETAILS_FALLBACK_MESSAGE,
-        buildSiteDetailsFallbackCapture({ siteId: SITE_ID, suppressed: gate.suppressed })
+        buildSiteDetailsFallbackCapture({ siteId: await currentSiteId(), suppressed: gate.suppressed })
       );
     }
     // ISR migration Phase 4, blocker 1. Take THIS render off both caches before
@@ -331,7 +336,7 @@ export const getSiteData = cache(async (): Promise<SiteData> => {
     Sentry.captureMessage(
       ORIGIN_REFUSAL_MESSAGE,
       buildOriginRefusalCapture({
-        siteId: SITE_ID,
+        siteId: await currentSiteId(),
         surface: 'durable',
         refused: durableOrigin.refused,
       }),
@@ -695,7 +700,7 @@ export const getSiteMap = async (): Promise<MetadataRoute.Sitemap> => {
     refuseDegradedClaim('sitemap.xml', 'the page list is the build-time snapshot (the live read failed)');
   }
   const itemCount = Object.values(detailItemsByPage).reduce((n, list) => n + list.length, 0);
-  logSitemapBuilt({ siteId: SITE_ID, urls: entries.length, items: itemCount, ms: Date.now() - startedAt });
+  logSitemapBuilt({ siteId: await currentSiteId(), urls: entries.length, items: itemCount, ms: Date.now() - startedAt });
   return entries;
 
 };

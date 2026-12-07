@@ -21,6 +21,7 @@
  * of retrying on a fresh connection.
  */
 import { NextResponse } from 'next/server';
+import { currentSiteAndKey } from '@/lib/site/currentSite';
 import { DEFAULT_BACKOFF_MS, fetchWithReconnect } from '@/lib/api/fetchWithReconnect';
 import { edgeRouteIsDemo, withDemoRobotsHeader } from '@/lib/seo/demoRobotsHeader';
 
@@ -42,13 +43,13 @@ const EMPTY_VCALENDAR = [
  * middleware's edge map was cold (review 2026-10-23). See demoRobotsHeader.ts.
  */
 export async function GET(): Promise<Response> {
-  const [feed, isDemo] = await Promise.all([scheduleFeed(), edgeRouteIsDemo()]);
+  // T1: the site and key of this request (the one site context).
+  const current = await currentSiteAndKey();
+  const [feed, isDemo] = await Promise.all([scheduleFeed(current), edgeRouteIsDemo(current)]);
   return withDemoRobotsHeader(feed, isDemo);
 }
 
-async function scheduleFeed(): Promise<NextResponse> {
-  const apiKey = process.env.API_KEY;
-  const siteId = process.env.SITE_ID;
+async function scheduleFeed({ siteId, apiKey }: { siteId: string; apiKey: string }): Promise<NextResponse> {
   const clientApiUrl =
     process.env.NEXT_PUBLIC_CLIENT_API ?? 'https://client.vivreal.io';
 

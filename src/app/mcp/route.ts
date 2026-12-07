@@ -16,6 +16,7 @@
  * does exact-match.
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { currentSiteAndKey } from '@/lib/site/currentSite';
 import { mcpGetAnswer } from '@/lib/mcpBrowserGet';
 
 export const runtime = 'edge';
@@ -27,8 +28,9 @@ export const dynamic = 'force-dynamic';
  * (any customer site, any MCP client) is the protocol's 405. See
  * `src/lib/mcpBrowserGet.ts`.
  */
-export function GET(request: NextRequest): NextResponse {
-  const answer = mcpGetAnswer(request.headers.get('accept'), process.env.SITE_ID);
+export async function GET(request: NextRequest): Promise<NextResponse> {
+  // T1: the site of this request (the one site context).
+  const answer = mcpGetAnswer(request.headers.get('accept'), (await currentSiteAndKey()).siteId);
   return new NextResponse(null, { status: answer.status, headers: answer.headers });
 }
 
@@ -45,8 +47,8 @@ export async function OPTIONS(): Promise<NextResponse> {
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const apiKey = process.env.API_KEY;
-  const siteId = process.env.SITE_ID;
+  // T1: the site and key of this request (the one site context).
+  const { siteId, apiKey } = await currentSiteAndKey();
   const clientApiUrl =
     process.env.NEXT_PUBLIC_CLIENT_API ?? 'https://client.vivreal.io';
 

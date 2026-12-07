@@ -28,6 +28,7 @@ import {
 } from './snapshot/snapshotFile';
 import { parseSiteCacheTtlSeconds } from '../siteCacheTtl';
 import { siteVersionPath, versionedPath } from '../cacheInvalidation';
+import { currentApiKey, currentSiteId } from '../site/currentSite';
 
 export { ApiError, isQuotaError };
 
@@ -50,17 +51,21 @@ const FETCH_FAILURE_CAPTURES = createCaptureThrottle();
 const CLIENT_API_URL =
   process.env.NEXT_PUBLIC_CLIENT_API || 'https://client.vivreal.io';
 
-const API_KEY = process.env.API_KEY || '';
-
-/** The one place `API_KEY` is read. Passed into every core fetch. */
-const CLIENT_API: ClientApiConfig = { baseUrl: CLIENT_API_URL, apiKey: API_KEY };
+/**
+ * R-SPIKE-SERVER T1: the key is the current site's, read per call through the one site context
+ * (`currentApiKey`), never a process value: one server serves many sites. Passed into every core fetch.
+ */
+async function clientApi(): Promise<ClientApiConfig> {
+  return { baseUrl: CLIENT_API_URL, apiKey: await currentApiKey() };
+}
 
 /**
- * This deployment's siteId. Used ONLY as a Sentry tag so a fleet-wide upstream
- * failure (one Issue, by fingerprint) can still be filtered down to the sites it
- * actually hit. Never part of a fingerprint - see ./errorCapture.
+ * The spike serves many sites from one process and does not use the build-time snapshot
+ * (design 1.3 T8), so the floor and the recorder below hold no site and stay inert. The site a
+ * Sentry tag names is the current one, read per call (`currentSiteId`); never part of a
+ * fingerprint - see ./errorCapture.
  */
-const SITE_ID = process.env.SITE_ID || '';
+const NO_PROCESS_SITE = '';
 
 /**
  * One Sentry event per process per 5 minutes for each floor signal and path,
@@ -77,7 +82,7 @@ const FLOOR_SIGNAL_CAPTURES = createCaptureThrottle();
  * instance, lazily, on the first read that needs it. See ./snapshot/floor.ts.
  */
 export const SNAPSHOT_FLOOR: SnapshotFloor = createSnapshotFloor({
-  siteId: SITE_ID,
+  siteId: NO_PROCESS_SITE,
   filePath: snapshotFilePath,
   readFile: readSnapshotFile,
   statFile: statSnapshotFile,
@@ -101,7 +106,7 @@ export const SNAPSHOT_FLOOR: SnapshotFloor = createSnapshotFloor({
     Sentry.captureMessage(message, {
       level: signal === 'missing' ? 'error' : 'warning',
       fingerprint: [`site.snapshot.${signal}`],
-      tags: { siteId: SITE_ID || 'unknown', snapshotSignal: signal },
+      tags: { siteId: NO_PROCESS_SITE || 'unknown', snapshotSignal: signal },
       extra: { ...fields, suppressedSinceLastCapture: gate.suppressed },
     });
   },
@@ -111,7 +116,7 @@ export const SNAPSHOT_FLOOR: SnapshotFloor = createSnapshotFloor({
  * Build-only: records every successful eligible read for the snapshot. Inert
  * unless the build wrapper set the record directory. See ./snapshot/recorder.ts.
  */
-export const SNAPSHOT_RECORDER = createSnapshotRecorder({ siteId: SITE_ID });
+export const SNAPSHOT_RECORDER = createSnapshotRecorder({ siteId: NO_PROCESS_SITE });
 
 /**
  * The floor answer for `path` with the given reason, logged as
@@ -240,7 +245,7 @@ export async function clientFetch<T>(
   path: string,
   init?: RequestInit
 ): Promise<T> {
-  return doClientFetch<T>(CLIENT_API, path, await readPreviewToken(), init);
+  return doClientFetch<T>(await clientApi(), path, await readPreviewToken(), init);
 }
 
 /**
@@ -250,7 +255,7 @@ export async function clientFetch<T>(
  * at most once per 5 s per instance, aborted by `signal` on its timeout.
  */
 export async function fetchSiteVersion(siteId: string, signal: AbortSignal): Promise<unknown> {
-  return doClientFetch<unknown>(CLIENT_API, siteVersionPath(siteId), null, { signal });
+  return doClientFetch<unknown>(await clientApi(), siteVersionPath(siteId), null, { signal });
 }
 
 /**
@@ -285,15 +290,16 @@ export async function clientFetchSafe<T>(
     // which is precisely why the 2026-08-20 fallback renders reached Sentry as
     // nothing at all. 402 is already excluded - it re-throws above.
     // V7.319: the first failure of this path per window is sent; repeats are counted.
+    const siteId = await currentSiteId();
     const gate = FETCH_FAILURE_CAPTURES.take(stripQueryString(path));
     if (gate.capture) {
       Sentry.captureException(
         err,
-        buildFetchFailureCapture({ source: 'clientFetchSafe', path, siteId: SITE_ID, suppressed: gate.suppressed })
+        buildFetchFailureCapture({ source: 'clientFetchSafe', path, siteId, suppressed: gate.suppressed })
       );
     }
     console.error(`[clientFetchSafe] returning fallback for ${path}:`, err);
-    console.error(upstreamFallbackLine({ source: 'clientFetchSafe', path, siteId: SITE_ID, err }));
+    console.error(upstreamFallbackLine({ source: 'clientFetchSafe', path, siteId, err }));
     return fallback;
   }
 }
@@ -350,6 +356,10 @@ export async function clientFetchCached<T>(
   opts?: { floor?: boolean; floorPath?: string; fresh?: boolean; uncached?: boolean; onUpstreamError?: (err: unknown) => void }
 ): Promise<T> {
   const previewToken = await readPreviewToken();
+  // T1: the site and its key are read here, outside the data cache's callback, which runs with no
+  // request scope of its own.
+  const api = await clientApi();
+  const siteId = await currentSiteId();
 
   // F0 (next release 2026-11, T4): a cached read that goes upstream is a page
   // render read (a build, an ISR regeneration, a revalidation), so it carries
@@ -358,7 +368,7 @@ export async function clientFetchCached<T>(
   // read (RW-4) is the same render read and mints here too. The preview path
   // below and every uncached `clientFetch` never mint.
   const renderRead = async (readPath: string) =>
-    doClientFetch<T>(CLIENT_API, readPath, null, init, await internalTokenFor(readPath, init));
+    doClientFetch<T>(api, readPath, null, init, await internalTokenFor(readPath, init));
   const cached = unstable_cache(
     async () => renderRead(path),
     ['vr-client-api', path],
@@ -413,13 +423,13 @@ export async function clientFetchCached<T>(
         if (gate.capture) {
           Sentry.captureException(
             err,
-            buildFetchFailureCapture({ source: 'clientFetchCached', path, siteId: SITE_ID, suppressed: gate.suppressed })
+            buildFetchFailureCapture({ source: 'clientFetchCached', path, siteId, suppressed: gate.suppressed })
           );
         }
       },
       onFallback: (err) => {
         console.error(`[clientFetchCached] returning fallback for ${path}:`, err);
-        console.error(upstreamFallbackLine({ source: 'clientFetchCached', path, siteId: SITE_ID, err }));
+        console.error(upstreamFallbackLine({ source: 'clientFetchCached', path, siteId, err }));
       },
     },
   );

@@ -30,7 +30,8 @@
  * module's `VIVREAL_MARKETING_SITE_ID` rather than keeping a second copy of a
  * production id that could drift.
  *
- * ── WHY `process.env.SITE_ID` IS SAFE IN A SERVER COMPONENT ─────────────
+ * ── WHY A PROCESS-WIDE SITE ID WAS SAFE IN A SERVER COMPONENT (R-SPIKE-SERVER T1: the spike
+ * server reads the site through `currentSiteId()`, from the route params, which stays static too) ──
  *
  * An earlier revision of this file objected that a server-side gate would opt
  * the whole site out of static rendering. That objection was about reading the
@@ -42,7 +43,7 @@
  * proof that a plain `process.env` read is evaluated at build time and stays
  * static. Verified against the Next 16 docs shipped in `node_modules/next/dist/
  * docs/01-app/02-guides/environment-variables.md` before this change relied on
- * it. `layout.tsx` already read `process.env.SITE_ID` for `<SiteBeacon>`, so
+ * it. `layout.tsx` already read the site id for `<SiteBeacon>`, so
  * this costs the render nothing that was not already being spent.
  *
  * `SITE_ID` carries no `NEXT_PUBLIC_` prefix, so it does not exist in the
