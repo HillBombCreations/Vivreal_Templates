@@ -19,7 +19,7 @@ export interface SiteRouteParams {
 }
 
 export async function enterSiteRoute(params: Promise<SiteRouteParams> | SiteRouteParams): Promise<CurrentSite> {
-  const site = bindSiteFromParams(await params);
+  const site = await bindSiteFromParams(await params);
   if (!site) notFound();
   return site;
 }

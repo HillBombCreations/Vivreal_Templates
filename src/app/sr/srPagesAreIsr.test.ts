@@ -108,6 +108,14 @@ test('REFUSE: the same check refuses the base shape (gate first), force-dynamic,
   assert.equal(isrVerdict(commentOnly, { ownDynamicSegment: false }).isr, true, 'a comment naming the gate is not a call');
 });
 
+test('ALLOW: the site chrome not-found lives under the site layout; REFUSE: the root not-found reads no site', () => {
+  // Next renders the root boundary into every page's payload before the site layout binds its site;
+  // a site read there fell back to the request headers and made every ISR page DYNAMIC_SERVER_USAGE.
+  assert.match(code(read('not-found.tsx')), /<Navbar\b/);
+  const root = code(fs.readFileSync(new URL('../not-found.tsx', import.meta.url), 'utf8'));
+  assert.doesNotMatch(root, /getSiteData|currentSite|Navbar|Footer|@\/lib\/api/);
+});
+
 test('no page is left at the app root: the seven pages and the root layout moved under /sr/[site]/[v]', () => {
   const root = new URL('../', import.meta.url);
   for (const gone of ['page.tsx', 'layout.tsx', '[slug]', '[...segments]', 'book', 'booking', 'domains']) {
