@@ -10,6 +10,7 @@ import {
   SERVED_BY_HEADER,
   SPIKE_BUILD_HEADER,
   decideGate,
+  isImageRoutePath,
   secretsEqual,
   siteRewritePath,
   withoutReporting,
@@ -17,6 +18,7 @@ import {
   type GateDecision,
 } from './gate.ts';
 import { createSpikeResolver } from './resolverCore.ts';
+import { FRAME_ANCESTORS_DIRECTIVE, IMAGE_CONTENT_SECURITY_POLICY, IMAGE_ROUTE_SOURCES } from '../securityHeaders.ts';
 
 // R-SPIKE-SERVER T4: the front gate. Each ALLOW sits beside its REFUSE on the same mechanism
 // (P-allow-refuse): the edge secret, the internal prefixes, the 405 rule (design 3.2) and the
@@ -319,6 +321,22 @@ test('CSP (B7): the apex entry headers are set with report-uri and report-to dro
   });
   assert.equal((await spikeWithCsp.decide('GET', `/_h/${A}/`)).headers['content-security-policy'], undefined);
   assert.equal(withoutReporting("default-src 'self'; Report-URI /x;report-to y"), "default-src 'self'");
+});
+
+test('ALLOW: a picture route keeps its sandbox policy on every host (over the entry csp); REFUSE: a page never takes it', async () => {
+  const sandbox = `${IMAGE_CONTENT_SECURITY_POLICY}; ${FRAME_ANCESTORS_DIRECTIVE}`;
+  for (const host of [A, APEX]) {
+    for (const viewer of ['/brand/logo', '/img/menu/item1', '/og/home', '/og']) {
+      const d = await harness().decide('GET', `/_h/${host}${viewer}`);
+      assert.equal(d.kind, 'site', `${host}${viewer}`);
+      assert.equal(d.headers['content-security-policy'], sandbox, `${host}${viewer}`);
+    }
+    for (const viewer of ['/', '/brand', '/brand/logos', '/imgs/x', '/ogx']) {
+      assert.notEqual((await harness().decide('GET', `/_h/${host}${viewer}`)).headers['content-security-policy'], sandbox, `${host}${viewer}`);
+    }
+  }
+  // Parity: every next.config picture source is one the gate matches.
+  for (const source of IMAGE_ROUTE_SOURCES) assert.equal(isImageRoutePath(source.replace('/:path*', '/x')), true, source);
 });
 
 // ---- where a site host's request is served from ----

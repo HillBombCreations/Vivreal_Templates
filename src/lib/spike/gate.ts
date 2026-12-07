@@ -26,6 +26,7 @@
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { publicSearch } from '../redirects.ts';
+import { FRAME_ANCESTORS_DIRECTIVE, IMAGE_CONTENT_SECURITY_POLICY, IMAGE_ROUTE_SOURCES } from '../securityHeaders.ts';
 import { isSpikeHost, normalizeHost } from './hostMap.ts';
 import type { SpikeResolution } from './resolverCore.ts';
 
@@ -152,6 +153,22 @@ export function withoutReporting(policy: string): string {
     .join('; ');
 }
 
+/**
+ * True for a picture route (`/img/*`, `/brand/logo`, `/og/*`, next.config's IMAGE_ROUTE_SOURCES).
+ * next.config's rule that gives them their sandbox matches the path as it reached this server, and
+ * that path is now `/_h/<host>/...`, so the site-wide frame rule would replace their own sandbox
+ * (the L-C-04 trap; measured on the run 2 local proof: `/brand/logo` on spike-a carried the frame
+ * rule alone). The gate sets the sandbox on the viewer path instead; a middleware header wins over
+ * a config one (same proof, N3 (d)).
+ */
+export function isImageRoutePath(viewerPath: string): boolean {
+  return IMAGE_ROUTE_SOURCES.some((source) => {
+    if (!source.endsWith('/:path*')) return viewerPath === source;
+    const prefix = source.slice(0, -'/:path*'.length);
+    return viewerPath === prefix || viewerPath.startsWith(`${prefix}/`);
+  });
+}
+
 /** The answer headers every response for `host` carries (null: the host is not known). */
 export function answerHeadersFor(host: string | null, buildLabel: string): AnswerHeaders {
   const headers: AnswerHeaders = { [SERVED_BY_HEADER]: SERVED_BY };
@@ -237,6 +254,8 @@ export async function decideGate(req: GateRequest, deps: GateDeps): Promise<Gate
       if (!spikeHost && resolution.csp) {
         for (const [name, value] of Object.entries(resolution.csp)) headers[name.toLowerCase()] = withoutReporting(value);
       }
+      // A picture route keeps its sandbox on every host, over the entry's policy and the frame rule.
+      if (isImageRoutePath(viewerPath)) headers['content-security-policy'] = `${IMAGE_CONTENT_SECURITY_POLICY}; ${FRAME_ANCESTORS_DIRECTIVE}`;
       return { kind: 'site', site: resolution, viewerPath, headers };
     }
   }
