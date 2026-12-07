@@ -79,6 +79,12 @@ export interface SpikeResolverDeps {
 export interface SpikeResolver {
   resolve: (rawHost: string | null | undefined) => Promise<SpikeResolution>;
   credentialsFor: (siteId: string) => Promise<SiteCredentials | null>;
+  /**
+   * Whether the map holds `rawHost` as a parked canonical host, from the map alone (no credentials,
+   * no version read, so no Client call): the gate's write rule asks it before any resolution (T4).
+   * False when the map cannot be read.
+   */
+  isParked: (rawHost: string | null | undefined) => Promise<boolean>;
 }
 
 /** The `[v]` path segment for a version: the instant's epoch milliseconds, `0` for a site with none. */
@@ -222,7 +228,15 @@ export function createSpikeResolver(deps: SpikeResolverDeps): SpikeResolver {
     return current.lastKnown ? { kind: 'unavailable', host, reason: 'map-unreadable' } : { kind: 'unknown', host };
   }
 
-  return { resolve, credentialsFor };
+  async function isParked(rawHost: string | null | undefined): Promise<boolean> {
+    const host = normalizeHost(rawHost);
+    if (!host) return false;
+    const current = await currentMap();
+    const entry = current?.map.hosts.get(host);
+    return entry?.state === 'parked' && entry.parked !== null && entry.canonicalHost === host;
+  }
+
+  return { resolve, credentialsFor, isParked };
 }
 
 /**

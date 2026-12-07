@@ -7,6 +7,7 @@ import {
   isSkippablePath,
   isLiveContentPath,
   isSelfRedirectLoop,
+  type EdgeSite,
 } from '@/lib/edgeSiteMap'
 import { FROZEN_HEADERS, FROZEN_STATUS, renderFrozenPage } from '@/lib/frozenGate'
 import {
@@ -25,6 +26,102 @@ import {
   isWellFormedPreviewToken,
 } from '@/lib/api/previewToken'
 import { sitePath } from '@/lib/sitePath'
+import { withSiteHeaders } from '@/lib/site/siteContextCore'
+import { checkEdgeSecret } from '@/lib/spike/edgeSecret'
+import {
+  EDGE_HEADER,
+  PARKED_HOST_HEADER,
+  decideGate,
+  siteRewritePath,
+  type AnswerHeaders,
+  type SiteResolution,
+} from '@/lib/spike/gate'
+import { isPublicFile } from '@/lib/spike/publicFiles'
+import { getSpikeResolver } from '@/lib/spike/resolver'
+
+/**
+ * R-SPIKE-SERVER T4: the middleware runs on Node, because the spike resolver reads Secrets Manager
+ * and SSM through the server's own role, which edge middleware cannot (design 1.3 T4).
+ */
+export const config = { runtime: 'nodejs' }
+
+/** `x-vivreal-spike`'s value: the build's short commit, inlined by next.config.ts. */
+const BUILD_LABEL = `server-${process.env.VIVREAL_SPIKE_BUILD || 'unknown'}`
+
+/** Every answer of this request carries the gate's headers (served-by; on a spike host noindex and the build). */
+function finish<T extends NextResponse>(response: T, headers: AnswerHeaders): T {
+  for (const [name, value] of Object.entries(headers)) response.headers.set(name, value)
+  return response
+}
+
+/**
+ * The request headers a route sees: the edge secret, the site headers and the parked marker
+ * deleted from the incoming request first (a visitor can never set one), the bot verdict computed.
+ */
+function forwardedHeaders(request: NextRequest, site: { siteId: string; version: string; host: string } | null): Headers {
+  const headers = withSiteHeaders(request.headers, site)
+  headers.delete(EDGE_HEADER)
+  headers.delete(PARKED_HOST_HEADER)
+  // Task 14 item 2 (dashboard-insights-phase-3-capture/plan.md, D7) --
+  // compute the visitor bot verdict ONCE, here, where the inbound request
+  // still carries the real user-agent. lib/api/client.ts relays the VERDICT
+  // (never the raw UA) on the product read.
+  headers.set(BOT_VERDICT_HEADER, computeBotVerdict(request.headers.get('user-agent')))
+  return headers
+}
+
+export async function middleware(request: NextRequest) {
+  const decision = await decideGate(
+    {
+      method: request.method,
+      pathname: request.nextUrl.pathname,
+      search: request.nextUrl.search,
+      edgeHeader: request.headers.get(EDGE_HEADER),
+    },
+    {
+      checkEdgeSecret,
+      isPublicFile,
+      resolve: (host) => getSpikeResolver().resolve(host),
+      isParked: (host) => getSpikeResolver().isParked(host),
+      buildLabel: BUILD_LABEL,
+    },
+  )
+
+  switch (decision.kind) {
+    case 'static':
+      return finish(NextResponse.next(), decision.headers)
+    case 'answer': {
+      // Next's middleware adapter reads a Location as an absolute URL, and answers a same-origin
+      // one relative, so a viewer path (the trailing slash 308) goes out as `/about`.
+      const { location, ...headers } = decision.headers
+      const response = finish(new NextResponse(null, { status: decision.status }), headers)
+      if (location) response.headers.set('location', new URL(location, request.url).href)
+      return response
+    }
+    case 'hostless':
+      return finish(NextResponse.next({ request: { headers: forwardedHeaders(request, null) } }), decision.headers)
+    case 'parked-page':
+      // R-PARK 3.3: the holding page renders from the resolver answer for this host alone.
+      return finish(
+        NextResponse.rewrite(new URL(`/pk/${decision.host}`, request.url), {
+          request: { headers: forwardedHeaders(request, null) },
+        }),
+        decision.headers,
+      )
+    case 'parked-subscribe': {
+      // The parked branch of POST /api/subscribe (R-PARK 3.4): the host it signs up for is the
+      // parked entry's canonical host, set here and nowhere else.
+      const headers = forwardedHeaders(request, null)
+      headers.set(PARKED_HOST_HEADER, decision.host)
+      return finish(
+        NextResponse.rewrite(new URL('/api/subscribe', request.url), { request: { headers } }),
+        decision.headers,
+      )
+    }
+    case 'site':
+      return finish(await serveSite(request, decision.site, decision.viewerPath), decision.headers)
+  }
+}
 
 function neverAPageResponse() {
   return new NextResponse(NEVER_A_PAGE_BODY, {
@@ -50,9 +147,9 @@ function neverAPageResponse() {
  * target on another origin (unreachable after `resolveMissingItemRedirect`,
  * checked against the real request as the 301 path below does).
  */
-async function legacyExtensionResponse(request: NextRequest) {
-  const { pathname } = request.nextUrl
-  const siteMap = await getEdgeSiteMap()
+async function legacyExtensionResponse(viewer: URL, edgeSite: EdgeSite) {
+  const { pathname } = viewer
+  const siteMap = await getEdgeSiteMap(edgeSite)
   const target = siteMap ? resolveMissingItemRedirect(siteMap.redirects, pathname) : undefined
   if (!target || isSelfRedirectLoop(pathname, target)) {
     return neverAPageResponse()
@@ -61,137 +158,97 @@ async function legacyExtensionResponse(request: NextRequest) {
   // An authored target is a site path without the base; Next does not prefix
   // a middleware redirect, so `sitePath` does (F270, TP-7). The same-origin
   // check below runs on the resolved URL either way.
-  const redirectUrl = new URL(sitePath(target), request.url)
-  if (redirectUrl.origin !== request.nextUrl.origin) {
+  const redirectUrl = new URL(sitePath(target), viewer)
+  if (redirectUrl.origin !== viewer.origin) {
     return neverAPageResponse()
   }
   return NextResponse.redirect(redirectUrl, 308)
 }
 
-export async function middleware(request: NextRequest) {
+/**
+ * A site host's request: today's guards, in their order, on the path the visitor asked for
+ * (`viewer`, the `/_h/<host>` prefix taken off), with the edge site map and the frozen verdict of
+ * this site. What would have been `NextResponse.next()` is now a rewrite: a page to
+ * `/sr/<site>/<version>/<path>`, a root route (and a file of `public/`) to its own path, each with
+ * the site's three request headers (T1).
+ */
+async function serveSite(request: NextRequest, site: SiteResolution, viewerPath: string) {
+  // The viewer's URL on this server's origin, so a redirect built from it is answered relative
+  // (Next's middleware adapter makes a same-host `Location` relative), never naming `/_h/`.
+  const viewer = new URL(`${viewerPath}${request.nextUrl.search}`, request.nextUrl.origin)
+  const credentials = await getSpikeResolver().credentialsFor(site.siteId)
+  const edgeSite: EdgeSite | null = credentials ? { siteId: site.siteId, apiKey: credentials.apiKey } : null
+  const requestHeaders = forwardedHeaders(request, { siteId: site.siteId, version: site.version, host: site.host })
+  const rewritePath = siteRewritePath(site, viewerPath, isPublicFile)
+  const fallthrough = () =>
+    NextResponse.rewrite(new URL(`${rewritePath}${request.nextUrl.search}`, request.url), {
+      request: { headers: requestHeaders },
+    })
+
   // Scanner probes (`/wp-admin/*`, `/.env`) can never be a page, so they get a
   // data-free 404 here, before the edge map fetch below and before the page
   // layer, which during an upstream outage would answer them 5xx. First on
   // purpose: nothing below can turn one into a page. See `neverAPagePath.ts`.
-  if (isNeverAPagePath(request.nextUrl.pathname)) {
+  if (isNeverAPagePath(viewer.pathname)) {
     return neverAPageResponse()
   }
 
   // `*.php` and friends are not a page either, but a migrated legacy site can
   // hold an authored redirect FROM one. Only these paths pay the edge map read
   // here; every other request reaches the existing read below unchanged.
-  if (hasProbeExtension(request.nextUrl.pathname)) {
-    return legacyExtensionResponse(request)
+  if (hasProbeExtension(viewer.pathname)) {
+    return edgeSite ? legacyExtensionResponse(viewer, edgeSite) : neverAPageResponse()
   }
 
   // ISR migration Phase 1 -- upgrade the portal's `?vivreal_preview=<token>`
   // URL into a Next draft-mode session instead of injecting it as a request
-  // header.
-  //
-  // This file used to set `x-vivreal-preview-token` here, which meant
-  // lib/api/client.ts had to call `headers()` on EVERY render to find it. That
-  // one call forced every route on every customer site dynamic and was the
-  // sole blocker on prerender/ISR eligibility for the whole fleet
-  // (docs/projects/isr-migration/plan.md, "Root blocker"). Draft mode is
-  // readable without making a public render dynamic; a request header is not.
-  //
-  // The `?vivreal_preview=` contract is deliberately UNCHANGED, so the portal
-  // needs no coordinated release: the same link it emits today still starts a
-  // preview, it just costs one extra 307 first. `/api/preview/enable` sets the
-  // token cookie that client.ts relays to VR_Client_API as `x-vivreal-preview`
-  // -- the header that keeps a portal preview off the customer's API quota.
+  // header. Draft mode is readable without making a public render dynamic; a
+  // request header is not. The `?vivreal_preview=` contract is deliberately
+  // UNCHANGED: the same link the portal emits still starts a preview, it just
+  // costs one extra 307 first. `/api/preview/enable` sets the token cookie that
+  // client.ts relays to VR_Client_API as `x-vivreal-preview`.
   //
   // Loop safety: the redirect target has the preview param stripped
   // (resolvePreviewRedirectTarget), so the bounced-back request cannot land
-  // here again. A malformed token skips the detour entirely and renders as an
-  // ordinary public request, which is what it would have degraded to anyway --
-  // VR_Client_API would have refused it.
+  // here again. A malformed token skips the detour entirely.
   //
   // GET/HEAD only. A 307 preserves method and body, so redirecting a POST that
-  // happened to carry the param would re-post it at /api/preview/enable and
-  // earn a 405. Nothing sends the param on a POST today; a POST that somehow
-  // did simply renders without the bypass (metered, still correct), which is
-  // the better of the two failure modes.
+  // happened to carry the param would re-post it at /api/preview/enable.
   //
-  // NextResponse.redirect with an absolute URL is correct HERE and would not
-  // be inside a route handler: Next's middleware adapter rewrites a Location
-  // whose host matches the request back to a relative one
-  // (next/dist/server/web/adapter.js -> getRelativeURL), so the Amplify
-  // localhost:3000 trap that bit .well-known/llms.txt cannot reach this call.
-  // /api/preview/enable, being a route handler, emits its Location relative by
-  // hand for exactly that reason.
-  const previewToken = request.nextUrl.searchParams.get(PREVIEW_QUERY_PARAM)
+  // The URL is the viewer's (never `/_h/`), and Next's middleware adapter
+  // rewrites a same-host Location back to a relative one, so the visitor's
+  // browser resolves it against the address it asked for.
+  const previewToken = viewer.searchParams.get(PREVIEW_QUERY_PARAM)
   if (
     (request.method === 'GET' || request.method === 'HEAD') &&
     isWellFormedPreviewToken(previewToken)
   ) {
     return NextResponse.redirect(
-      new URL(
-        buildPreviewEnableUrl(
-          previewToken,
-          `${request.nextUrl.pathname}${request.nextUrl.search}`,
-        ),
-        request.nextUrl,
-      ),
+      new URL(buildPreviewEnableUrl(previewToken, `${viewer.pathname}${viewer.search}`), viewer),
       307,
     )
   }
 
-  const requestHeaders = new Headers(request.headers)
-
-  // Task 14 item 2 (dashboard-insights-phase-3-capture/plan.md, D7) --
-  // compute the visitor bot verdict ONCE, here at the edge, where the
-  // inbound request still carries the real user-agent. lib/api/client.ts
-  // relays the VERDICT (never the raw UA) on the product read.
-  requestHeaders.set(BOT_VERDICT_HEADER, computeBotVerdict(request.headers.get('user-agent')))
-
-  const fallthrough = () => NextResponse.next({ request: { headers: requestHeaders } })
-
-  // Change 1a (docs/bugs/templates-soft-404-and-301-status): resolve authored
-  // redirects (siteData.redirects) to a REAL 301 before any page component
-  // or Suspense boundary runs. `permanentRedirect()` at the page layer
-  // ([slug]/page.tsx:177-179, [slug]/[itemId]/page.tsx:112-114) emits a 308,
-  // never a 301 — and even that can be lost entirely to a soft-200 once
-  // streaming has started (research.md's root-cause finding). Middleware is
-  // the only place in this app that runs before commit, so it's the only
-  // place that can guarantee the literal status.
-  //
-  // Every branch below is a guard that falls through to `fallthrough()` --
-  // the exact behaviour this file already had. Nothing here may prevent
-  // `NextResponse.next({ request: { headers: requestHeaders } })` from being
-  // reachable.
-
   // isSkippablePath covers both: (a) Studio preview traffic -- must never be
-  // redirected by a cached map, and preview reads already bypass every cache
-  // layer (src/lib/api/client.ts, clientFetchCached) -- and (b) non-document
-  // paths (`/_next/*`, `/api/*`, extension-bearing paths), a cost optimisation
-  // only, since these can never be an authored redirect's `from`.
-  //
-  // The cookie check carries (a) forward. Preview traffic used to be
-  // identifiable for the whole session by `?vivreal_preview=` riding on the
-  // URL; after the draft-mode swap the param appears on exactly ONE request
-  // (the one redirected to /api/preview/enable) and every later request in the
-  // session carries the cookie instead. Without this line a preview session
-  // would start being redirected by the 300s-stale edge map -- e.g. a page the
-  // author just created would 301 away under them -- which is precisely the
-  // failure isSkippablePath's preview clause exists to prevent.
+  // redirected by a cached map -- and (b) non-document paths (`/_next/*`,
+  // `/api/*`, extension-bearing paths), a cost optimisation only, since these
+  // can never be an authored redirect's `from`. The cookie check carries (a)
+  // forward for the whole preview session.
   //
   // Discovery batch 3.4: a DEMO site's response carries `X-Robots-Tag:
-  // noindex, nofollow` on these paths too (llms.txt, sitemap.xml, OG cards,
-  // the key file), read from the map WITHOUT waiting for it: these paths never
-  // blocked on the map and must not start now. A cold map stamps nothing
-  // here; the route handlers that matter stamp the header themselves.
-  if (request.cookies.has(PREVIEW_TOKEN_COOKIE) || isSkippablePath(request.nextUrl)) {
+  // noindex, nofollow` on these paths too, read from the map WITHOUT waiting
+  // for it: these paths never blocked on the map and must not start now.
+  if (request.cookies.has(PREVIEW_TOKEN_COOKIE) || isSkippablePath(viewer)) {
     const response = fallthrough()
-    if (stampsDemoRobotsHeader(request.nextUrl.pathname)) {
-      applyDemoRobotsHeader(response.headers, peekEdgeSiteMap()?.isDemo)
+    if (stampsDemoRobotsHeader(viewer.pathname)) {
+      applyDemoRobotsHeader(response.headers, peekEdgeSiteMap(edgeSite)?.isDemo)
     }
     return response
   }
 
-  const { pathname } = request.nextUrl
+  const { pathname } = viewer
 
-  const siteMap = await getEdgeSiteMap()
+  const siteMap = await getEdgeSiteMap(edgeSite)
   // Every response below this line is for a document path, so each one is
   // stamped when the site is a demo (discovery batch 3.4).
   const demoAware = <T extends NextResponse>(response: T): T => {
@@ -199,40 +256,14 @@ export async function middleware(request: NextRequest) {
     return response
   }
 
-  // WHY MIDDLEWARE, and why the freeze is enforced HERE and nowhere else.
-  //
-  // A frozen account used to keep serving its real site indefinitely.
-  // Measured at 367 seconds and unbounded in principle, because THREE
-  // independent stale-on-error layers each keep the last good answer:
-  //
-  //   1. `unstable_cache` (clientFetchCached) keeps the last good siteDetails
-  //      when its background revalidation throws, so getSiteData() never even
-  //      observes the freeze.
-  //   2. Next's response cache re-serves the previous good page whenever a
-  //      render fails, so making the render fail just re-serves the real site.
-  //   3. CloudFront serves stale, and there is no invalidation API for an
-  //      Amplify-managed distribution.
-  //
-  // No change inside the render can defeat all three: on an SSG route Next
-  // 16.3.3 has no uncacheable-200 state at all, so a render that SUCCEEDS with
-  // the frozen page is storable (and would then be pinned at the edge for up
-  // to an hour AFTER unfreezing, with no purge available), while a render that
-  // FAILS is re-served from the previous good entry. Middleware is the only
-  // layer above all three, and its response is not an ISR entry, so it is the
-  // only place that can answer uncached. See `frozenGate.ts`.
-  //
-  // Ordering is deliberate. This sits AFTER the preview-cookie and
-  // `isSkippablePath` returns above, which is what keeps three things working
-  // on a frozen site: the owner's portal preview (so they can still see their
-  // own site while sorting billing), `/_next/*` and `/api/*`, and robots.txt
-  // and sitemap.xml. That last one is a decision, not an accident: a freeze is
-  // usually a declined card that clears in days, and suppressing a site's
-  // crawlable surface over it risks deindexing the customer for a transient
-  // billing problem.
-  //
-  // `isSiteFrozen()` is a pure read of a verdict the `getEdgeSiteMap()` call
-  // above already refreshed. No extra fetch, no extra latency, and it fails
-  // open on every ambiguous state.
+  // WHY MIDDLEWARE, and why the freeze is enforced HERE and nowhere else: three
+  // independent stale-on-error layers (the data cache, Next's response cache,
+  // CloudFront) each keep the last good answer, and middleware is the only layer
+  // above all three whose response is not an ISR entry. See `frozenGate.ts`.
+  // It sits AFTER the preview-cookie and `isSkippablePath` returns above, which
+  // keeps the owner's preview, `/_next/*`, `/api/*`, robots.txt and sitemap.xml
+  // working on a frozen site. `isSiteFrozen()` is a pure read of the verdict the
+  // `getEdgeSiteMap()` call above refreshed for this site, and fails open.
   if (isSiteFrozen()) {
     return demoAware(
       new NextResponse(renderFrozenPage(), {
@@ -244,63 +275,41 @@ export async function middleware(request: NextRequest) {
 
   if (!siteMap) {
     // Cold-and-in-flight, or the upstream fetch failed (fail-open by design
-    // -- see edgeSiteMap.ts). Degrade depends on the page layer's OWN 60s
-    // cache: if it is warm, permanentRedirect() emits a 308 to the same
-    // target. If the upstream is fully down, the page layer has no map
-    // either and the request 404s -- measured in review pass 5. So this is
-    // a graceful degrade only while the page-layer cache holds, not
-    // unconditionally.
+    // -- see edgeSiteMap.ts): the page layer decides.
     return fallthrough()
   }
 
-  // NEVER shadow live content. This re-establishes the invariant
-  // src/lib/redirects.ts:44-52 documents ("a redirect must never shadow live
-  // content") -- middleware runs BEFORE the page layer that normally
-  // enforces that ordering, so it has to be re-established explicitly here.
-  // This is the single most important line in this file.
+  // NEVER shadow live content: middleware runs BEFORE the page layer that
+  // normally enforces that ordering (src/lib/redirects.ts), so it has to be
+  // re-established explicitly here.
   if (isLiveContentPath(pathname, siteMap.slugs)) {
     return demoAware(fallthrough())
   }
 
-  // Reuse the existing composed resolveMissingItemRedirect() -- the same
-  // helper every page-layer call site uses, so all layers share one
-  // typeof/same-origin guard and cannot drift (review pass 4, FAIL 1: a bare
-  // resolveRedirect() here had no `typeof target === 'string'` guard, so a
-  // malformed authored `to` -- e.g. a non-string off an unvalidated envelope
-  // cast, edgeSiteMap.ts:216 -- reached isSameOriginRedirectTarget() and
-  // threw `target.startsWith is not a function`, a live 500 on every route).
+  // The composed resolveMissingItemRedirect(), the same helper every page-layer
+  // call site uses, so all layers share one typeof/same-origin guard.
   const target = resolveMissingItemRedirect(siteMap.redirects, pathname)
 
   if (!target) {
     return demoAware(fallthrough())
   }
 
-  // No match, or the target resolves back to the same path (loop guard --
-  // resolve at most one hop, never follow chains, exactly as the page layer
-  // does today).
+  // Loop guard: resolve at most one hop, never follow chains.
   if (isSelfRedirectLoop(pathname, target)) {
     return demoAware(fallthrough())
   }
 
   // Under the site's base path (F270, TP-7), as in `legacyExtensionResponse`.
-  const redirectUrl = new URL(sitePath(target), request.url)
+  const redirectUrl = new URL(sitePath(target), viewer)
 
-  // AUTHORITATIVE same-origin check (docs/bugs/templates-soft-404-and-301-status,
-  // review pass 2, FAIL 1): validate the RESOLVED URL the parser actually
-  // produced, not the raw `target` string. The raw-string pre-filter above
-  // cannot be made to fully model the WHATWG URL parser's own normalisation
-  // (backslash-as-slash for special schemes, TAB/LF/CR stripped from
-  // anywhere in the input) -- this check interrogates the SAME parser that
-  // will produce the `Location` header, so it cannot be evaded by any input
-  // shape. An authored `SiteRedirect.to` is migrator-authored content, not a
-  // value this app fully controls end-to-end, so it must be treated as
-  // untrusted all the way to the literal redirect emitted below.
-  if (redirectUrl.origin !== request.nextUrl.origin) {
+  // AUTHORITATIVE same-origin check on the RESOLVED URL the parser produced,
+  // not the raw `target` string (an authored `to` is untrusted content).
+  if (redirectUrl.origin !== viewer.origin) {
     return demoAware(fallthrough())
   }
 
   // publicSearch drops `_rsc`, so a router cache key can never ride a 301
   // Location (design-templates-router-header-strip, 2026-10-18).
-  redirectUrl.search = publicSearch(request.nextUrl)
+  redirectUrl.search = publicSearch(viewer)
   return demoAware(NextResponse.redirect(redirectUrl, 301))
 }

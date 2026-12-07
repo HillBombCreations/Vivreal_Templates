@@ -54,6 +54,9 @@ export const FIXTURE_HOST_MAP = {
   },
 } as const;
 
+/** The edge secret in fixture mode (T4): made up, letters and digits like the real one, never a real value. */
+export const FIXTURE_EDGE_SECRET = 'fixtureEdgeSecretNotRealUsedOnlyByTheLocalProof';
+
 /** The credentials secret's shape, with made-up values. */
 export const FIXTURE_CREDENTIALS: Readonly<Record<string, { apiKey: string; internalMeterKey: string; groupID: string }>> = {
   [FIXTURE_SITE_A]: { apiKey: 'fixture-api-key-a', internalMeterKey: 'fixture-meter-key-a', groupID: FIXTURE_GROUP_A },

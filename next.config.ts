@@ -74,7 +74,26 @@ const sitePathSites = readSitePathSites(process.env.SITE_PATH_SITES);
 const nextConfig: NextConfig = {
   ...(siteBasePath ? { basePath: siteBasePath } : {}),
   ...(spikeTarget.output ? { output: spikeTarget.output } : {}),
-  env: { VIVREAL_SITE_BASE_PATH: siteBasePath, VIVREAL_SITE_PATH_SITES: sitePathSites.join(",") },
+  // R-SPIKE-SERVER T4: VIVREAL_SPIKE_BUILD is the build's short commit, for the
+  // `x-vivreal-spike: server-<short sha>` answer header (design 2.3, L-B-17: the
+  // served build is proved from the site); empty when the build has no commit.
+  env: {
+    VIVREAL_SITE_BASE_PATH: siteBasePath,
+    VIVREAL_SITE_PATH_SITES: sitePathSites.join(","),
+    VIVREAL_SPIKE_BUILD: sentryRelease ? sentryRelease.slice(0, 7) : "",
+  },
+  // R-SPIKE-SERVER T4: Next's own trailing slash redirect runs before the
+  // middleware, on the path as it reached this server, so a site's home
+  // (`/_h/<host>/`) would answer 308 to `/_h/<host>` and send the visitor to an
+  // internal path. The spike gate answers the trailing slash itself, on the
+  // visitor's path (src/lib/spike/gate.ts).
+  skipTrailingSlashRedirect: true,
+  // R-SPIKE-SERVER T4: the middleware's request URL is then the router's own
+  // (`initURL`). Without it a Node middleware's URL names `localhost` while the
+  // router's names the server's HOSTNAME, so every rewrite looked like another
+  // origin and was proxied back through the middleware, without the edge
+  // secret (measured on the standalone bundle: every page answered 403).
+  skipProxyUrlNormalize: true,
   allowedDevOrigins: ['10.0.0.90'],
   transpilePackages: ['@hillbombcreations/site-renderer'],
   // F698 (release D): a build copy is dated at its build (`routeCacheLastModified`,
