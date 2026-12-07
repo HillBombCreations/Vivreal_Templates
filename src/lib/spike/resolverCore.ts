@@ -7,9 +7,11 @@
  *
  * Caching (design 6.2, 2.5): the map 60 s; on a failed map read the last good map for at most 15
  * minutes, and on that last-known map a host it does not hold answers `unavailable` (503), never
- * `unknown` (404), so a crawler retries. Credentials are read once per process (a failed read is
- * not kept, so the next request tries again). The version about 5 s, its last good value for at most
- * 15 minutes on a failed read. Concurrent reads of one source share the one in flight.
+ * `unknown` (404), so a crawler retries. Credentials: a good read is kept, and read again only for a
+ * site it does not hold, at most once per `MAP_TTL_MS` (SS7.2 adds sites mid-run, SS-3 review B4); a
+ * failed read is not kept, so the next request tries again, and never replaces the last good read.
+ * The version about 5 s, its last good value for at most 15 minutes on a failed read. Concurrent
+ * reads of one source share the one in flight.
  *
  * Decided from the HOST, never the map (design 3): `spikeHost` and the test switches, which reach
  * the answer only on a `spike-*` host. Keys never enter a resolution; `credentialsFor` hands them to
@@ -109,7 +111,8 @@ interface Timed<T> {
 export function createSpikeResolver(deps: SpikeResolverDeps): SpikeResolver {
   let map: Timed<HostMap> | null = null;
   let mapInFlight: Promise<Timed<HostMap> | null> | null = null;
-  let credentials: Promise<ReadonlyMap<string, SiteCredentials>> | null = null;
+  let credentials: Timed<ReadonlyMap<string, SiteCredentials>> | null = null;
+  let credentialsInFlight: Promise<Timed<ReadonlyMap<string, SiteCredentials>>> | null = null;
   const versions = new Map<string, Timed<string>>();
   const versionsInFlight = new Map<string, Promise<string | null>>();
 
@@ -135,20 +138,33 @@ export function createSpikeResolver(deps: SpikeResolverDeps): SpikeResolver {
     return null;
   }
 
-  async function allCredentials(): Promise<ReadonlyMap<string, SiteCredentials>> {
-    credentials ??= (async () => {
+  /** One credentials read, shared by every caller while it is in flight; only a good read is kept. */
+  function readCredentials(): Promise<Timed<ReadonlyMap<string, SiteCredentials>>> {
+    if (credentialsInFlight) return credentialsInFlight;
+    const pending = (async () => {
       const { bySite, skipped } = parseCredentials(await deps.readCredentials());
       deps.log(`[spikeResolver] credentials read: ${bySite.size} sites${skipped.length ? `, ${skipped.length} malformed (${skipped.join(', ')})` : ''}`);
-      return bySite;
-    })().catch((err: unknown) => {
-      credentials = null;
-      throw err;
-    });
-    return credentials;
+      const fresh = { value: bySite, at: deps.now() };
+      credentials = fresh;
+      return fresh;
+    })();
+    credentialsInFlight = pending;
+    // Cleared by identity once settled, so a read that fails before its first await cannot stay in flight.
+    const settle = () => {
+      if (credentialsInFlight === pending) credentialsInFlight = null;
+    };
+    pending.then(settle, settle);
+    return pending;
   }
 
   async function credentialsFor(siteId: string): Promise<SiteCredentials | null> {
-    return (await allCredentials()).get(siteId) ?? null;
+    const held = credentials;
+    if (!held) return (await readCredentials()).value.get(siteId) ?? null;
+    const found = held.value.get(siteId);
+    if (found) return found;
+    // A site missing from a read older than MAP_TTL_MS may have been added since (SS7.2): read once more.
+    if (deps.now() - held.at < MAP_TTL_MS) return null;
+    return (await readCredentials()).value.get(siteId) ?? null;
   }
 
   async function siteVersion(siteId: string, apiKey: string): Promise<string | null> {

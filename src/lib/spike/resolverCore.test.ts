@@ -27,6 +27,8 @@ function harness(over: Partial<SpikeResolverDeps> & { map?: unknown; creds?: unk
     creds: over.creds ?? { [SITE]: { apiKey: KEY, internalMeterKey: 'meter-not-real', groupID: GROUP } },
     mapFails: false,
     credsFails: false,
+    // A credentials read waits on this while it is set, so a test can hold one in flight.
+    credsGate: null as Promise<void> | null,
     versionFails: false,
     updatedAt: '2026-12-01T10:00:00.000Z' as string | null,
   };
@@ -38,6 +40,7 @@ function harness(over: Partial<SpikeResolverDeps> & { map?: unknown; creds?: unk
     },
     readCredentials: async () => {
       counts.creds += 1;
+      if (state.credsGate) await state.credsGate;
       if (state.credsFails) throw new Error('credentials read refused by the test');
       return state.creds;
     },
@@ -173,7 +176,7 @@ test('REFUSE: no good map ever read answers 503, and a malformed map is refused 
   assert.ok(h.logs.some((l) => l.includes('an active entry needs a 24 hex siteId')));
 });
 
-test('credentials: read once per process; a failed read is not kept; a missing site or another group answers 503', async () => {
+test('credentials: a good read is kept for the sites it holds; a failed read is not kept; a missing site or another group answers 503', async () => {
   const h = harness();
   h.state.credsFails = true;
   assert.deepEqual(await h.resolver.resolve('spike-a.example.test'), { kind: 'unavailable', host: 'spike-a.example.test', reason: 'credentials-unreadable' });
@@ -187,6 +190,67 @@ test('credentials: read once per process; a failed read is not kept; a missing s
   assert.equal((await missing.resolver.resolve('spike-a.example.test')).kind === 'unavailable', true);
   const mismatch = harness({ creds: { [SITE]: { apiKey: KEY, internalMeterKey: null, groupID: OTHER_GROUP } } });
   assert.deepEqual(await mismatch.resolver.resolve('spike-a.example.test'), { kind: 'unavailable', host: 'spike-a.example.test', reason: 'credentials-group-mismatch' });
+});
+
+// SS-3 review B4: SS7.2 writes two sites' credentials mid-run, so a site missing from the held read
+// is read for again, at most once per MAP_TTL_MS.
+const TWO_SITES = { v: 1, hosts: { 'spike-a.example.test': entry(), 'spike-b.example.test': entry({ siteId: OTHER_SITE, canonicalHost: 'spike-b.example.test' }) } };
+const ONE_STORED = { [SITE]: { apiKey: KEY, internalMeterKey: null, groupID: GROUP } };
+const BOTH_STORED = { ...ONE_STORED, [OTHER_SITE]: { apiKey: KEY, internalMeterKey: null, groupID: GROUP } };
+const NO_CREDENTIALS_B = { kind: 'unavailable', host: 'spike-b.example.test', reason: 'no-credentials' };
+
+test('ALLOW: a site whose credentials are written after the first read is found 60 s later, with one more read', async () => {
+  const h = harness({ map: TWO_SITES, creds: ONE_STORED });
+  assert.equal((await h.resolver.resolve('spike-a.example.test')).kind, 'site');
+  assert.deepEqual(await h.resolver.resolve('spike-b.example.test'), NO_CREDENTIALS_B);
+  assert.equal(h.counts.creds, 1);
+  h.state.creds = BOTH_STORED;
+  h.advance(MAP_TTL_MS);
+  const r = await h.resolver.resolve('spike-b.example.test');
+  assert.equal(r.kind === 'site' && r.siteId, OTHER_SITE, 'the site written after the first read is found');
+  assert.equal(h.counts.creds, 2);
+  assert.equal((await h.resolver.resolve('spike-a.example.test')).kind, 'site');
+  assert.equal(h.counts.creds, 2, 'a site the read holds makes no read');
+});
+
+test('REFUSE: a second miss inside 60 s makes no read, even once the site is stored; a held site never re-reads', async () => {
+  const h = harness({ map: TWO_SITES, creds: ONE_STORED });
+  assert.deepEqual(await h.resolver.resolve('spike-b.example.test'), NO_CREDENTIALS_B);
+  assert.equal(h.counts.creds, 1);
+  h.state.creds = BOTH_STORED;
+  h.advance(MAP_TTL_MS - 1);
+  assert.deepEqual(await h.resolver.resolve('spike-b.example.test'), NO_CREDENTIALS_B);
+  assert.equal(h.counts.creds, 1, 'no read inside 60 s of the held one');
+
+  const held = harness({ map: TWO_SITES, creds: ONE_STORED });
+  await held.resolver.resolve('spike-a.example.test');
+  held.advance(10 * MAP_TTL_MS);
+  assert.equal((await held.resolver.resolve('spike-a.example.test')).kind, 'site');
+  assert.equal(held.counts.creds, 1, 'a found site reads nothing, however old the read');
+});
+
+test('concurrent misses share one read; a failed read is not kept and never replaces the last good one', async () => {
+  const h = harness({ map: TWO_SITES, creds: ONE_STORED });
+  await h.resolver.resolve('spike-a.example.test');
+  assert.equal(h.counts.creds, 1);
+  h.advance(MAP_TTL_MS);
+  h.state.credsFails = true;
+  let release: () => void = () => {};
+  h.state.credsGate = new Promise<void>((resolve) => { release = () => resolve(); });
+  const misses = [h.resolver.resolve('spike-b.example.test'), h.resolver.resolve('spike-b.example.test'), h.resolver.resolve('spike-b.example.test')];
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  h.state.credsGate = null;
+  for (const r of await Promise.all(misses)) {
+    assert.deepEqual(r, { kind: 'unavailable', host: 'spike-b.example.test', reason: 'credentials-unreadable' });
+  }
+  assert.equal(h.counts.creds, 2, 'three concurrent misses, one read');
+  assert.equal((await h.resolver.resolve('spike-a.example.test')).kind, 'site', 'the last good read still answers its sites');
+  assert.equal(h.counts.creds, 2);
+  h.state.credsFails = false;
+  h.state.creds = BOTH_STORED;
+  assert.equal((await h.resolver.resolve('spike-b.example.test')).kind, 'site', 'the failure was not kept: the next miss reads again');
+  assert.equal(h.counts.creds, 3);
 });
 
 test('version: cached about 5 s; a failed read keeps the last for 15 minutes, then 503; a site with none is 0', async () => {
