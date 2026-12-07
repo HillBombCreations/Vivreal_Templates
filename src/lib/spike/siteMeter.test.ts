@@ -94,5 +94,5 @@ test('no minter reads the process env any more (sources read, with a control tha
     assert.doesNotMatch(fs.readFileSync(path.join(lib, rel), 'utf8'), PROCESS_READ, rel);
   }
   assert.match('const CONFIG = readInternalMeterConfig(process.env);', PROCESS_READ);
-  assert.match(fs.readFileSync(path.join(lib, 'api/client.ts'), 'utf8'), /const meter = await meterConfigForSite\(getSpikeResolver\(\), siteId\);/);
+  assert.match(fs.readFileSync(path.join(lib, 'api/client.ts'), 'utf8'), /const resolver = getSpikeResolver\(\);\s*const meter = await meterConfigForSite\(resolver, siteId\);/);
 });

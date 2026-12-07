@@ -34,6 +34,7 @@ import { getSpikeResolver } from '../spike/resolver';
 import { meterConfigForSite } from '../spike/siteMeter';
 import { getSpikeFloorStore } from '../spike/floor';
 import { keepOnFloor, readLiveOrFloor } from '../spike/floorCore';
+import { withFailReads } from '../spike/testSwitches';
 
 export { ApiError, isQuotaError };
 
@@ -375,7 +376,10 @@ export async function clientFetchCached<T>(
   // read (RW-4) is the same render read and mints here too. The preview path
   // below and every uncached `clientFetch` never mint.
   // T7: minted with this site's own derived key (its credentials), read here, outside the closure.
-  const meter = await meterConfigForSite(getSpikeResolver(), siteId);
+  const resolver = getSpikeResolver();
+  const meter = await meterConfigForSite(resolver, siteId);
+  // T12: this site's test switches (none unless every host of the site is a spike-* host).
+  const switches = await resolver.testSwitchesFor(siteId);
   const renderRead = async (readPath: string) =>
     doClientFetch<T>(api, readPath, null, init, await internalTokenFor(meter, readPath, init));
   // T8: the spike floor (spike bucket, `floor/<siteId>/<version>/<path>`), never for a read that
@@ -426,7 +430,8 @@ export async function clientFetchCached<T>(
       // Never cache preview traffic, and never answer it from the floor.
       preview: previewToken ? () => clientFetchSafe<T>(path, fallback, init) : null,
       // T8: when the live read fails, the spike floor answers this site's last good copy of it.
-      read: readLiveOrFloor(spikeFloor, floorSite, floorPath, opts?.fresh ? fresh : opts?.uncached ? uncached : cached),
+      // T12: `failReads` throws before fetching (even a data cache hit), so the floor answers.
+      read: readLiveOrFloor(spikeFloor, floorSite, floorPath, withFailReads(switches, opts?.fresh ? fresh : opts?.uncached ? uncached : cached)),
       onFailure: (err) => {
         opts?.onUpstreamError?.(err);
         // Let 402 (quota, NOT freeze) bubble up so pages can show the quota page;

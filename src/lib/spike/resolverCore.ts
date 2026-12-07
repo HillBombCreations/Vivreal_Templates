@@ -85,6 +85,13 @@ export interface SpikeResolver {
    * False when the map cannot be read.
    */
   isParked: (rawHost: string | null | undefined) => Promise<boolean>;
+  /**
+   * The test switches for a site's reads (T12). A render is per site, not per host (one ISR page
+   * serves every host of the site), so the switches act only when EVERY host the map gives this
+   * site is a `spike-*` host, decided from the hosts, never the map's flags: a site any other host
+   * serves never gets one. Two spike entries that disagree on `meterKeyOf` give none. No map, none.
+   */
+  testSwitchesFor: (siteId: string) => Promise<SpikeTestSwitches>;
 }
 
 /** The `[v]` path segment for a version: the instant's epoch milliseconds, `0` for a site with none. */
@@ -236,7 +243,19 @@ export function createSpikeResolver(deps: SpikeResolverDeps): SpikeResolver {
     return entry?.state === 'parked' && entry.parked !== null && entry.canonicalHost === host;
   }
 
-  return { resolve, credentialsFor, isParked };
+  async function testSwitchesFor(siteId: string): Promise<SpikeTestSwitches> {
+    const current = siteId ? await currentMap() : null;
+    if (!current) return NO_TEST_SWITCHES;
+    const entries = [...current.map.hosts].filter(([, entry]) => entry.siteId === siteId);
+    if (entries.length === 0 || entries.some(([host]) => !isSpikeHost(host))) return NO_TEST_SWITCHES;
+    const meterKeys = new Set(entries.map(([, entry]) => entry.test.meterKeyOf));
+    return {
+      failReads: entries.some(([, entry]) => entry.test.failReads),
+      meterKeyOf: meterKeys.size === 1 ? [...meterKeys][0] : null,
+    };
+  }
+
+  return { resolve, credentialsFor, isParked, testSwitchesFor };
 }
 
 /**
