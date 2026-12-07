@@ -1,0 +1,149 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  IP_LIMIT,
+  IP_WINDOW_SEC,
+  MAX_BODY_LENGTH,
+  currentWindowStart,
+  handleParkedSignup,
+  ipBucketKey,
+  normalizeEmail,
+  viewerIp,
+  type ParkedSignupDeps,
+  type ParkedSignupRequest,
+} from './signupCore.ts';
+
+// R-SPIKE-SERVER T9: the parked branch of POST /api/subscribe (R-PARK 3.4), each ALLOW beside its
+// REFUSE on the same mechanism. Ported cases from vivreal-parking 53ca803e tests/subscribe.test.ts.
+
+const HOST = 'spike-park.example.test';
+const NOW = Date.parse('2026-12-07T18:20:00.000Z');
+
+function harness(opts: { missingLimiter?: boolean; missingQueue?: boolean; countFails?: boolean; enqueueFails?: boolean; startCount?: number } = {}) {
+  const counted: Array<{ key: string; ttl: number }> = [];
+  const messages: string[] = [];
+  const logs: string[] = [];
+  let count = opts.startCount ?? 0;
+  const deps: ParkedSignupDeps = {
+    missing: () => ({ limiter: opts.missingLimiter === true, queue: opts.missingQueue === true }),
+    countVisitor: async (key, ttl) => {
+      if (opts.countFails) throw new Error('limiter refused the write');
+      counted.push({ key, ttl });
+      count += 1;
+      return count;
+    },
+    enqueue: async (body) => {
+      if (opts.enqueueFails) throw new Error('queue refused the message');
+      messages.push(body);
+    },
+    now: () => NOW,
+    log: (event, fields) => logs.push(JSON.stringify({ event, ...fields })),
+  };
+  return { deps, counted, messages, logs };
+}
+
+const req = (over: Partial<ParkedSignupRequest> = {}): ParkedSignupRequest => ({
+  domain: HOST,
+  contentLength: null,
+  body: JSON.stringify({ email: 'Visitor@Example.TEST' }),
+  origin: `https://${HOST}`,
+  viewerAddress: '203.0.113.4:52013',
+  ...over,
+});
+
+test('ALLOW: one message, exactly {domain, email}, the domain the parked host, the email lower-cased; one counter on the visitor', async () => {
+  const h = harness();
+  const answer = await handleParkedSignup(req({ body: JSON.stringify({ email: 'Visitor@Example.TEST', domain: 'evil.example.test', groupID: 'x' }) }), h.deps);
+  assert.equal(answer.status, 202);
+  assert.deepEqual(answer.body, { ok: true });
+  assert.equal(answer.headers['cache-control'], 'no-store');
+  assert.equal(h.messages.length, 1);
+  const message = JSON.parse(h.messages[0]) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(message).sort(), ['domain', 'email']);
+  assert.equal(message.domain, HOST, 'never the body');
+  assert.equal(message.email, 'visitor@example.test');
+  assert.deepEqual(h.counted, [{ key: ipBucketKey('203.0.113.4', currentWindowStart(NOW, IP_WINDOW_SEC)), ttl: currentWindowStart(NOW, IP_WINDOW_SEC) + IP_WINDOW_SEC + 120 }]);
+});
+
+test("REFUSE: the honeypot gets the same 202 with nothing counted or enqueued", async () => {
+  const h = harness();
+  const answer = await handleParkedSignup(req({ body: JSON.stringify({ email: 'a@example.test', company_website: 'https://bot.example.test' }) }), h.deps);
+  assert.equal(answer.status, 202);
+  assert.deepEqual(answer.body, { ok: true });
+  assert.equal(h.counted.length, 0);
+  assert.equal(h.messages.length, 0);
+});
+
+test('REFUSE: the 4 KB cap, by the declared length and by the body; ALLOW: at the cap', async () => {
+  const h = harness();
+  assert.equal((await handleParkedSignup(req({ contentLength: String(MAX_BODY_LENGTH + 1) }), h.deps)).status, 413);
+  const padded = JSON.stringify({ email: 'a@example.test', pad: 'x'.repeat(MAX_BODY_LENGTH) });
+  assert.equal((await handleParkedSignup(req({ body: padded }), h.deps)).status, 413);
+  const atCap = JSON.stringify({ email: 'a@example.test', pad: '' }).padEnd(MAX_BODY_LENGTH, ' ');
+  assert.equal((await handleParkedSignup(req({ body: atCap, contentLength: String(MAX_BODY_LENGTH) }), h.deps)).status, 202);
+  assert.equal(h.messages.length, 1);
+});
+
+test('REFUSE: not JSON, not an object, or not an email answers 400 invalid_email with nothing counted', async () => {
+  const h = harness();
+  for (const body of ['email=a@example.test', 'null', '"x"', JSON.stringify({ email: 'not an email' }), JSON.stringify({})]) {
+    const answer = await handleParkedSignup(req({ body }), h.deps);
+    assert.equal(answer.status, 400, body);
+    assert.deepEqual(answer.body, { ok: false, error: 'invalid_email' });
+  }
+  assert.equal(h.counted.length, 0);
+});
+
+test("REFUSE: another site's Origin answers 403; ALLOW: no Origin (a non-browser client) goes on to the cap", async () => {
+  const h = harness();
+  assert.equal((await handleParkedSignup(req({ origin: 'https://evil.example.test' }), h.deps)).status, 403);
+  assert.equal((await handleParkedSignup(req({ origin: 'not a url' }), h.deps)).status, 403);
+  assert.equal(h.counted.length, 0);
+  assert.equal((await handleParkedSignup(req({ origin: null }), h.deps)).status, 202);
+});
+
+test('REFUSE: no CloudFront-Viewer-Address answers 503 (fail closed), nothing counted; a malformed parked marker 503 too', async () => {
+  const h = harness();
+  for (const viewerAddress of [null, '', '   ']) {
+    assert.equal((await handleParkedSignup(req({ viewerAddress }), h.deps)).status, 503);
+  }
+  assert.equal((await handleParkedSignup(req({ domain: 'not a host' }), h.deps)).status, 503);
+  assert.equal(h.counted.length, 0);
+  assert.equal(h.messages.length, 0);
+});
+
+test('the cap fails CLOSED both ways: no table 503, a storage error 503, nothing enqueued; over the cap 429 with Retry-After', async () => {
+  const noTable = harness({ missingLimiter: true });
+  assert.equal((await handleParkedSignup(req(), noTable.deps)).status, 503);
+  assert.equal(noTable.messages.length, 0);
+  const broken = harness({ countFails: true });
+  assert.equal((await handleParkedSignup(req(), broken.deps)).status, 503);
+  assert.equal(broken.messages.length, 0);
+  assert.doesNotMatch(broken.logs.join('\n'), /refused the write/, 'the log names the class only');
+  const over = harness({ startCount: IP_LIMIT });
+  const answer = await handleParkedSignup(req(), over.deps);
+  assert.equal(answer.status, 429);
+  assert.deepEqual(answer.body, { ok: false, error: 'rate_limited' });
+  assert.ok(Number(answer.headers['retry-after']) >= 1);
+  assert.equal(over.messages.length, 0);
+  const atLimit = harness({ startCount: IP_LIMIT - 1 });
+  assert.equal((await handleParkedSignup(req(), atLimit.deps)).status, 202, 'the fifth an hour is still taken');
+});
+
+test('no queue set or a failed send answers 503; no log line carries the address', async () => {
+  const noQueue = harness({ missingQueue: true });
+  assert.equal((await handleParkedSignup(req(), noQueue.deps)).status, 503);
+  const failing = harness({ enqueueFails: true });
+  assert.equal((await handleParkedSignup(req(), failing.deps)).status, 503);
+  for (const logs of [noQueue.logs, failing.logs]) assert.doesNotMatch(logs.join('\n'), /visitor@example\.test/i);
+});
+
+test('viewerIp and normalizeEmail', () => {
+  assert.equal(viewerIp('203.0.113.4:52013'), '203.0.113.4');
+  assert.equal(viewerIp('2001:db8:85a3::8a2e:370:7334:46532'), '2001:db8:85a3::8a2e:370:7334');
+  assert.equal(viewerIp('[2001:db8::1]:443'), '2001:db8::1');
+  assert.equal(viewerIp(null), null);
+  assert.equal(normalizeEmail(' A@Example.TEST '), 'a@example.test');
+  assert.equal(normalizeEmail(`${'a'.repeat(250)}@example.test`), null);
+  assert.equal(normalizeEmail(42), null);
+});
