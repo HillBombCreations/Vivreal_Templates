@@ -21,7 +21,7 @@
  * of retrying on a fresh connection.
  */
 import { NextResponse } from 'next/server';
-import { currentSiteAndKey } from '@/lib/site/currentSite';
+import { currentEdgeSite, currentSiteAndKey } from '@/lib/site/currentSite';
 import { DEFAULT_BACKOFF_MS, fetchWithReconnect } from '@/lib/api/fetchWithReconnect';
 import { edgeRouteIsDemo, withDemoRobotsHeader } from '@/lib/seo/demoRobotsHeader';
 
@@ -47,7 +47,7 @@ const EMPTY_VCALENDAR = [
 export async function GET(): Promise<Response> {
   // T1: the site and key of this request (the one site context).
   const current = await currentSiteAndKey();
-  const [feed, isDemo] = await Promise.all([scheduleFeed(current), edgeRouteIsDemo(current)]);
+  const [feed, isDemo] = await Promise.all([scheduleFeed(current), edgeRouteIsDemo(await currentEdgeSite())]);
   return withDemoRobotsHeader(feed, isDemo);
 }
 

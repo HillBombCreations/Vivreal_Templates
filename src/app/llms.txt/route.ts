@@ -13,7 +13,7 @@
  * differs between this route and `.well-known/llms.txt/route.ts`.
  */
 import { NextResponse } from 'next/server';
-import { currentSiteAndKey } from '@/lib/site/currentSite';
+import { currentEdgeSite } from '@/lib/site/currentSite';
 import { fetchLlmsTxt } from '@/lib/llmsTxtProxy';
 import { applyDemoRobotsHeader, edgeRouteIsDemo } from '@/lib/seo/demoRobotsHeader';
 
@@ -26,7 +26,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(): Promise<NextResponse> {
-  const [{ status, headers, body }, isDemo] = await Promise.all([fetchLlmsTxt(), edgeRouteIsDemo(await currentSiteAndKey())]);
+  const [{ status, headers, body }, isDemo] = await Promise.all([fetchLlmsTxt(), edgeRouteIsDemo(await currentEdgeSite())]);
   const responseHeaders = new Headers(headers);
   // Discovery batch 3.4, route layer: a demo's llms.txt is noindex even when
   // middleware's edge map was cold. See demoRobotsHeader.ts.

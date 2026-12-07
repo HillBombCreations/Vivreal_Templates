@@ -38,6 +38,7 @@ import {
 } from '@/lib/spike/gate'
 import { isPublicFile } from '@/lib/spike/publicFiles'
 import { getSpikeResolver } from '@/lib/spike/resolver'
+import { meterConfigForSite } from '@/lib/spike/siteMeter'
 
 /**
  * R-SPIKE-SERVER T4: the middleware runs on Node, because the spike resolver reads Secrets Manager
@@ -176,8 +177,12 @@ async function serveSite(request: NextRequest, site: SiteResolution, viewerPath:
   // The viewer's URL on this server's origin, so a redirect built from it is answered relative
   // (Next's middleware adapter makes a same-host `Location` relative), never naming `/_h/`.
   const viewer = new URL(`${viewerPath}${request.nextUrl.search}`, request.nextUrl.origin)
-  const credentials = await getSpikeResolver().credentialsFor(site.siteId)
-  const edgeSite: EdgeSite | null = credentials ? { siteId: site.siteId, apiKey: credentials.apiKey } : null
+  const resolver = getSpikeResolver()
+  const credentials = await resolver.credentialsFor(site.siteId)
+  // T7: the edge map's own read mints with this site's derived key, never a process value.
+  const edgeSite: EdgeSite | null = credentials
+    ? { siteId: site.siteId, apiKey: credentials.apiKey, meter: await meterConfigForSite(resolver, site.siteId) }
+    : null
   const requestHeaders = forwardedHeaders(request, { siteId: site.siteId, version: site.version, host: site.host })
   const rewritePath = siteRewritePath(site, viewerPath, isPublicFile)
   const fallthrough = () =>

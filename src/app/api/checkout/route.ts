@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { currentSiteAndKey } from "@/lib/site/currentSite";
+import { currentEdgeSite, currentSiteAndKey } from "@/lib/site/currentSite";
 import { redactSecrets, topLevelKeys } from "@/lib/log/redact";
 import { checkoutRefusal, checkoutSiteId } from "@/lib/checkoutRequest";
 import { forwardedCheckoutExtras } from "@/lib/cart/cartSettings";
@@ -82,7 +82,7 @@ export async function POST(request: NextRequest) {
   // T1: the site and key of this request (the one site context); the edge map is that site's.
   const current = await currentSiteAndKey();
   const siteId = checkoutSiteId(current.siteId);
-  const siteMap = await getEdgeSiteMap(current);
+  const siteMap = await getEdgeSiteMap(await currentEdgeSite());
   const originUrl = siteMap?.origin;
   if (siteMap ? !originUrl : !siteId) {
     console.error(

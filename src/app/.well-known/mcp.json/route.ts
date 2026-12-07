@@ -18,7 +18,7 @@
  * of retrying on a fresh connection.
  */
 import { NextResponse } from 'next/server';
-import { currentSiteAndKey } from '@/lib/site/currentSite';
+import { currentEdgeSite, currentSiteAndKey } from '@/lib/site/currentSite';
 import { DEFAULT_BACKOFF_MS, fetchWithReconnect } from '@/lib/api/fetchWithReconnect';
 import { DEMO_ROBOTS_HEADER, DEMO_ROBOTS_VALUE, edgeRouteIsDemo } from '@/lib/seo/demoRobotsHeader';
 
@@ -54,7 +54,7 @@ export async function GET(): Promise<NextResponse> {
       { label: 'mcpJsonProxy', backoffMs: DEFAULT_BACKOFF_MS },
     );
 
-    const [body, isDemo] = await Promise.all([upstream.text(), edgeRouteIsDemo(current)]);
+    const [body, isDemo] = await Promise.all([upstream.text(), edgeRouteIsDemo(await currentEdgeSite())]);
     return new NextResponse(body, {
       status: upstream.status,
       headers: {

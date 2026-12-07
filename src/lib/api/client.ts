@@ -30,6 +30,8 @@ import { parseSiteCacheTtlSeconds } from '../siteCacheTtl';
 import { siteVersionPath, versionedPath } from '../cacheInvalidation';
 import { currentApiKey, currentSite, currentSiteId } from '../site/currentSite';
 import { dataCacheKey, siteReadKey } from './siteCacheKey';
+import { getSpikeResolver } from '../spike/resolver';
+import { meterConfigForSite } from '../spike/siteMeter';
 
 export { ApiError, isQuotaError };
 
@@ -370,8 +372,10 @@ export async function clientFetchCached<T>(
   // a fresh one and nothing per-request reaches the cache key. A fresh shell
   // read (RW-4) is the same render read and mints here too. The preview path
   // below and every uncached `clientFetch` never mint.
+  // T7: minted with this site's own derived key (its credentials), read here, outside the closure.
+  const meter = await meterConfigForSite(getSpikeResolver(), siteId);
   const renderRead = async (readPath: string) =>
-    doClientFetch<T>(api, readPath, null, init, await internalTokenFor(readPath, init));
+    doClientFetch<T>(api, readPath, null, init, await internalTokenFor(meter, readPath, init));
   const cached = unstable_cache(
     async () => renderRead(path),
     // T6: keyed by site and version, never by the path alone (./siteCacheKey.ts).

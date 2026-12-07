@@ -27,7 +27,7 @@ import type { SiteData } from '@/types/SiteData';
 import { fetchWithReconnect } from './api/fetchWithReconnect.ts';
 import { isSpikeFixtureMode } from './spike/fixtureMode.ts';
 import { fixtureClientResponse } from './spike/fixtures.ts';
-import { INTERNAL_METER_HEADER, internalTokenForRequest, readInternalMeterConfig } from './api/internalTokenCore.ts';
+import { INTERNAL_METER_HEADER, internalTokenForRequest, type InternalMeterConfig } from './api/internalTokenCore.ts';
 import { toOriginSource } from './api/siteData/originSource.ts';
 import { startAwakeTimeout } from './awakeTimeout.ts';
 import { resolveSiteOrigin } from './og/siteOrigin.ts';
@@ -202,6 +202,8 @@ interface CacheEntry {
 export interface EdgeSite {
   siteId: string;
   apiKey: string;
+  /** T7: the site's internal-meter config (its own derived key); absent or null, the read is metered. */
+  meter?: InternalMeterConfig | null;
 }
 
 /**
@@ -511,12 +513,13 @@ async function fetchSiteMap(state: SiteMapState, controller: AbortController): P
     // the same `x-vivreal-internal` render token the page renders send (the Web
     // Crypto core; never the server-only `internalToken.ts`). Without it the
     // fleet cache probe's two runs an hour were metered as each owner's billable
-    // API calls. No key on the app, or a mint that fails: no header, metered as
-    // before; the read itself is never held back for it.
+    // API calls. No key for the site (T7: the site's own, never a process value),
+    // or a mint that fails: no header, metered as before; the read itself is never
+    // held back for it.
     const path = `/tenant/siteDetails?siteId=${encodeURIComponent(siteId)}`;
     let internal: string | null = null;
     try {
-      internal = await internalTokenForRequest(readInternalMeterConfig(process.env), path, 'GET', Date.now());
+      internal = await internalTokenForRequest(state.site.meter ?? null, path, 'GET', Date.now());
     } catch {
       internal = null;
     }

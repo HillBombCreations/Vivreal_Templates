@@ -57,11 +57,14 @@ export const FIXTURE_HOST_MAP = {
 /** The edge secret in fixture mode (T4): made up, letters and digits like the real one, never a real value. */
 export const FIXTURE_EDGE_SECRET = 'fixtureEdgeSecretNotRealUsedOnlyByTheLocalProof';
 
+/** A made-up internal-meter key, 64 hex like a real derived key (T7), built from a pair so no key is written out. */
+const fixtureMeterKey = (pair: string): string => pair.repeat(32);
+
 /** The credentials secret's shape, with made-up values. */
 export const FIXTURE_CREDENTIALS: Readonly<Record<string, { apiKey: string; internalMeterKey: string; groupID: string }>> = {
-  [FIXTURE_SITE_A]: { apiKey: 'fixture-api-key-a', internalMeterKey: 'fixture-meter-key-a', groupID: FIXTURE_GROUP_A },
-  [FIXTURE_SITE_B]: { apiKey: 'fixture-api-key-b', internalMeterKey: 'fixture-meter-key-b', groupID: FIXTURE_GROUP_B },
-  [FIXTURE_SITE_APEX]: { apiKey: 'fixture-api-key-apex', internalMeterKey: 'fixture-meter-key-apex', groupID: FIXTURE_GROUP_APEX },
+  [FIXTURE_SITE_A]: { apiKey: 'fixture-api-key-a', internalMeterKey: fixtureMeterKey('a1'), groupID: FIXTURE_GROUP_A },
+  [FIXTURE_SITE_B]: { apiKey: 'fixture-api-key-b', internalMeterKey: fixtureMeterKey('b1'), groupID: FIXTURE_GROUP_B },
+  [FIXTURE_SITE_APEX]: { apiKey: 'fixture-api-key-apex', internalMeterKey: fixtureMeterKey('c1'), groupID: FIXTURE_GROUP_APEX },
 };
 
 const sectionHeader = (id: string, title: string, subtitle?: string) => ({

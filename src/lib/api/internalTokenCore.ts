@@ -77,6 +77,16 @@ export function readInternalMeterConfig(env: Readonly<Record<string, string | un
 }
 
 /**
+ * The minter's config from a site's credentials (R-SPIKE-SERVER T7): the site's own derived key
+ * and group, validated by the same rule as the env values, or null when the site has none. One
+ * server serves many sites, so the key is the resolved site's, never a process value.
+ */
+export function meterConfigFor(credentials: { internalMeterKey: string | null; groupID: string } | null): InternalMeterConfig | null {
+  if (!credentials?.internalMeterKey) return null;
+  return readInternalMeterConfig({ INTERNAL_METER_KEY: credentials.internalMeterKey, INTERNAL_METER_GROUP_ID: credentials.groupID });
+}
+
+/**
  * Whether a Client API request is a render read, by VR_Client_API's own rule:
  * GET (an absent method is GET), one of the three paths exactly, and no
  * non-empty `search`. A repeated `search` is a search (Express parses it to an

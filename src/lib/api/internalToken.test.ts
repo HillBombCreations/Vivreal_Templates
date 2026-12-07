@@ -58,7 +58,8 @@ test('ALLOW: clientFetchCached mints inside its data-cache closure, once', () =>
   // is still one minter and it is still inside clientFetchCached.
   assert.match(
     cached,
-    /const renderRead = async \(readPath: string\) =>\s*doClientFetch<T>\(CLIENT_API, readPath, null, init, await internalTokenFor\(readPath, init\)\);/,
+    // R-SPIKE-SERVER T7: the config is the site's own (`meter`, resolved outside the closure).
+    /const renderRead = async \(readPath: string\) =>\s*doClientFetch<T>\(api, readPath, null, init, await internalTokenFor\(meter, readPath, init\)\);/,
   );
   assert.match(cached, /unstable_cache\(\s*async \(\) => renderRead\(path\),/);
   assert.match(cached, /const fresh = \(\) => renderRead\(versionedPath\(path, new Date\(\)\.toISOString\(\)\)\);/);
@@ -84,7 +85,10 @@ test('REFUSE: only client.ts imports the minter; no route handler, MCP, .well-kn
     .sort();
   // P3-F1 (release D): the middleware's site map refresh is the fourth reader,
   // through the Web Crypto core only (never the server-only minter), by design.
-  assert.deepEqual(importers, ['lib/api/client.ts', 'lib/api/clientFetchCore.ts', 'lib/api/internalToken.ts', 'lib/edgeSiteMap.ts']);
+  // R-SPIKE-SERVER T7: the site's config is built from its credentials (lib/spike/siteMeter.ts, the core's
+  // pure meterConfigFor only, never the minter).
+  assert.deepEqual(importers, ['lib/api/client.ts', 'lib/api/clientFetchCore.ts', 'lib/api/internalToken.ts', 'lib/edgeSiteMap.ts', 'lib/spike/siteMeter.ts']);
+  assert.doesNotMatch(fs.readFileSync(path.join(src, 'lib/spike/siteMeter.ts'), 'utf8'), /from ['"][^'"]*internalToken(\.ts)?['"]/);
   assert.doesNotMatch(fs.readFileSync(path.join(src, 'lib/edgeSiteMap.ts'), 'utf8'), /from ['"][^'"]*internalToken(\.ts)?['"]/, 'the edge refresh never imports the server-only minter');
   for (const dir of ['app/api', 'app/mcp', 'app/.well-known', 'app/feeds']) {
     const routeFiles = walk(path.join(src, dir));
@@ -98,18 +102,19 @@ test('REFUSE: only client.ts imports the minter; no route handler, MCP, .well-kn
 test('REFUSE: the minter is server-only and reads no NEXT_PUBLIC_ name', () => {
   const minter = read('internalToken.ts');
   assert.match(minter, /^import 'server-only';/, 'first line imports server-only');
-  assert.match(minter, /readInternalMeterConfig\(process\.env\)/);
+  // R-SPIKE-SERVER T7: the site's own config is passed in; no process value is read.
+  assert.doesNotMatch(minter, /process\.env/);
   for (const source of [minter, read('internalTokenCore.ts')]) {
     assert.doesNotMatch(source, /NEXT_PUBLIC_INTERNAL/);
   }
   // A minting failure never fails the read: the call is wrapped and returns null.
-  assert.match(minter, /try \{\s*return await internalTokenForRequest\(CONFIG, path, init\?\.method, Date\.now\(\)\);\s*\} catch/);
+  assert.match(minter, /try \{\s*return await internalTokenForRequest\(config, path, init\?\.method, Date\.now\(\)\);\s*\} catch/);
 });
 
 test('ALLOW (review note 1): the cached read mints with no condition on its caller, so a route that fills the cache mints', () => {
   const cached = functionBody(client, 'clientFetchCached');
   // The only inputs to the mint are the path read and the init: nothing about which route is rendering.
-  assert.match(cached, /await internalTokenFor\(readPath, init\)/);
+  assert.match(cached, /await internalTokenFor\(meter, readPath, init\)/);
   assert.doesNotMatch(cached, /internalTokenFor\([^)]*(route|caller|segment|pathname)/i);
   // Positive control that route handlers DO reach it: these routes read site data through
   // getSiteData, which reads through clientFetchCached.

@@ -18,6 +18,7 @@
  * first use so a module that imports this one stays loadable where the resolver's `server-only`
  * import is not (plain `node --test`). Nothing here logs a key.
  */
+import type { EdgeSite } from '../edgeSiteMap.ts';
 import type { SiteCredentials } from '../spike/hostMap.ts';
 import { parseSiteParams, readSiteHeaders, type CurrentSite } from './siteContextCore.ts';
 
@@ -108,6 +109,21 @@ export async function currentSiteCredentials(): Promise<SiteCredentials | null> 
 /** The current site's API key, or '' when there is none. */
 export async function currentApiKey(): Promise<string> {
   return (await currentSiteCredentials())?.apiKey ?? '';
+}
+
+/**
+ * The current site for the edge site map: id, key and (T7) its own internal-meter config, or null.
+ * Kept apart from `currentSiteAndKey`, whose result some routes spread into an upstream request:
+ * the meter key never travels.
+ */
+export async function currentEdgeSite(): Promise<EdgeSite | null> {
+  const site = await currentSite();
+  if (!site) return null;
+  const [{ getSpikeResolver }, { meterConfigForSite }] = await Promise.all([import('../spike/resolver.ts'), import('../spike/siteMeter.ts')]);
+  const resolver = getSpikeResolver();
+  const creds = await resolver.credentialsFor(site.siteId);
+  if (!creds) return null;
+  return { siteId: site.siteId, apiKey: creds.apiKey, meter: await meterConfigForSite(resolver, site.siteId) };
 }
 
 /** Site id and API key together, for a route that sends both upstream. */
