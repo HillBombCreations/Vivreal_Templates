@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { usePublicPathname } from '@/hooks/usePublicPathname';
-import { beaconEndpoint } from '@/lib/beaconEndpoint';
+import { beaconEndpointForHost } from '@/lib/beaconEndpoint';
 import { shouldSendBeacon } from '@/lib/beaconPolicy';
 import { adVisitMarked, browserBeaconTransport, buildPageViewPayload, configureSiteEvents, type VisitStore } from '@/lib/siteEvents';
 import { beaconPagePath } from '@/lib/sitePath';
@@ -39,7 +39,10 @@ function visitStore(): VisitStore | null {
  * (`lib/beaconPolicy.ts`). Customer sites keep exactly the rule above.
  *
  * The address comes from `lib/beaconEndpoint.ts`, the same resolver Vivreal's
- * own sites' script policy reads (SEC-1 F455), so the two cannot drift.
+ * own sites' script policy reads (SEC-1 F455), so the two cannot drift. On a
+ * `spike-*` host it is the spike's address that never resolves (R-SPIKE-SERVER
+ * design 2.5), read from the host in the browser because one ISR page serves
+ * every host of a site.
  */
 
 export default function SiteBeacon({
@@ -72,7 +75,7 @@ export default function SiteBeacon({
     ) {
       return;
     }
-    const endpoint = beaconEndpoint();
+    const endpoint = beaconEndpointForHost(window.location.hostname);
     if (!endpoint) return;
     // Link taps and results (lib/siteEvents.ts) follow this page view's gate:
     // they are configured only once `shouldSendBeacon` said yes.
