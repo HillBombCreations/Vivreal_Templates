@@ -25,6 +25,8 @@
 import type { SiteRedirect } from '@/lib/redirects';
 import type { SiteData } from '@/types/SiteData';
 import { fetchWithReconnect } from './api/fetchWithReconnect.ts';
+import { isSpikeFixtureMode } from './spike/fixtureMode.ts';
+import { fixtureClientResponse } from './spike/fixtures.ts';
 import { INTERNAL_METER_HEADER, internalTokenForRequest, readInternalMeterConfig } from './api/internalTokenCore.ts';
 import { toOriginSource } from './api/siteData/originSource.ts';
 import { startAwakeTimeout } from './awakeTimeout.ts';
@@ -478,7 +480,8 @@ async function fetchSiteMap(controller: AbortController): Promise<EdgeSiteMap | 
     } catch {
       internal = null;
     }
-    const res = await fetchWithReconnect(
+    // R-SPIKE-SERVER T14: in fixture mode the fixtures answer, so the local proof makes no Client call.
+    const res = isSpikeFixtureMode(process.env) ? fixtureClientResponse(path, apiKey, process.env) : await fetchWithReconnect(
       `${CLIENT_API_URL}${path}`,
       {
         headers: { Authorization: apiKey, ...(internal ? { [INTERNAL_METER_HEADER]: internal } : {}) },

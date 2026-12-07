@@ -22,6 +22,8 @@
 import { PREVIEW_FORWARD_HEADER } from './previewToken.ts';
 import { DEFAULT_BACKOFF_MS, fetchWithReconnect } from './fetchWithReconnect.ts';
 import { INTERNAL_METER_HEADER } from './internalTokenCore.ts';
+import { isSpikeFixtureMode } from '../spike/fixtureMode.ts';
+import { fixtureClientAnswer } from '../spike/fixtures.ts';
 
 /** Where to send the request, and what to authenticate it with. */
 export interface ClientApiConfig {
@@ -190,6 +192,16 @@ export async function doClientFetch<T>(
   init?: RequestInit,
   internalToken: string | null = null,
 ): Promise<T> {
+  // R-SPIKE-SERVER T14: in fixture mode VR_Client_API is played by the fixtures, so the local proof
+  // makes no Client call. The fixture answer refuses wherever fixture mode may not run.
+  if (isSpikeFixtureMode(process.env)) {
+    const answer = fixtureClientAnswer(path, config.apiKey, process.env);
+    if (answer.status >= 400) {
+      throw new ApiError(describeFailure(answer.status, 'fixture', null, null), answer.status, { code: null, serverMessage: null });
+    }
+    // The fixture answers carry the unwrapped `data` of the Client's envelope, as this function returns it.
+    return answer.data as T;
+  }
   const url = `${config.baseUrl}${path}`;
 
   // A GET whose pooled socket died while Amplify had the process frozen fails

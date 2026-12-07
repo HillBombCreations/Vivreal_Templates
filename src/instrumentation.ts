@@ -1,6 +1,7 @@
 import { isSentryReportingEnabled, resolveSentryEnvironment } from "@/lib/sentry/reportingGate";
 import { scrubBreadcrumbCredentials, scrubServerEvent } from "@/lib/sentry/scrubCredentials";
 import { allowOnlyHeartbeat, HEARTBEAT_FLUSH_MS, HEARTBEAT_MESSAGE, HEARTBEAT_SERVICE } from "@/lib/sentry/heartbeat";
+import { spikeFixtureRefusal } from "@/lib/spike/fixtureMode";
 
 // V7.319: the same environment gate as the browser (src/instrumentation-client.ts).
 // Without it any server with a DSN sent, labelled `production`.
@@ -15,6 +16,12 @@ const sentryEnabled = isSentryReportingEnabled({
 
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
+    // R-SPIKE-SERVER T14: fixture mode never starts on a function; the server exits naming why.
+    const fixtureRefusal = spikeFixtureRefusal(process.env);
+    if (fixtureRefusal) {
+      console.error(fixtureRefusal);
+      process.exit(1);
+    }
     const Sentry = await import("@sentry/nextjs");
     const client = Sentry.init({
       dsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
