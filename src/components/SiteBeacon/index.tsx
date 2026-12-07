@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { usePathname } from 'next/navigation';
+import { usePublicPathname } from '@/hooks/usePublicPathname';
 import { beaconEndpoint } from '@/lib/beaconEndpoint';
 import { shouldSendBeacon } from '@/lib/beaconPolicy';
 import { adVisitMarked, browserBeaconTransport, buildPageViewPayload, configureSiteEvents, type VisitStore } from '@/lib/siteEvents';
@@ -50,7 +50,7 @@ export default function SiteBeacon({
   /** `isVivrealOwnSite(currentSiteId())` from the root layout. Required, so a mount that forgets it does not compile. */
   vivrealOwnSite: boolean;
 }) {
-  const pathname = usePathname();
+  const pathname = usePublicPathname();
   const lastSent = useRef<string | null>(null);
 
   useEffect(() => {

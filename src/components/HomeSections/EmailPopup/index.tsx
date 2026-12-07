@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePublicPathname } from "@/hooks/usePublicPathname";
 import { SubscribeDialog } from "@hillbombcreations/site-renderer";
 import type { EmailPopupConfig } from "@hillbombcreations/site-renderer";
 import type { SiteData } from "@/types/SiteData";
@@ -63,7 +63,7 @@ export interface EmailPopupProps {
  */
 const EmailPopup = ({ config, siteData, vivrealOwnSite, privacyHref }: EmailPopupProps) => {
   const cfg = config ?? {};
-  const pathname = usePathname();
+  const pathname = usePublicPathname();
   const [open, setOpen] = useState(false);
 
   // ── Enabled: explicit override, else legacy implicit-on (subscribers exists).

@@ -46,7 +46,8 @@ test('the root layout mounts ContactButtons from the gated slice and feeds the J
 test('FP2-55: the contact bar bridge hands the renderer the current path', () => {
   const code = source('./ContactButtonsChrome.tsx');
   assert.match(code, /^'use client';/);
-  assert.match(code, /const pathname = usePathname\(\);/);
+  // R-SPIKE-SERVER T5: the visitor's path, through the one helper.
+  assert.match(code, /const pathname = usePublicPathname\(\);/);
   // F270 (TP-10): plus the site's base path, '' on every site but help.
   assert.match(code, /<ContactButtons siteData=\{siteData as RendererSiteData\} currentPath=\{pathname\} basePath=\{SITE_BASE_PATH\} \/>/);
 });
