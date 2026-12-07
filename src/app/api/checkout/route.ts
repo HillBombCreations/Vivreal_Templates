@@ -5,7 +5,8 @@ import { checkoutRefusal, checkoutSiteId } from "@/lib/checkoutRequest";
 import { forwardedCheckoutExtras } from "@/lib/cart/cartSettings";
 import { getEdgeSiteMap } from "@/lib/edgeSiteMap";
 
-export const runtime = "edge";
+// R-SPIKE-SERVER T13: Node, so this route reads the one spike resolver's cache (an edge route cannot).
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 interface CheckoutItem {

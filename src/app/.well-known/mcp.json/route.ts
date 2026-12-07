@@ -22,7 +22,8 @@ import { currentSiteAndKey } from '@/lib/site/currentSite';
 import { DEFAULT_BACKOFF_MS, fetchWithReconnect } from '@/lib/api/fetchWithReconnect';
 import { DEMO_ROBOTS_HEADER, DEMO_ROBOTS_VALUE, edgeRouteIsDemo } from '@/lib/seo/demoRobotsHeader';
 
-export const runtime = 'edge';
+// R-SPIKE-SERVER T13: Node, so this route reads the one spike resolver's cache (an edge route cannot).
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(): Promise<NextResponse> {

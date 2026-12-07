@@ -25,7 +25,8 @@ import { currentSiteAndKey } from '@/lib/site/currentSite';
 import { DEFAULT_BACKOFF_MS, fetchWithReconnect } from '@/lib/api/fetchWithReconnect';
 import { edgeRouteIsDemo, withDemoRobotsHeader } from '@/lib/seo/demoRobotsHeader';
 
-export const runtime = 'edge';
+// R-SPIKE-SERVER T13: Node, so this route reads the one spike resolver's cache (an edge route cannot).
+export const runtime = 'nodejs';
 // R-SPIKE-SERVER T3: dynamic, its site from the request (it was cached 3600 s for one site per app).
 export const dynamic = 'force-dynamic';
 

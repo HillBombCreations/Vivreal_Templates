@@ -48,7 +48,8 @@ import { prepareDeliveryQuoteRequest } from '@/lib/delivery/quoteRequest';
  * agent clients genuinely call it cross-origin; nothing here does, and an open
  * CORS policy on an unauthenticated endpoint is surface for no gain.
  */
-export const runtime = 'edge';
+// R-SPIKE-SERVER T13: Node, so this route reads the one spike resolver's cache (an edge route cannot).
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
