@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "next dev --turbopack",
     "dev:linked": "node ../vivreal-site-renderer/scripts/dev-sync.js && next dev --turbopack",
-    "prebuild": "node checks/assert-no-renderer-overlay.mjs",
+    "prebuild": "node --experimental-strip-types checks/assert-spike-server-build.mjs && node checks/assert-no-renderer-overlay.mjs",
     "build": "node scripts/build-with-snapshot.mjs",
     "start": "next start",
     "lint": "eslint",

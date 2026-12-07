@@ -9,6 +9,12 @@ import { scriptPolicyHeaders, scriptPolicyMode } from "./src/lib/scriptPolicy.ts
 import { baseSecurityHeaders, FRAME_ANCESTORS_DIRECTIVE, imageRouteHeaderRules } from "./src/lib/securityHeaders.ts";
 import { parseSiteCacheTtlSeconds } from "./src/lib/siteCacheTtl.ts";
 import { readSitePathSites, readSiteBasePath } from "./src/lib/siteBasePath.ts";
+import { assertSpikeServerBuild, spikeTargetConfig } from "./src/lib/spike/buildGuard.ts";
+
+// The spike server branch guard (R-SPIKE-SERVER T10): the first statement after the imports, so a
+// site's build of this branch fails here, naming the refusal, before any page compiles
+// (src/lib/spike/buildGuard.ts).
+const spikeTarget = spikeTargetConfig(assertSpikeServerBuild(process.env));
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/i;
 
@@ -67,6 +73,7 @@ const sitePathSites = readSitePathSites(process.env.SITE_PATH_SITES);
 
 const nextConfig: NextConfig = {
   ...(siteBasePath ? { basePath: siteBasePath } : {}),
+  ...(spikeTarget.output ? { output: spikeTarget.output } : {}),
   env: { VIVREAL_SITE_BASE_PATH: siteBasePath, VIVREAL_SITE_PATH_SITES: sitePathSites.join(",") },
   allowedDevOrigins: ['10.0.0.90'],
   transpilePackages: ['@hillbombcreations/site-renderer'],
@@ -228,6 +235,7 @@ const nextConfig: NextConfig = {
     // recognising the key name.
     turbopackFileSystemCacheForDev: false,
     turbopackFileSystemCacheForBuild: false,
+    ...(spikeTarget.isrFlushToDisk === false ? { isrFlushToDisk: false } : {}),
   },
   images: {
     // Pre-cutover migration previews carry source-domain media URLs
