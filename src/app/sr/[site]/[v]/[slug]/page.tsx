@@ -11,7 +11,7 @@ import { resolveSitePublicBase, buildOgImageUrl } from "@/lib/og/ogImage";
 import { buildRouteCanonicalMetadata } from "@/lib/seo/routeMetadata";
 import { buildPageRobotsMetadata, buildEmptyPageMetadata } from "@/lib/seo/pageIndexing";
 import { resolvePageForSlug } from "@/lib/pages/builtInPages";
-import { pageMetaText, readBusinessFacts } from "@/lib/seo/pageMetaText";
+import { pageSearchText, siteSearchFacts } from "@/lib/seo/searchText";
 import { isPageTurnedOff } from "@/lib/pages/pageEnabled";
 import { legacySubscribeCollectionId } from "@/lib/pages/subscribeCollection";
 import { getSeedOnlyPaths } from "@/lib/seo/getSeedOnlyPaths";
@@ -897,12 +897,13 @@ export async function generateMetadata({
   // `metaTitle` is the exact title (author owns the full string, so it is NOT
   // suffixed with the site name). Below the owner's words: the page format's
   // own title (item 23: the checkout pages) and a summary built from the
-  // business facts (search R4). See `src/lib/seo/pageMetaText.ts`.
-  const { title, description } = pageMetaText({
-    page: pageConfig,
+  // business facts (search R4), from the engine's one builder (release E,
+  // SEO-E). See `src/lib/seo/searchText.ts`.
+  const { title, description } = pageSearchText(
+    pageConfig,
     slug,
-    facts: readBusinessFacts(siteData?.businessInfo, siteData?.name, siteData?.siteInfo),
-  });
+    siteSearchFacts(siteData?.businessInfo, siteData?.name, siteData?.siteInfo),
+  );
 
   const origin = resolveSitePublicBase(siteData, { surface: 'deployed' });
   const ogImageUrl = buildOgImageUrl(origin, slug);

@@ -14,7 +14,7 @@ import Navbar from "@/components/Navigation/Navbar";
 import { darkRenderedHero } from "@/components/Navigation/darkRenderedHero";
 import Footer from "@/components/Footer";
 import { enterSiteRoute, type SiteRouteParams } from "@/lib/site/siteRoute";
-import { homeMetaText, readBusinessFacts } from "@/lib/seo/pageMetaText";
+import { homeSearchText, siteSearchFacts } from "@/lib/seo/searchText";
 import type { PageWithBlocks } from "@hillbombcreations/site-renderer/bindings";
 import { reportDisplayMismatches } from "@/lib/reportDisplayMismatch";
 import { homeComposeInput } from "@/lib/composition/homeShop";
@@ -143,12 +143,12 @@ export const generateMetadata = async ({ params }: { params: Promise<SiteRoutePa
   const ogImageUrl = buildOgImageUrl(origin, "home");
 
   // The owner's own title and summary win; below them, the business facts
-  // (search R4: what and where), then today's welcome line. See
-  // `src/lib/seo/pageMetaText.ts`.
-  const { title, description } = homeMetaText({
+  // (search R4: what and where), from the engine's one builder (release E,
+  // SEO-E; no welcome filler). See `src/lib/seo/searchText.ts`.
+  const { title, description } = homeSearchText(
     seo,
-    facts: readBusinessFacts(siteData?.businessInfo, siteData?.name, siteData?.siteInfo),
-  });
+    siteSearchFacts(siteData?.businessInfo, siteData?.name, siteData?.siteInfo),
+  );
 
   return {
     title,

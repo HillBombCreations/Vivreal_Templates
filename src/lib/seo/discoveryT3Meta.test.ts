@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { SiteData } from '@/types/SiteData';
 import { buildRootMetadata } from './rootMetadata.ts';
-import { homeMetaText, pageMetaText, readBusinessFacts } from './pageMetaText.ts';
+import { homeSearchText, pageSearchText, siteSearchFacts } from './searchText.ts';
 
 // Discovery batch 3.7 (verification), 3.10 items 11, 14, 16 (domains share
 // card and date, show card, summaries). Every ALLOW has its REFUSE.
@@ -43,41 +43,42 @@ test('REFUSE: a malformed code is never put in the page (address-record form, ma
 
 const BUSINESS = { contactInfo: {}, name: 'Cobalt & Crumb', address: { city: 'Knoxville', state: 'TN' } };
 
+// Release E, SEO-E: re-pointed at the engine's builder (src/lib/seo/searchText.ts) with VP-E-4a's words.
 test('ALLOW: the privacy and terms pages get NO generated summary (they rely on the title)', () => {
-  const facts = readBusinessFacts(BUSINESS, undefined);
+  const facts = siteSearchFacts(BUSINESS, undefined);
   for (const slug of ['privacy', 'terms', 'privacy-policy', 'terms-of-service']) {
-    const { title, description } = pageMetaText({ page: { name: 'Privacy', format: 'static', labels: {} }, slug, facts });
+    const { title, description } = pageSearchText({ name: 'Privacy', format: 'static', labels: {} }, slug, facts);
     assert.equal(description, undefined, slug);
     assert.equal(title, 'Privacy | Cobalt & Crumb');
   }
 });
 
 test('REFUSE: the owner’s own summary on a utility page still wins, and other pages keep their summary', () => {
-  const facts = readBusinessFacts(BUSINESS, undefined);
+  const facts = siteSearchFacts(BUSINESS, undefined);
   assert.equal(
-    pageMetaText({ page: { name: 'Privacy', format: 'static', labels: {}, seo: { metaDescription: 'How we use your details.' } }, slug: 'privacy', facts }).description,
+    pageSearchText({ name: 'Privacy', format: 'static', labels: {}, seo: { metaDescription: 'How we use your details.' } }, 'privacy', facts).description,
     'How we use your details.',
   );
   assert.equal(
-    pageMetaText({ page: { name: 'Menu', format: 'menu', labels: {} }, slug: 'menu', facts }).description,
-    'Menu at Cobalt & Crumb in Knoxville, TN.',
+    pageSearchText({ name: 'Menu', format: 'menu', labels: {} }, 'menu', facts).description,
+    'Menu: Cobalt & Crumb in Knoxville, TN.',
   );
 });
 
 test('ALLOW: with a business type set, summaries say what the business is ("a bakery in Knoxville, TN")', () => {
-  const facts = readBusinessFacts({ ...BUSINESS, businessType: 'bakery' }, undefined);
-  assert.equal(pageMetaText({ page: { name: 'Menu', format: 'menu', labels: {} }, slug: 'menu', facts }).description, 'Menu at Cobalt & Crumb, a bakery in Knoxville, TN.');
-  assert.equal(homeMetaText({ seo: undefined, facts }).description, 'Cobalt & Crumb, a bakery in Knoxville, TN.');
+  const facts = siteSearchFacts({ ...BUSINESS, businessType: 'bakery' }, undefined);
+  assert.equal(pageSearchText({ name: 'Menu', format: 'menu', labels: {} }, 'menu', facts).description, 'Menu: Cobalt & Crumb, a bakery in Knoxville, TN.');
+  assert.equal(homeSearchText(undefined, facts).description, 'Cobalt & Crumb, a bakery in Knoxville, TN.');
 });
 
-test('REFUSE (absent SE1 field, byte for byte): no business type keeps every summary exactly as before', () => {
-  const facts = readBusinessFacts(BUSINESS, undefined);
-  assert.equal(homeMetaText({ seo: undefined, facts }).description, 'Cobalt & Crumb, in Knoxville, TN.');
-  const withDesc = readBusinessFacts({ ...BUSINESS, description: 'Small batch bread.' }, undefined);
-  assert.equal(homeMetaText({ seo: undefined, facts: withDesc }).description, 'Cobalt & Crumb, in Knoxville, TN. Small batch bread.');
-  assert.equal(pageMetaText({ page: { name: 'Menu', format: 'menu', labels: {} }, slug: 'menu', facts: withDesc }).description, 'Menu at Cobalt & Crumb in Knoxville, TN. Small batch bread.');
-  const nowhere = readBusinessFacts({ contactInfo: {}, name: 'Cobalt & Crumb' }, undefined);
-  assert.equal(homeMetaText({ seo: undefined, facts: nowhere }).description, 'Welcome to Cobalt & Crumb. Discover our latest content, events, and more.');
+test('REFUSE (absent SE1 field): no business type says no kind (VP-E-4a words, no welcome filler)', () => {
+  const facts = siteSearchFacts(BUSINESS, undefined);
+  assert.equal(homeSearchText(undefined, facts).description, 'Cobalt & Crumb in Knoxville, TN.');
+  const withDesc = siteSearchFacts({ ...BUSINESS, description: 'Small batch bread.' }, undefined);
+  assert.equal(homeSearchText(undefined, withDesc).description, 'Cobalt & Crumb in Knoxville, TN. Small batch bread.');
+  assert.equal(pageSearchText({ name: 'Menu', format: 'menu', labels: {} }, 'menu', withDesc).description, 'Menu: Cobalt & Crumb in Knoxville, TN. Small batch bread.');
+  const nowhere = siteSearchFacts({ contactInfo: {}, name: 'Cobalt & Crumb' }, undefined);
+  assert.equal(homeSearchText(undefined, nowhere).description, undefined);
   assert.equal('kind' in facts, false);
 });
 
@@ -125,8 +126,8 @@ test('ALLOW: a hidden street address is never an event’s place either', () => 
 });
 
 test('ALLOW (3.6): a bakery template site with no saved type says "a bakery" in its summary; REFUSE: no industry keeps the old line', () => {
-  const bakery = readBusinessFacts(BUSINESS, undefined, { template: { industry: 'bakery' } });
-  assert.equal(homeMetaText({ seo: undefined, facts: bakery }).description, 'Cobalt & Crumb, a bakery in Knoxville, TN.');
-  const none = readBusinessFacts(BUSINESS, undefined, { template: { industry: 'taproom' } });
-  assert.equal(homeMetaText({ seo: undefined, facts: none }).description, 'Cobalt & Crumb, in Knoxville, TN.');
+  const bakery = siteSearchFacts(BUSINESS, undefined, { template: { industry: 'bakery' } });
+  assert.equal(homeSearchText(undefined, bakery).description, 'Cobalt & Crumb, a bakery in Knoxville, TN.');
+  const none = siteSearchFacts(BUSINESS, undefined, { template: { industry: 'taproom' } });
+  assert.equal(homeSearchText(undefined, none).description, 'Cobalt & Crumb in Knoxville, TN.');
 });

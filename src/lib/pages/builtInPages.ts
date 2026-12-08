@@ -27,7 +27,8 @@ import type { PageConfig } from '@/types/SiteData';
  */
 export const CHECKOUT_RESULT_PAGES = Object.freeze([
   Object.freeze({ slug: 'checkoutsuccess', format: 'checkout-success', name: 'Order confirmed' }),
-  Object.freeze({ slug: 'checkoutcancel', format: 'checkout-cancel', name: 'Checkout cancelled' }),
+  // Release E, VP-E-4a: US spelling, the same words the engine titles the page with.
+  Object.freeze({ slug: 'checkoutcancel', format: 'checkout-cancel', name: 'Checkout canceled' }),
 ]);
 
 /** Slugs this app serves on every site even with no stored page. */

@@ -85,7 +85,8 @@ test('REFUSE (F-1): no metadata module calls withoutSeedCopy directly', () => {
     '../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx',
     './detailItemMetaText.ts',
     './productItemMeta.ts',
-    './pageMetaText.ts',
+    // Release E, SEO-E: the page and home summaries left pageMetaText.ts for the engine's searchTextFor,
+    // which drops kit seed copy and disclosure-only values itself (its realWords rung).
     '../../components/JsonLd/schema.ts',
   ];
   for (const rel of modules) {

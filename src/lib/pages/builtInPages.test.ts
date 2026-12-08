@@ -46,7 +46,7 @@ test('checkoutcancel resolves to a cancel page on a site that stores none', () =
   assert.ok(resolved, 'must not fall through to notFound()');
   assert.equal(resolved.slug, 'checkoutcancel');
   assert.equal(resolved.format, 'checkout-cancel');
-  assert.equal(resolved.name, 'Checkout cancelled');
+  assert.equal(resolved.name, 'Checkout canceled'); // release E, VP-E-4a
 });
 
 test('the built-in pages are served even on a site with no pages at all', () => {
