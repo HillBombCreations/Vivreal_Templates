@@ -9,8 +9,8 @@ name: Release the shared site server
 #   release-frontdoors refuses unless every old site app has autobuild off on `stable`, fast-forwards `stable` to the
 #                      commit, and starts the marketing site's and the help centre's builds pinned to it (their build
 #                      stops over Amplify's output cap, scripts/build.mjs).
-#   (the diff)         the classified full-fleet diff of the idle slot against the live answer is run by the release
-#                      engineer, not here (P-no-long-ci: about 0.5 to 2 hours at 10 requests a second); an owner reads
+#   (the diff)         the classified full-fleet diff of the idle slot against the live answer (scripts/fleet-diff.mjs)
+#                      is run by the release engineer, not here (P-no-long-ci: about 0.5 to 2 hours at 10 requests a second); an owner reads
 #                      its sorted list, and its sha256 is the flip's input.
 #   flip / flip-back   a parameter-only update of the stack on its current template: LiveSlot moves, every other
 #                      parameter keeps its value. Rollback is the same flip back, with no build.
