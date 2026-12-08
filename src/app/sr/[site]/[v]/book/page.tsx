@@ -10,6 +10,7 @@ import { getSiteData } from "@/lib/api/siteData";
 import { assertUpstreamHealthy, isDegradedSiteData } from "@/lib/api/siteData/degraded";
 import {
   BOOK_SLUG,
+  bookFormExtras,
   bookingDays,
   decideBookPage,
   effectiveMode,
@@ -85,6 +86,8 @@ export default async function BookPage({ params, searchParams }: Props) {
   const query = (await searchParams) ?? {};
   const shopName = siteData?.businessInfo?.name || siteData?.name || "";
   const shopPhone = siteData?.businessInfo?.contactInfo?.phoneNumber?.trim() || undefined;
+  // Release E, F932 and TPL-F52: the owner's note switch and the new-client status.
+  const extras = bookFormExtras(siteData);
 
   return (
     <>
@@ -99,6 +102,9 @@ export default async function BookPage({ params, searchParams }: Props) {
           staff={staff}
           days={bookingDays(new Date(), timeZone, siteData.booking?.closedWeekdays)}
           initialServiceId={initialServiceId(query.service, services)}
+          hideNote={extras.hideNote}
+          availability={extras.availability}
+          availabilitySite={extras.availabilitySite}
         />
       </main>
       <Footer />

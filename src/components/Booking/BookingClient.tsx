@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type ComponentProps } from "react";
 import {
   BookingRequestForm,
   BookingSlotPicker,
@@ -12,6 +12,7 @@ import {
   type BookingRequestValues,
   type BookingSlot,
   type BookingSubmitResult,
+  type SiteAvailability,
 } from "@hillbombcreations/site-renderer";
 import { recordSiteGoal } from "@/lib/siteGoals";
 import { slotsForDay } from "@/lib/booking/bookingClient";
@@ -26,7 +27,13 @@ import { sitePath } from "@/lib/sitePath";
  * Online mode drops to the request form when VR_Client_API says the shop
  * takes requests, not bookings (`ONLINE_BOOKING_OFF` with `reason: request`,
  * D26), so a customer is never left with a form that cannot be sent.
+ *
+ * Release E: `hideNote` (F932, the request form only) and the new-client
+ * status `availability` with `availabilitySite` (TPL-F52, both forms), from
+ * `bookFormExtras`.
  */
+type AvailabilitySite = ComponentProps<typeof BookingRequestForm>["availabilitySite"];
+
 export default function BookingClient({
   mode: initialMode,
   shopName,
@@ -36,6 +43,9 @@ export default function BookingClient({
   staff,
   days,
   initialServiceId,
+  hideNote,
+  availability,
+  availabilitySite,
 }: {
   mode: "request" | "online";
   shopName: string;
@@ -45,6 +55,9 @@ export default function BookingClient({
   staff: BookingChoice[];
   days: BookingDay[];
   initialServiceId?: string;
+  hideNote: boolean;
+  availability: SiteAvailability | null;
+  availabilitySite: AvailabilitySite;
 }) {
   const [mode, setMode] = useState(initialMode);
   const [slots, setSlots] = useState<BookingSlot[] | null>(null);
@@ -134,6 +147,8 @@ export default function BookingClient({
         initialServiceId={initialServiceId}
         onQueryChange={onQueryChange}
         onBook={onBook}
+        availability={availability}
+        availabilitySite={availabilitySite}
       />
     );
   }
@@ -146,6 +161,9 @@ export default function BookingClient({
       days={days}
       initialServiceId={initialServiceId}
       onSubmit={onRequest}
+      hideNote={hideNote}
+      availability={availability}
+      availabilitySite={availabilitySite}
     />
   );
 }

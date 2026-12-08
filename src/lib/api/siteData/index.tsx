@@ -33,6 +33,7 @@ import { resolveSiteChrome } from './chrome';
 import { applyScheduleFeedUrl } from './scheduleFeed';
 import { readShowLowStock } from './showLowStock';
 import { readBooking } from './booking';
+import { readAvailability } from './availability';
 import { readCommerce } from './commerce';
 import { readIndexNowKey } from '@/lib/indexnow/keyFile';
 import { FALLBACK_SITE_DATA } from './fallback';
@@ -135,6 +136,8 @@ interface SiteDetailsResponse {
   indexNowKey?: unknown;
   /** Owner ideas F4 (VR_Client_API CL3): the public booking subset, top level only. */
   booking?: unknown;
+  /** Release E, TPL-F52: the new-client status, top level, as stored (CL-F52); read by `readAvailability`. */
+  availability?: unknown;
   /**
    * H177 - the shell's inline rich-text image map, key to signed media URL.
    * Present on every read from VR_Client_API v2.10.16 onward and always an
@@ -420,6 +423,9 @@ export const getSiteData = cache(async (): Promise<SiteData> => {
     // Owner ideas F4: the public booking subset, top level only, absent unless
     // booking is on. See ./booking.ts.
     ...readBooking(raw),
+    // Release E, TPL-F52: the new-client status, top level only, absent unless
+    // stored. See ./availability.ts.
+    ...readAvailability(raw),
     // H177 - the SHELL's inline rich-text image map. Read top-level only: unlike
     // the strips above there is no `values` copy to fall back to, because
     // VR_Client_API builds this map at read time by walking the payload it is

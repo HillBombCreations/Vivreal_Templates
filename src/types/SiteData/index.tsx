@@ -772,6 +772,12 @@ export interface SiteData {
      */
     booking?: import('@/lib/api/siteData/booking').SiteBookingSubset;
     /**
+     * Release E, TPL-F52: the site's new-client status (F917), from the TOP
+     * LEVEL of VR_Client_API's site details (`lib/api/siteData/availability.ts`).
+     * Absent on every site that never set one.
+     */
+    availability?: import('@hillbombcreations/site-renderer').SiteAvailability;
+    /**
      * Owner ideas 2026-10-29 (3.9, D51): the cart's words and switches,
      * `siteDetails.values.cart`, written by VR_Secure_API's `cartSettingsRule`.
      * Read ONLY through `readCartSettings` (lib/cart/cartSettings.ts), which
