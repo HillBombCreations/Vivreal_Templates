@@ -157,15 +157,20 @@ export default function SiteConsent({
 
   if (state.showBanner) {
     if (dismissed) return null;
+    // COOKIE-START-FREE-E (release E): on a phone the notice was 394 to 474 px tall and covered
+    // vivreal.io's Start Free on a first visit (measured 320x568 to 390x664). Below `sm` it docks to the
+    // bottom edge, at most 24% of the screen (Start Free ends at 73% at 320x568, the tightest
+    // measured), with the title and both buttons always shown and the copy scrolling between them.
+    // From `sm` up it is unchanged. Layout only: every word is as approved.
     return (
       <div
-        className="fixed bottom-4 left-0 right-0 z-50 flex justify-center pointer-events-none"
+        className="fixed bottom-0 sm:bottom-4 left-0 right-0 z-50 flex justify-center pointer-events-none"
         style={{ maxWidth: '100vw' }}
         role="region"
         aria-label="Cookie consent notification"
       >
         <div
-          className="relative border shadow-lg rounded-xl p-6 w-full max-w-md mx-4 pointer-events-auto flex flex-col"
+          className="relative border shadow-lg rounded-t-xl sm:rounded-xl p-3 sm:p-6 w-full sm:max-w-md sm:mx-4 max-h-[24dvh] sm:max-h-none pointer-events-auto flex flex-col"
           style={{
             background: 'var(--surface, #ffffff)',
             color: 'var(--text-primary, #111111)',
@@ -174,14 +179,14 @@ export default function SiteConsent({
         >
           <button
             type="button"
-            className="absolute cursor-pointer right-4 top-4 text-xl leading-none opacity-70 hover:opacity-100 focus:outline-none focus:ring-2"
+            className="absolute cursor-pointer right-3 top-3 sm:right-4 sm:top-4 text-xl leading-none opacity-70 hover:opacity-100 focus:outline-none focus:ring-2"
             onClick={() => setDismissed(true)}
             aria-label="Close cookie consent"
           >
             &times;
           </button>
-          <div className="mb-2">
-            <h2 className="text-lg font-semibold leading-none tracking-tight mb-1 pr-6">
+          <div className="mb-2 flex min-h-0 flex-1 flex-col">
+            <h2 className="text-base sm:text-lg font-semibold leading-none tracking-tight mb-1 pr-6 shrink-0">
               We use cookies
             </h2>
             {/*
@@ -191,12 +196,12 @@ export default function SiteConsent({
               with what the controller loads.
             */}
             {customerTags && !vivrealOwnSite ? (
-              <p data-consent-copy="renderer" className="text-sm" style={{ color: 'var(--text-primary, #111111)' }}>
+              <p data-consent-copy="renderer" className="text-sm min-h-0 overflow-y-auto" style={{ color: 'var(--text-primary, #111111)' }}>
                 {consentBannerSentences(customerTags).join(' ')}
                 {bannerPolicySentence(privacyHref, Link)}
               </p>
             ) : (
-            <p className="text-sm" style={{ color: 'var(--text-primary, #111111)' }}>
+            <p className="text-sm min-h-0 overflow-y-auto" style={{ color: 'var(--text-primary, #111111)' }}>
               We use cookies to see how people use this site and to make it better. If you
               accept, we turn on Google Analytics, which counts visits, and Microsoft Clarity,
               which shows us how people move around a page, with anything you type hidden.
@@ -209,7 +214,7 @@ export default function SiteConsent({
             </p>
             )}
           </div>
-          <div className="mt-4 flex justify-end gap-2">
+          <div className="mt-2 sm:mt-4 flex shrink-0 justify-end gap-2">
             <button
               type="button"
               onClick={onReject}

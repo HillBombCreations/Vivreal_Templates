@@ -35,7 +35,8 @@ const source = fs.readFileSync(new URL('./index.tsx', import.meta.url), 'utf8');
 
 /** The banner paragraph's visible text: tags and `{' '}` removed, whitespace collapsed. */
 function bannerParagraphText(): string {
-  const open = source.indexOf('<p className="text-sm"');
+  // COOKIE-START-FREE-E added the scroll classes (layout only); the words are this test's.
+  const open = source.indexOf('<p className="text-sm min-h-0 overflow-y-auto"');
   const close = source.indexOf('</p>', open);
   assert.ok(open > 0 && close > open, 'found the banner paragraph');
   return source
