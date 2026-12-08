@@ -21,7 +21,8 @@ import { applyDemoRobotsHeader, edgeRouteIsDemo } from '@/lib/seo/demoRobotsHead
 // (fetched fresh from VR_Client_API on every request). Without BOTH of these
 // exports, Next would statically cache the response per build — serving one
 // tenant's llms.txt to another, or serving a build-time snapshot forever.
-export const runtime = 'edge';
+// Release E (hosting design 6.3): Node, so this route reads the one site resolver's keys (an edge route cannot).
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(): Promise<NextResponse> {

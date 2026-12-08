@@ -25,7 +25,8 @@ import { currentSiteAndKey } from '@/lib/site/currentSite';
 import { DEFAULT_BACKOFF_MS, fetchWithReconnect } from '@/lib/api/fetchWithReconnect';
 import { edgeRouteIsDemo, withDemoRobotsHeader } from '@/lib/seo/demoRobotsHeader';
 
-export const runtime = 'edge';
+// Release E (hosting design 6.3): Node, so this route reads the one resolver's keys (an edge route cannot).
+export const runtime = 'nodejs';
 // Release E (hosting design 6.3): dynamic, its site from the request (it was cached 3600 s for one site per app).
 export const dynamic = 'force-dynamic';
 

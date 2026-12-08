@@ -21,7 +21,8 @@ import {
   type RequiredContactField,
 } from "@/lib/contactSubmission";
 
-export const runtime = "edge";
+// Release E (hosting design 6.3): Node, so this route reads the one site resolver's keys (an edge route cannot).
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 interface ContactPayload {
