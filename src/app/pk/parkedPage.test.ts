@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import * as copy from '../../lib/parked/copy.ts';
 
 // R-SPIKE-SERVER T9: the holding page under /pk/[host] (R-PARK 3.3). Its words are R-PARK 3.3's,
-// unchanged; it renders from the resolver for its own host and nothing else.
+// unchanged; it renders from the host map for its own host and nothing else.
 
 const PK = path.join(path.dirname(fileURLToPath(import.meta.url)), '[host]');
 const read = (name: string) => fs.readFileSync(path.join(PK, name), 'utf8');
@@ -37,12 +37,14 @@ test('REFUSE: no em or en dash in any word; Vivreal appears exactly twice in wha
   assert.equal((visible.match(/Vivreal/g) ?? []).length, 2);
 });
 
-test('the page renders from the resolver for its own host only: ISR at 30 s, nothing built ahead, 404 unless parked, no request read', () => {
+test('the page renders from the host map for its own host only: ISR at 30 s, nothing built ahead, 404 unless parked, no request read', () => {
   const page = code(read('page.tsx'));
   assert.match(page, /export const revalidate = 30;/);
   assert.match(page, /export function generateStaticParams\(\)[^\n]*\{\s*return \[\];/);
-  assert.match(page, /getSpikeResolver\(\)\.resolve\(host\)/);
-  assert.match(page, /resolution\.kind === 'parked' && resolution\.host === resolution\.canonicalHost/);
+  // Fix after part B2: the map alone. REFUSE `resolve`, whose version read (a no-store fetch) is a
+  // 500 "static to dynamic" inside this ISR render when the host is promoted under it.
+  assert.match(page, /getSpikeResolver\(\)\.parkedIdentity\(host\)/);
+  assert.doesNotMatch(page, /\.resolve\(/);
   assert.match(page, /if \(!parked\) notFound\(\);/);
   assert.match(page, /robots: \{ index: false, follow: false \}/);
   // REFUSE: no Host header, no request headers or cookies, no site context.

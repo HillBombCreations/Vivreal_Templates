@@ -3,12 +3,13 @@
  * `src/app/page.tsx` at 53ca803e: the business name as the heading, the business's accent, the
  * form, R-PARK 3.3's words unchanged.
  *
- * It renders from the resolver answer for its own host alone, never from a `Host` header. The
+ * It renders from the resolver's host map for its own host alone, never from a `Host` header. The
  * path's host is trusted only because a viewer can never reach `/pk/` (the gate answers a viewer
  * `/pk/` path 400; only the middleware's rewrite of a parked host's `GET /` arrives here), and the
- * resolver must still answer `parked` for it, else 404 (a promoted host never shows its holding
- * page). ISR with `revalidate = 30` (R-PARK 3.3's `s-maxage=30`); the resolver read is not a
- * request read, so the page stays cached.
+ * map must still hold it as parked, else 404 (a promoted host never shows its holding page). ISR
+ * with `revalidate = 30` (R-PARK 3.3's `s-maxage=30`). The read is `parkedIdentity`, the map
+ * alone, never `resolve`: for a promoted host `resolve` reads the site version with a no-store
+ * fetch, which inside this render is a 500 "static to dynamic" (part B2).
  */
 import type { CSSProperties } from 'react';
 import type { Metadata } from 'next';
@@ -30,8 +31,7 @@ interface ParkedParams {
 
 async function parkedIdentity(params: ParkedParams['params']) {
   const { host } = await params;
-  const resolution = await getSpikeResolver().resolve(host);
-  return resolution.kind === 'parked' && resolution.host === resolution.canonicalHost ? resolution : null;
+  return getSpikeResolver().parkedIdentity(host);
 }
 
 export async function generateMetadata({ params }: ParkedParams): Promise<Metadata> {

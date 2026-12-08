@@ -71,10 +71,17 @@ function createWiredResolver(): SpikeResolver {
   });
 }
 
-let resolver: SpikeResolver | null = null;
+/** The process-wide slot the one resolver lives in. */
+const RESOLVER_SLOT = Symbol.for('vivreal.spike.resolver');
 
-/** This process's resolver (module scope: its caches live as long as the instance). */
+/**
+ * This process's resolver, ONE per server process on `globalThis`, not in module scope (the
+ * `siteVersionFence.ts` pattern): Next 16 gives the middleware and each page layer its own copy of
+ * this module, so a module-scope resolver held two host maps read at different times, and for up to
+ * 60 s the middleware routed a host as parked while the `/pk/[host]` render read it as promoted
+ * (part B2's 500). Shared, the page reads the same map the middleware just routed on.
+ */
 export function getSpikeResolver(): SpikeResolver {
-  resolver ??= createWiredResolver();
-  return resolver;
+  const slot = globalThis as unknown as Record<symbol, SpikeResolver | undefined>; // a symbol-keyed slot on the process global
+  return (slot[RESOLVER_SLOT] ??= createWiredResolver());
 }

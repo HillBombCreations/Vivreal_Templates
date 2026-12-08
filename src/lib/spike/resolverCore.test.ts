@@ -112,6 +112,48 @@ test('parked: the name and accent from the map, no credentials or version read',
   assert.equal(h.counts.version, 0);
 });
 
+// Fix after part B2: the `/pk/[host]` ISR render reads `parkedIdentity`, the map alone. A promoted
+// host must answer null there with no credentials or version read: the version read is a no-store
+// fetch, a 500 "static to dynamic" inside that render.
+const PARK = 'spike-park.example.test';
+const parkedEntry = entry({ state: 'parked', siteId: null, canonicalHost: PARK, parked: { businessName: 'Made-up Bakery', accent: '#2f6f4e' } });
+const promotedEntry = entry({ canonicalHost: PARK });
+
+test('ALLOW: parkedIdentity answers a parked canonical host from the map alone, equal to its parked resolution', async () => {
+  const h = harness({ map: { v: 1, hosts: { [PARK]: parkedEntry } } });
+  const identity = await h.resolver.parkedIdentity(PARK);
+  assert.deepEqual(identity, await h.resolver.resolve(PARK));
+  assert.equal(identity?.businessName, 'Made-up Bakery');
+  assert.equal(await h.resolver.isParked(PARK), true);
+  assert.deepEqual(h.counts, { map: 1, creds: 0, version: 0 });
+});
+
+test('REFUSE: a host promoted under the page answers null with 0 credentials and 0 version reads (resolve, the control, reads both)', async () => {
+  const h = harness({ map: { v: 1, hosts: { [PARK]: parkedEntry } } });
+  assert.notEqual(await h.resolver.parkedIdentity(PARK), null);
+  h.state.map = { v: 1, hosts: { [PARK]: promotedEntry } };
+  h.advance(MAP_TTL_MS);
+  assert.equal(await h.resolver.parkedIdentity(PARK), null);
+  assert.equal(await h.resolver.isParked(PARK), false);
+  assert.deepEqual(h.counts, { map: 2, creds: 0, version: 0 });
+  // Control: the same host through `resolve` reads credentials and the version, the read the page must never make.
+  assert.equal((await h.resolver.resolve(PARK)).kind, 'site');
+  assert.deepEqual(h.counts, { map: 2, creds: 1, version: 1 });
+});
+
+test('REFUSE: parkedIdentity is null for a non-canonical, unknown or malformed host and on an unreadable map', async () => {
+  const h = harness({
+    map: { v: 1, hosts: { [PARK]: parkedEntry, 'www.spike-park.example.test': { ...parkedEntry, canonicalHost: PARK } } },
+  });
+  assert.equal(await h.resolver.parkedIdentity('www.spike-park.example.test'), null);
+  assert.equal(await h.resolver.parkedIdentity('spike-zz9.example.test'), null);
+  assert.equal(await h.resolver.parkedIdentity('bad host!'), null);
+  const none = harness();
+  none.state.mapFails = true;
+  assert.equal(await none.resolver.parkedIdentity(PARK), null);
+  assert.equal(h.counts.creds + h.counts.version + none.counts.creds + none.counts.version, 0);
+});
+
 test('test switches reach the answer on a spike host (ALLOW) and never on any other host (REFUSE)', async () => {
   const switches = { failReads: true, meterKeyOf: OTHER_SITE };
   const h = harness({

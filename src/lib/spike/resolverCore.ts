@@ -66,6 +66,8 @@ export type SpikeResolution =
   | { kind: 'unknown'; host: string }
   | { kind: 'unavailable'; host: string; reason: UnavailableReason };
 
+export type ParkedResolution = Extract<SpikeResolution, { kind: 'parked' }>;
+
 export interface SpikeResolverDeps {
   /** The host map as stored (a JSON string or the parsed value). */
   readHostMap: () => Promise<unknown>;
@@ -87,6 +89,14 @@ export interface SpikeResolver {
    * False when the map cannot be read.
    */
   isParked: (rawHost: string | null | undefined) => Promise<boolean>;
+  /**
+   * The holding page's answer for a parked canonical host, from the map alone (no credentials, no
+   * version read, so no Client call); null for any other host, a promoted one included, or when
+   * the map cannot be read. The `/pk/[host]` ISR render reads this, never `resolve`: a version read
+   * is a no-store fetch, and inside that render Next answers it 500 "Page changed from static to
+   * dynamic at runtime" (part B2, a parked host promoted while its page rendered).
+   */
+  parkedIdentity: (rawHost: string | null | undefined) => Promise<ParkedResolution | null>;
   /**
    * The test switches for a site's reads (T12). A render is per site, not per host (one ISR page
    * serves every host of the site), so the switches act only when EVERY host the map gives this
@@ -193,20 +203,25 @@ export function createSpikeResolver(deps: SpikeResolverDeps): SpikeResolver {
     return last && deps.now() - last.at < LAST_KNOWN_MS ? last.value : null;
   }
 
+  /** The parked answer for a canonical host's entry, or null when the entry is not parked. */
+  function parkedEntry(host: string, entry: HostEntry): ParkedResolution | null {
+    if (entry.state !== 'parked' || !entry.parked) return null;
+    return {
+      kind: 'parked',
+      host,
+      canonicalHost: entry.canonicalHost,
+      groupID: entry.groupID,
+      businessName: entry.parked.businessName,
+      accent: entry.parked.accent,
+      spikeHost: isSpikeHost(host),
+    };
+  }
+
   async function resolveEntry(host: string, entry: HostEntry): Promise<SpikeResolution> {
     if (host !== entry.canonicalHost) return { kind: 'redirect', host, location: `https://${entry.canonicalHost}` };
     const spikeHost = isSpikeHost(host);
-    if (entry.state === 'parked' && entry.parked) {
-      return {
-        kind: 'parked',
-        host,
-        canonicalHost: entry.canonicalHost,
-        groupID: entry.groupID,
-        businessName: entry.parked.businessName,
-        accent: entry.parked.accent,
-        spikeHost,
-      };
-    }
+    const parked = parkedEntry(host, entry);
+    if (parked) return parked;
     const siteId = entry.siteId;
     if (!siteId) return { kind: 'unavailable', host, reason: 'map-unreadable' };
     let creds: SiteCredentials | null;
@@ -251,12 +266,17 @@ export function createSpikeResolver(deps: SpikeResolverDeps): SpikeResolver {
     return current.lastKnown ? { kind: 'unavailable', host, reason: 'map-unreadable' } : { kind: 'unknown', host };
   }
 
-  async function isParked(rawHost: string | null | undefined): Promise<boolean> {
+  async function parkedIdentity(rawHost: string | null | undefined): Promise<ParkedResolution | null> {
     const host = normalizeHost(rawHost);
-    if (!host) return false;
+    if (!host) return null;
     const current = await currentMap();
     const entry = current?.map.hosts.get(host);
-    return entry?.state === 'parked' && entry.parked !== null && entry.canonicalHost === host;
+    if (!entry || entry.canonicalHost !== host) return null;
+    return parkedEntry(host, entry);
+  }
+
+  async function isParked(rawHost: string | null | undefined): Promise<boolean> {
+    return (await parkedIdentity(rawHost)) !== null;
   }
 
   async function testSwitchesFor(siteId: string): Promise<SpikeTestSwitches> {
@@ -271,7 +291,7 @@ export function createSpikeResolver(deps: SpikeResolverDeps): SpikeResolver {
     };
   }
 
-  return { resolve, credentialsFor, isParked, testSwitchesFor };
+  return { resolve, credentialsFor, isParked, parkedIdentity, testSwitchesFor };
 }
 
 /**
