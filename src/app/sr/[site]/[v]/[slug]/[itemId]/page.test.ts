@@ -168,7 +168,7 @@ test("generateMetadata's team arm scopes the roster via getPageCollectionId, lik
   assert.match(
     source,
     // Discovery batch 3.10 item 13: the roster is read whole, to resolve the readable address.
-    /if \(pageConfig\.format === "team"\) \{\s*const collectionId = getPageCollectionId\(siteData, pageConfig\.name, process\.env\.TEAMMEMBERS_ID \|\| ""\);[\s\S]{0,200}?resolveReadableSegment\(await getTeamMembers\(collectionId\), itemId\);/,
+    /if \(pageConfig\.format === "team"\) \{\s*const collectionId = getPageCollectionId\(siteData, pageConfig\.name, process\.env\.TEAMMEMBERS_ID \|\| ""\);[\s\S]{0,200}?resolveReadableSegment\(await getTeamMembers\(collectionId, storefrontCollectionsOf\(siteData\.pageConfigs\)\), itemId\);/,
     'the team metadata arm must resolve a collectionId and pass it to getTeamMembers, not call it bare',
   );
 });

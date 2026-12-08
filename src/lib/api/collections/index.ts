@@ -7,6 +7,7 @@
 import 'server-only';
 
 import { clientFetchCached, SITE_CACHE_TTL_SECONDS } from '../client';
+import type { CollectionFloor } from '../floor/storefrontCollections';
 import { collectionTags, integrationTags } from '../cacheTags';
 import { readOrDegrade } from '../degradedRead';
 import { readRichTextImageUrls } from '../richTextImageUrls';
@@ -133,10 +134,13 @@ function unwrap(raw: PaginatedResponse | Record<string, unknown>[]): {
  *
  * @param collectionId - The MongoDB _id of the collection group
  * @param opts         - Pagination, sort, search, and filter options
+ * @param read         - The floor decision, required so no caller can forget
+ *                       it: `collectionFloorFor(pages, id)` (owner decision 2)
  */
 export async function getCollectionItems(
   collectionId: string,
-  opts?: FetchOpts
+  opts: FetchOpts | undefined,
+  read: CollectionFloor
 ): Promise<FetchResult> {
   // The path comes from the one builder the build's fill pass also uses, so
   // the snapshot key and the runtime key cannot differ (../readPaths.ts).
@@ -150,7 +154,11 @@ export async function getCollectionItems(
         fallback,
         SITE_CACHE_TTL_SECONDS,
         undefined,
-        collectionTags(siteId, collectionId)
+        collectionTags(siteId, collectionId),
+        // Owner decision 2: a storefront's collection (a resale shop's list and
+        // prices) is never kept on the floor nor answered from it. The caller
+        // decides from the site's pages (../floor/storefrontRead.ts, F-TPL-5).
+        { floor: read.floor }
       )
   );
 
@@ -171,12 +179,15 @@ export async function getCollectionItems(
  * an item the page list names is an item its address resolves, however long
  * the list. See `../readAllPages.ts`.
  */
-export async function getAllCollectionItems(collectionId: string): Promise<FetchResult & { truncated: boolean }> {
+export async function getAllCollectionItems(
+  collectionId: string,
+  read: CollectionFloor
+): Promise<FetchResult & { truncated: boolean }> {
   const richTextImageUrls: Record<string, string> = {};
   let sourceCount = 0;
   let fromFloor = false;
   const all = await readAllPages<ContentItem>(async (skip, limit) => {
-    const page = await getCollectionItems(collectionId, { limit, skip });
+    const page = await getCollectionItems(collectionId, { limit, skip }, read);
     Object.assign(richTextImageUrls, page.richTextImageUrls);
     sourceCount += page.sourceCount;
     fromFloor ||= page.fromFloor;

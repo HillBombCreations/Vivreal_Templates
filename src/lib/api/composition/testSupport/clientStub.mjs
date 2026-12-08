@@ -7,7 +7,11 @@
 //   - the live read is the test's fake Client API (`configureClientStub`),
 //     handed the exact request path the real reader built. It answers the
 //     upstream envelope, or throws for a failed read, as `doClientFetch` does;
-//   - there is no floor store, as on a server with no floor bucket named.
+//   - there is no floor store, as on a server with no floor bucket named,
+//     unless the test hands one in (`configureClientStub({ floor })`): then a
+//     successful read is kept on it unless the reader opted out, as
+//     `client.ts`'s `readAndKeep` does (pinned by source in
+//     `../../floor/storefrontCollections.test.ts`).
 // `next/headers` and `next/cache` (the data cache, the preview token) are
 // what plain node cannot run, and nothing here is about them.
 import { readCachedWithFloor } from '../../floor/seam.ts';
@@ -18,26 +22,33 @@ export const SITE_CACHE_TTL_SECONDS = 60;
 
 let clientApi = null;
 let deps = null;
+let siteFloor = null;
 
 /**
  * Point the readers at a fake Client API, `(path) => envelope` (throw for a
  * failed read). Each call starts a fresh failure memo.
  *
- * @param {{ api: (path: string) => unknown }} options
+ * @param {{ api: (path: string) => unknown, floor?: import('../../floor/siteFloor.ts').SiteFloor | null }} options
  */
-export function configureClientStub({ api }) {
+export function configureClientStub({ api, floor = null }) {
   clientApi = api;
-  deps = { memo: createFailureMemo(), floor: null, now: Date.now };
+  siteFloor = floor;
+  deps = { memo: createFailureMemo(), floor, now: Date.now };
 }
 
 export async function clientFetchCached(apiPath, fallback, _revalidateSeconds, _init, _tags, opts) {
   if (!clientApi) throw new Error(`clientStub: no fake Client API configured for ${apiPath}`);
-  return readCachedWithFloor(deps, {
+  const floor = opts?.floor === false ? null : siteFloor;
+  return readCachedWithFloor({ ...deps, floor }, {
     path: apiPath,
     fallback,
     floorOptOut: opts?.floor === false,
     preview: null,
-    read: async () => clientApi(apiPath),
+    read: async () => {
+      const value = await clientApi(apiPath);
+      await floor?.keep(apiPath, value);
+      return value;
+    },
     onFailure: () => {},
     onFallback: () => {},
   });

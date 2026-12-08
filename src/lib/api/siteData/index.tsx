@@ -38,6 +38,8 @@ import { readIndexNowKey } from '@/lib/indexnow/keyFile';
 import { FALLBACK_SITE_DATA } from './fallback';
 import { refuseDegradedClaim } from './degraded';
 import { getAllCollectionItems } from '@/lib/api/collections';
+import { collectionFloor } from '@/lib/api/floor/storefrontCollections';
+import { storefrontCollectionsOf } from '@/lib/api/floor/storefrontRead';
 import { getAllProductsRead } from '@/lib/api/products';
 import { getShowsRead } from '@/lib/api/shows';
 import { getTeamMembersRead } from '@/lib/api/team';
@@ -629,6 +631,8 @@ export const getSiteMap = async (): Promise<MetadataRoute.Sitemap> => {
       'sitemap.xml',
       'the detail items for at least one page are UNKNOWN (siteDetails itself is healthy)',
     );
+  // Owner decision 2 (F-TPL-5): a storefront's collection is never floored.
+  const storefront = storefrontCollectionsOf(raw.pages);
   await Promise.all(
     (raw.pages ?? [])
       .filter((p) => p?.slug && !isPageTurnedOff(p))
@@ -642,7 +646,7 @@ export const getSiteMap = async (): Promise<MetadataRoute.Sitemap> => {
         const slug = (page.slug as string).replace(/^\/+/, '');
         const items: SitemapItem[] = [];
         const collectionItems = async (c: CollectionSource) => {
-          const { items: stored, degraded } = await getAllCollectionItems(c.collectionId);
+          const { items: stored, degraded } = await getAllCollectionItems(c.collectionId, collectionFloor(storefront, c.collectionId));
           if (degraded) unknownItems();
           // Entered as the detail route enters them (`lookupDetailItem`), so
           // scope and address read the same `_system` values it does.
@@ -662,7 +666,7 @@ export const getSiteMap = async (): Promise<MetadataRoute.Sitemap> => {
           }
         };
         if (source.kind === 'shows') {
-          const { shows, degraded } = await getShowsRead(source.collectionId);
+          const { shows, degraded } = await getShowsRead(source.collectionId, storefront);
           if (degraded) unknownItems();
           // Discovery batch 3.3: each item with its record's own last change.
           // Discovery batch 3.10 item 13: listed at its readable address, the one
@@ -670,7 +674,7 @@ export const getSiteMap = async (): Promise<MetadataRoute.Sitemap> => {
           const showSegments = readableSegments(shows);
           for (const show of shows) if (show.id) items.push({ segment: showSegments.get(show.id) ?? show.id, lastModified: show.updatedAt });
         } else if (source.kind === 'team') {
-          const { members, degraded } = await getTeamMembersRead(source.collectionId);
+          const { members, degraded } = await getTeamMembersRead(source.collectionId, storefront);
           if (degraded) unknownItems();
           const memberSegments = readableSegments(members);
           for (const member of members) if (member.id) items.push({ segment: memberSegments.get(member.id) ?? member.id, lastModified: member.updatedAt });

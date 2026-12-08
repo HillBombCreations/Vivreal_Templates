@@ -1,5 +1,6 @@
 import { getPageCollectionId, getSiteData } from '@/lib/api/siteData';
 import { getShows } from '@/lib/api/shows';
+import { storefrontCollectionsOf } from '@/lib/api/floor/storefrontRead';
 import { resolveOgItem } from '@/lib/og/ogItemSource';
 import { getPageBySlug } from '@/lib/pages';
 import { getSignedUrl } from '@/lib/api/media';
@@ -61,7 +62,7 @@ export async function GET(
   const item = pageConfig
     ? await resolveOgItem(pageConfig.format, itemId, {
         showsCollectionId: getPageCollectionId(siteData, pageConfig.name, process.env.SHOWS_ID || ''),
-        readShows: getShows,
+        readShows: (collectionId) => getShows(collectionId, storefrontCollectionsOf(siteData.pageConfigs)),
         storefrontSummary: () => resolveStorefrontItemSummary(siteData, pageConfig, itemId),
         // Plan 11.5 (T4): a post with no cover picture shows its body's first
         // picture, signed by the same read; a cover picture still wins.

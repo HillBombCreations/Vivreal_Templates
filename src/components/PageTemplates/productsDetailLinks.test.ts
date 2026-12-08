@@ -162,7 +162,8 @@ test('D-116 read: the shop is served and not turned off, and its Detail pages sw
 test('D-116 read: /shop/<id> answers at the Detail pages guard, after the page checks and before any item read', () => {
   const offGuard = ROUTE.indexOf('if (isPageTurnedOff(pageConfig)) {');
   const detailGuard = ROUTE.indexOf('if (pageConfig.detailPage?.enabled === false) return notFound();');
-  const firstItemRead = ROUTE.indexOf('getShowsRead(collectionId)');
+  // F-TPL-5: the shows read carries the site's storefront set (owner decision 2).
+  const firstItemRead = ROUTE.indexOf('getShowsRead(collectionId, ');
   const productRead = ROUTE.indexOf('const { integrationTypes } = collectBindingTargets(pageConfig);');
   assert.ok(offGuard > 0 && detailGuard > 0 && firstItemRead > 0 && productRead > 0, 'every marker is found in the route');
   assert.ok(offGuard < detailGuard, 'the page-off guard runs first');

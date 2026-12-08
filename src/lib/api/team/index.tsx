@@ -1,6 +1,7 @@
 import 'server-only';
 import type { TeamData, CMSTeamData } from '@/types/Team';
 import { clientFetchCached, SITE_CACHE_TTL_SECONDS } from '@/lib/api/client';
+import { collectionFloor } from '@/lib/api/floor/storefrontCollections';
 import { collectionTags } from '@/lib/api/cacheTags';
 import { readOrDegrade } from '@/lib/api/degradedRead';
 import { readRichTextImageUrls } from '@/lib/api/richTextImageUrls';
@@ -32,7 +33,8 @@ interface PaginatedResponse<T> {
  * not from a query string, so the cache key space is bounded by site config.
  */
 export async function getTeamMembersRead(
-  collectionId?: string
+  collectionId: string | undefined,
+  storefront: ReadonlySet<string>
 ): Promise<{ members: TeamData[]; degraded: boolean; fromFloor: boolean; richTextImageUrls: Record<string, string> }> {
   const id = collectionId || TEAMMEMBERS_ID;
   // No roster collection configured. An answer, not a silence: this page's
@@ -48,7 +50,10 @@ export async function getTeamMembersRead(
         fallback,
         SITE_CACHE_TTL_SECONDS,
         undefined,
-        collectionTags(siteId, id)
+        collectionTags(siteId, id),
+        // Owner decision 2 (F-TPL-5): a storefront's collection is never
+        // floored, whichever reader reads it (../floor/storefrontCollections.ts).
+        collectionFloor(storefront, id)
       )
   );
 
@@ -79,6 +84,6 @@ export async function getTeamMembersRead(
  * a degraded roster read made `teamMembers.find(...)` miss, and that miss was a
  * real 404 on a live member.
  */
-export async function getTeamMembers(collectionId?: string): Promise<TeamData[]> {
-  return (await getTeamMembersRead(collectionId)).members;
+export async function getTeamMembers(collectionId: string | undefined, storefront: ReadonlySet<string>): Promise<TeamData[]> {
+  return (await getTeamMembersRead(collectionId, storefront)).members;
 }

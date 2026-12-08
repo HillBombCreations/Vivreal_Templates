@@ -32,6 +32,7 @@ import { providerMissIsFinal, readsProviderProduct } from "@/lib/detail/storefro
 import { productItemMetaText } from "@/lib/seo/productItemMeta";
 import { resolveStorefrontItemSummary } from "@/lib/detail/storefrontItem";
 import { getIntegrationItems, getCollectionItems, getAllCollectionItems } from "@/lib/api/collections";
+import { collectionFloorFor, storefrontCollectionsOf } from "@/lib/api/floor/storefrontRead";
 import { renderComposedPage } from "@/lib/renderComposedPage";
 import { liveProductsOverrides } from "@/components/PageTemplates/liveProductsOverrides";
 import { parseProductQuery } from "@/lib/composition/productQuery";
@@ -404,7 +405,7 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
   // Show/event detail
   if (pageConfig.format === "shows") {
     const collectionId = getPageCollectionId(siteData, pageConfig.name, process.env.SHOWS_ID || "");
-    const { shows, degraded, fromFloor, richTextImageUrls } = await getShowsRead(collectionId);
+    const { shows, degraded, fromFloor, richTextImageUrls } = await getShowsRead(collectionId, storefrontCollectionsOf(siteData.pageConfigs));
     reads.push({ source: "shows", degraded, fromFloor });
     Object.assign(richTextImages, richTextImageUrls);
     // Discovery batch 3.10 item 13: a show answers at its readable address
@@ -489,7 +490,7 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
   // Team member detail
   if (pageConfig.format === "team") {
     const collectionId = getPageCollectionId(siteData, pageConfig.name, process.env.TEAMMEMBERS_ID || "");
-    const { members: teamMembers, degraded, fromFloor, richTextImageUrls } = await getTeamMembersRead(collectionId);
+    const { members: teamMembers, degraded, fromFloor, richTextImageUrls } = await getTeamMembersRead(collectionId, storefrontCollectionsOf(siteData.pageConfigs));
     reads.push({ source: "team", degraded, fromFloor });
     Object.assign(richTextImages, richTextImageUrls);
     // Discovery batch 3.10 item 13, as for shows above.
@@ -848,7 +849,7 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
     // §7.2 step 8 — resolve ONE context object (e.g. the location this page
     // is scoped to). Unresolvable ⇒ undefined; render without context
     // rather than 404 (a broken join must degrade, not delete a page).
-    const contextRaw = await resolveDetailContext(scopedDetailPage?.context);
+    const contextRaw = await resolveDetailContext(scopedDetailPage?.context, siteData.pageConfigs);
     // §7.2 step 9 — overlay `context.overrides` (itemField ← contextField)
     // onto a CLONE of the item. Most-specific-wins; absent context/overrides
     // ⇒ the item is returned untouched.
@@ -1049,7 +1050,7 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
     const menuItemKeyField = pageConfig.detailPage?.itemKeyField;
     if (itemsCollectionId) {
       // Every item, not the first 100 (v5 search R4).
-      const read = await getAllCollectionItems(itemsCollectionId);
+      const read = await getAllCollectionItems(itemsCollectionId, collectionFloorFor(siteData.pageConfigs, itemsCollectionId));
       const { degraded, fromFloor, richTextImageUrls } = read;
       // `_system` readable, then the binding's field map (lib/detail/detailItems).
       const items = enterDetailItems(read.items, detailFieldMap(pageConfig, itemsCollectionId));
@@ -1063,7 +1064,7 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
     }
     if (!item) {
       for (const cid of siblingCollectionIds) {
-        const read = await getAllCollectionItems(cid);
+        const read = await getAllCollectionItems(cid, collectionFloorFor(siteData.pageConfigs, cid));
         const { degraded, fromFloor, richTextImageUrls } = read;
         const items = enterDetailItems(read.items, detailFieldMap(pageConfig, cid));
         reads.push({ source: "menu-sibling", degraded, fromFloor });
@@ -1263,13 +1264,14 @@ function resolveMenuDetailCollections(pageConfig: { blocks?: unknown }): {
  */
 async function findMenuItemForMeta(
   pageConfig: SiteData['pageConfigs'][number],
-  itemId: string
+  itemId: string,
+  pages: SiteData['pageConfigs']
 ): Promise<{ title?: unknown; description?: unknown } | undefined> {
   const { itemsCollectionId, siblingCollectionIds } = resolveMenuDetailCollections(pageConfig);
   const keyField = pageConfig.detailPage?.itemKeyField;
   for (const cid of [itemsCollectionId, ...siblingCollectionIds]) {
     if (!cid) continue;
-    const read = await getAllCollectionItems(cid);
+    const read = await getAllCollectionItems(cid, collectionFloorFor(pages, cid));
     const hit = resolveItem(enterDetailItems(read.items, detailFieldMap(pageConfig, cid)), itemId, keyField);
     if (hit) return hit;
   }
@@ -1355,7 +1357,7 @@ export async function generateMetadata({ params }: Props) {
     const collectionId = getPageCollectionId(siteData, pageConfig.name, process.env.SHOWS_ID || "");
     // Discovery batch 3.10 item 13: resolved exactly as the render resolves it,
     // so the canonical names the readable address.
-    const resolvedShow = resolveReadableSegment(await getShows(collectionId), itemId);
+    const resolvedShow = resolveReadableSegment(await getShows(collectionId, storefrontCollectionsOf(siteData.pageConfigs)), itemId);
     const show = resolvedShow?.item;
     if (!show) {
       return { title: `Not found | ${siteName}` };
@@ -1392,7 +1394,7 @@ export async function generateMetadata({ params }: Props) {
   if (pageConfig.format === "team") {
     const collectionId = getPageCollectionId(siteData, pageConfig.name, process.env.TEAMMEMBERS_ID || "");
     // Discovery batch 3.10 item 13, as for shows above.
-    const resolvedMember = resolveReadableSegment(await getTeamMembers(collectionId), itemId);
+    const resolvedMember = resolveReadableSegment(await getTeamMembers(collectionId, storefrontCollectionsOf(siteData.pageConfigs)), itemId);
     const member = resolvedMember?.item;
     const memberPath = `/${slug}/${resolvedMember?.segment ?? itemId}`;
     const name = member?.name;
@@ -1499,7 +1501,7 @@ export async function generateMetadata({ params }: Props) {
     if (lookup) {
       const item = lookup.item;
       if (item) {
-        const contextRaw = await resolveDetailContext(detailPage?.context);
+        const contextRaw = await resolveDetailContext(detailPage?.context, siteData.pageConfigs);
         const effectiveItem = applyContextOverrides(item, contextRaw, detailPage?.context?.overrides);
 
         const patternData = {
@@ -1593,7 +1595,7 @@ export async function generateMetadata({ params }: Props) {
   // as the collection arm above (`detailItemMetaText`). The card image stays the
   // page's, exactly as before.
   if (pageConfig.format === "menu") {
-    const menuItem = await findMenuItemForMeta(pageConfig, itemId);
+    const menuItem = await findMenuItemForMeta(pageConfig, itemId, siteData.pageConfigs);
     const menuItemTitle = menuItemOwnTitle(menuItem);
     if (menuItem && menuItemTitle) {
       const title = itemPageTitle(pageConfig, menuItem, siteName);

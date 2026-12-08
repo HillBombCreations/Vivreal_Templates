@@ -1,6 +1,7 @@
 import 'server-only';
 import type { ShowData, CMSShowData } from '@/types/Shows';
 import { clientFetchCached, clientFetchSafe, SITE_CACHE_TTL_SECONDS } from '@/lib/api/client';
+import { collectionFloor } from '@/lib/api/floor/storefrontCollections';
 import { collectionTags } from '@/lib/api/cacheTags';
 import { readOrDegrade } from '@/lib/api/degradedRead';
 import { readRichTextImageUrls } from '@/lib/api/richTextImageUrls';
@@ -86,7 +87,8 @@ function byEventDateDesc(shows: ShowData[]): ShowData[] {
  * unbounded Data Cache entries.
  */
 export async function getShowsRead(
-  collectionId?: string
+  collectionId: string | undefined,
+  storefront: ReadonlySet<string>
 ): Promise<{ shows: ShowData[]; degraded: boolean; fromFloor: boolean; richTextImageUrls: Record<string, string> }> {
   const id = collectionId || SHOWS_ID;
   // No shows collection configured at all. That is an answer, not a silence:
@@ -103,7 +105,10 @@ export async function getShowsRead(
         fallback,
         SITE_CACHE_TTL_SECONDS,
         undefined,
-        collectionTags(siteId, id)
+        collectionTags(siteId, id),
+        // Owner decision 2 (F-TPL-5): a storefront's collection is never
+        // floored, whichever reader reads it (../floor/storefrontCollections.ts).
+        collectionFloor(storefront, id)
       )
   );
 
@@ -128,8 +133,8 @@ export async function getShowsRead(
  * by-id helpers this sentence used to point at were removed with that change:
  * the render reads `getShowsRead` directly so a degraded read stays visible.
  */
-export async function getShows(collectionId?: string): Promise<ShowData[]> {
-  return (await getShowsRead(collectionId)).shows;
+export async function getShows(collectionId: string | undefined, storefront: ReadonlySet<string>): Promise<ShowData[]> {
+  return (await getShowsRead(collectionId, storefront)).shows;
 }
 
 export async function getShowsPaginated({

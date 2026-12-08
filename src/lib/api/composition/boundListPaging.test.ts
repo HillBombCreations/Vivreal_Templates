@@ -189,7 +189,7 @@ test('REFUSE (red at d4d67593): 1,001 rows read 1,000 in ten reads, answer trunc
   // The reader's own answer says so too.
   const again = clientApi({ [ARTICLES]: 1_001 });
   configureClientStub({ api: again.api });
-  const read = await fill.readCollectionPageList(ARTICLES, getCollectionItems, () => {});
+  const read = await fill.readCollectionPageList(ARTICLES, (id: string, opts: Parameters<typeof getCollectionItems>[1]) => getCollectionItems(id, opts, { floor: true }), () => {});
   assert.equal(read.truncated, true);
   assert.equal(read.totalCount, 1_001);
   assert.equal(read.items.length, fill.PAGE_LIST_MAX_ITEMS);
@@ -199,7 +199,7 @@ test('ALLOW: a list that ends exactly at the ceiling is whole, not truncated', a
   const upstream = clientApi({ [ARTICLES]: 1_000 });
   configureClientStub({ api: upstream.api });
   const lines: string[] = [];
-  const read = await fill.readCollectionPageList(ARTICLES, getCollectionItems, (l) => lines.push(l));
+  const read = await fill.readCollectionPageList(ARTICLES, (id: string, opts: Parameters<typeof getCollectionItems>[1]) => getCollectionItems(id, opts, { floor: true }), (l) => lines.push(l));
   assert.equal(read.truncated, false);
   assert.equal(read.items.length, 1_000);
   assert.deepEqual(lines, []);

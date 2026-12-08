@@ -20,6 +20,8 @@ import { getTeamMembersRead } from '@/lib/api/team';
 import { readableSegments } from '@/lib/detail/readableSegment';
 import { applyReadableLinks, readableLinkCollections, type ReadablePage } from '@/lib/detail/readableListLinks';
 import { PAGE_LIST_LIMIT, readCollectionPageList, usesProductBridge } from '@/lib/api/floor/pageList';
+import { collectionFloor } from '@/lib/api/floor/storefrontCollections';
+import { storefrontCollectionsOf } from '@/lib/api/floor/storefrontRead';
 import { toRendererSiteData } from './rendererSiteData';
 import { SITE_BASE_PATH } from '@/lib/sitePath';
 import { isDemoSite } from '@/lib/seo/demoSafety';
@@ -107,6 +109,9 @@ export async function buildPageContext(args: BuildArgs): Promise<PageContextResu
 
   // 1. Determine the page's data needs from its bindings (+ products filter collection).
   const { collectionIds, integrationTypes } = collectBindingTargets(page);
+  // Owner decision 2 (F-TPL-5): a storefront's collection is read with the
+  // floor off on every page that reads it, from the site's own pages.
+  const storefront = storefrontCollectionsOf(siteData.pageConfigs);
   // Plan row T5 (4): the show and team lists whose links land on a readable
   // detail route (`readableListLinks.ts`). Casts: the site's page type is the
   // structural shape that module reads.
@@ -136,7 +141,12 @@ export async function buildPageContext(args: BuildArgs): Promise<PageContextResu
       // read under the same key; the build's fill pass floors every page with
       // the same reader (../floor/pageList.ts).
       collectionIds.map(async (id) => {
-        const read = await readCollectionPageList(id, getCollectionItems, (line) => console.warn(line));
+        const floor = collectionFloor(storefront, id);
+        const read = await readCollectionPageList(
+          id,
+          (cid, opts) => getCollectionItems(cid, opts, floor),
+          (line) => console.warn(line),
+        );
         return { key: id, ...read };
       }),
     ),
@@ -166,7 +176,9 @@ export async function buildPageContext(args: BuildArgs): Promise<PageContextResu
     Promise.all(
       [...readableCollections].map(async ([collectionId, kind]) => {
         const list =
-          kind === 'shows' ? (await getShowsRead(collectionId)).shows : (await getTeamMembersRead(collectionId)).members;
+          kind === 'shows'
+            ? (await getShowsRead(collectionId, storefront)).shows
+            : (await getTeamMembersRead(collectionId, storefront)).members;
         return [collectionId, readableSegments(list)] as const;
       }),
     ),
