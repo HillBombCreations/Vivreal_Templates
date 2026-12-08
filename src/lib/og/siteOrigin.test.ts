@@ -37,7 +37,7 @@ const BOTH_MODES = [{ surface: 'durable' as const }, { surface: 'deployed' as co
 
 // ───────────────────────── precedence: ONE order, BOTH modes ─────────────────
 
-test('precedence is canonicalUrl > NEXT_PUBLIC_SITE_URL > live_url > domainName, identically in both modes', () => {
+test('precedence is canonicalUrl > live_url > domainName, identically in both modes', () => {
   delete process.env.SITE_LIFECYCLE;
   const noCanonical = {
     lifecycleState: 'live' as const,
@@ -46,16 +46,12 @@ test('precedence is canonicalUrl > NEXT_PUBLIC_SITE_URL > live_url > domainName,
   };
   const full = { ...noCanonical, canonicalUrl: 'https://vivreal.io/' };
   for (const mode of BOTH_MODES) {
-    process.env.NEXT_PUBLIC_SITE_URL = 'https://env.example/';
     assert.equal(resolveSiteOrigin(full, mode), 'https://vivreal.io', `${mode.surface}: canonicalUrl wins`);
-    assert.equal(resolveSiteOrigin(noCanonical, mode), 'https://env.example', `${mode.surface}: env is level 2`);
-
-    delete process.env.NEXT_PUBLIC_SITE_URL;
-    assert.equal(resolveSiteOrigin(noCanonical, mode), 'https://next.vivreal.io', `${mode.surface}: live_url is level 3`);
+    assert.equal(resolveSiteOrigin(noCanonical, mode), 'https://next.vivreal.io', `${mode.surface}: live_url is level 2`);
     assert.equal(
       resolveSiteOrigin({ lifecycleState: 'live', domainName: 'legacy.example' }, mode),
       'https://legacy.example',
-      `${mode.surface}: domainName is level 4`,
+      `${mode.surface}: domainName is level 3`,
     );
     assert.equal(resolveSiteOrigin({}, mode), '', `${mode.surface}: nothing known ⇒ empty`);
     assert.equal(resolveSiteOrigin(null, mode), '');
@@ -126,11 +122,30 @@ test('BACKCOMPAT: a site with no lifecycleState at all still resolves its origin
   );
 });
 
-test('NEXT_PUBLIC_SITE_URL override wins over both fallbacks in both modes, trailing slash stripped', () => {
+test('REFUSE (release E): the shared server never reads NEXT_PUBLIC_SITE_URL, in both surfaces; the site answers for itself', () => {
+  // One server answers every site (hosting design 6.3), so a build or process
+  // env naming one origin would put that origin on every other site.
+  delete process.env.VIVREAL_SITE_MODE;
   process.env.NEXT_PUBLIC_SITE_URL = 'https://override.test/';
   const site = { domainName: 'wavesofgrainco.com', domainInformation: { live_url: 'https://classichousephx.vivreal.io' } };
-  assert.equal(resolveSiteOrigin(site, { surface: 'durable' }), 'https://override.test');
-  assert.equal(resolveSiteOrigin(site, { surface: 'deployed' }), 'https://override.test');
+  assert.equal(resolveSiteOrigin(site, { surface: 'durable' }), 'https://classichousephx.vivreal.io');
+  assert.equal(resolveSiteOrigin(site, { surface: 'deployed' }), 'https://classichousephx.vivreal.io');
+  assert.equal(resolveSiteOrigin({}, { surface: 'deployed' }), '', 'and a site with nothing known stays empty, never the env');
+  assert.deepEqual(resolveSiteOriginResult({}, { surface: 'durable' }).refused, [], 'nor is the env reported as a level');
+});
+
+test('ALLOW (release E): a fixed front-door build still takes its NEXT_PUBLIC_SITE_URL at level 2, trailing slash stripped', () => {
+  // The help centre (SW-B-H4) publishes under https://vivreal.io while its
+  // record's live_url names its own host.
+  process.env.VIVREAL_SITE_MODE = 'fixed';
+  process.env.NEXT_PUBLIC_SITE_URL = 'https://override.test/';
+  try {
+    const site = { domainName: 'wavesofgrainco.com', domainInformation: { live_url: 'https://classichousephx.vivreal.io' } };
+    assert.equal(resolveSiteOrigin(site, { surface: 'durable' }), 'https://override.test');
+    assert.equal(resolveSiteOrigin(site, { surface: 'deployed' }), 'https://override.test');
+  } finally {
+    delete process.env.VIVREAL_SITE_MODE;
+  }
 });
 
 test('a slash-only NEXT_PUBLIC_SITE_URL is treated as absent, in BOTH modes, falling through to live_url', () => {
@@ -449,13 +464,6 @@ test('SEO demo-safety: a demo site never resolves its origin from a populated ca
       `${mode.surface}: falls through to domainName when live_url is absent too`,
     );
   }
-  // Same gate as isDemoSite's env fallback: an in-flight demo protected by
-  // SITE_LIFECYCLE alone (doc flag not yet written) is covered too.
-  process.env.SITE_LIFECYCLE = 'demo';
-  assert.equal(
-    resolveSiteOrigin({ canonicalUrl: 'https://vivreal.io', domainName: 'legacy.example' }, { surface: 'deployed' }),
-    'https://legacy.example',
-  );
 });
 
 test('SEO demo-safety: resolveCanonicalUrl itself withholds a demo canonicalUrl, not just resolveSiteOrigin', () => {
@@ -488,9 +496,6 @@ test('SEO demo-safety: resolveCanonicalUrl itself withholds a demo canonicalUrl,
       `lifecycleState ${JSON.stringify(lifecycleState)} fails safe toward demo`,
     );
   }
-  // The env-only in-flight demo (doc flag not yet written) is gated too.
-  process.env.SITE_LIFECYCLE = 'demo';
-  assert.equal(resolveCanonicalUrl({ canonicalUrl: 'https://vivreal.io' }), '');
   // Control: an affirmatively live site still emits it, so the gate is not
   // just "always empty".
   delete process.env.SITE_LIFECYCLE;
@@ -586,7 +591,6 @@ test('C5: the SAME input in deployed mode is accepted and reports nothing — st
 
 test('C5: refusals accumulate across levels, in precedence order, so the report says how far the chain got', () => {
   delete process.env.SITE_LIFECYCLE;
-  process.env.NEXT_PUBLIC_SITE_URL = 'https://stable.denv.amplifyapp.com';
   const result = resolveSiteOriginResult(
     {
       lifecycleState: 'live',
@@ -599,7 +603,6 @@ test('C5: refusals accumulate across levels, in precedence order, so the report 
   assert.equal(result.origin, '');
   assert.deepEqual(result.refused, [
     { level: 'canonicalUrl', cause: 'malformed' },
-    { level: 'NEXT_PUBLIC_SITE_URL', cause: 'amplify-host' },
     { level: 'live_url', cause: 'malformed' },
     { level: 'domainName', cause: 'malformed' },
   ]);

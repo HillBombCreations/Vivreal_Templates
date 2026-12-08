@@ -1,13 +1,13 @@
 /**
  * The fixed site (release E, hosting design 6.3 and 6.12; plan 7.2 "Front-door site mode"): the ONE
- * module that reads `SITE_ID`, `API_KEY`, `INTERNAL_METER_KEY` and `INTERNAL_METER_GROUP_ID` from the
- * environment. Only the two front-door builds (the marketing site and the help centre, built with
+ * module that reads `SITE_ID`, `API_KEY`, `INTERNAL_METER_KEY`, `INTERNAL_METER_GROUP_ID` and
+ * `NEXT_PUBLIC_SITE_URL` from the environment. Only the two front-door builds (the marketing site and the help centre, built with
  * `VIVREAL_SITE_MODE=fixed`) serve their one site from these four values, which their apps already
  * hold and their stored build specs already copy into the running server's environment.
  *
  * In shared mode this answers null even when the variables are set: the shared server's site always
- * comes from the request, never from the process. ESLint bans the four reads everywhere else under
- * `src/` (eslint.config.mjs, "hosting boundaries").
+ * comes from the request, never from the process. ESLint bans these reads, and `SITE_LIFECYCLE`,
+ * everywhere else under `src/` (eslint.config.mjs, "hosting boundaries").
  */
 import { readInternalMeterConfig, type InternalMeterConfig } from '../api/internalTokenCore.ts';
 import { currentSiteMode, type SiteMode } from './siteMode.ts';
@@ -39,4 +39,15 @@ export function fixedSite(): FixedSite | null {
     INTERNAL_METER_KEY: process.env.INTERNAL_METER_KEY,
     INTERNAL_METER_GROUP_ID: process.env.INTERNAL_METER_GROUP_ID,
   });
+}
+
+/**
+ * A front door's published origin, `NEXT_PUBLIC_SITE_URL` (release B SW-B-H4: the help centre is
+ * published under `https://vivreal.io/help` while its record's live_url names its own host). Read as
+ * the literal `process.env.NEXT_PUBLIC_SITE_URL` so Next inlines it at build, as before. Undefined in
+ * shared mode: one process serves every site, so a process-wide origin would name one site's address
+ * on every other (hosting design 6.3).
+ */
+export function fixedPublicOrigin(): string | undefined {
+  return currentSiteMode() === 'fixed' ? process.env.NEXT_PUBLIC_SITE_URL : undefined;
 }

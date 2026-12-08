@@ -2,9 +2,11 @@
  * Hosting boundaries (release E, hosting design 6.3 and 6.6). One server serves many sites, so these
  * shapes, each correct on a one-site app, would serve one site's data or keys to another:
  *
- *  - `process.env.SITE_ID`, `API_KEY`, `INTERNAL_METER_KEY` or `INTERNAL_METER_GROUP_ID` (dot or
- *    bracket): a site's id and keys come from the request (src/lib/site/currentSite.ts). Allowed only
- *    in src/lib/hosting/fixedSite.ts, the front-door builds' one reader (design 6.3, boundary 5).
+ *  - `process.env.SITE_ID`, `API_KEY`, `INTERNAL_METER_KEY`, `INTERNAL_METER_GROUP_ID`,
+ *    `NEXT_PUBLIC_SITE_URL` or `SITE_LIFECYCLE` (dot or bracket): a site's id, keys, origin and
+ *    lifecycle come from the request and its site record (src/lib/site/currentSite.ts). Allowed only
+ *    in src/lib/hosting/fixedSite.ts, the front-door builds' one reader (design 6.3, boundary 5),
+ *    which reads no SITE_LIFECYCLE at all.
  *  - `export const revalidate` or `export const dynamic = 'force-static'` in a route outside `/sr/`
  *    (and the parked page's `/pk/`): Next caches those by PATH alone, so one site's icon, robots rules
  *    or calendar would be served to every other site (design 6.3 "Root routes are never cached by
@@ -16,7 +18,14 @@
  * Every report names the check, so a reader of the lint output knows which boundary it guards.
  */
 
-const SITE_ENV_NAMES = new Set(['SITE_ID', 'API_KEY', 'INTERNAL_METER_KEY', 'INTERNAL_METER_GROUP_ID']);
+const SITE_ENV_NAMES = new Set([
+  'SITE_ID',
+  'API_KEY',
+  'INTERNAL_METER_KEY',
+  'INTERNAL_METER_GROUP_ID',
+  'NEXT_PUBLIC_SITE_URL',
+  'SITE_LIFECYCLE',
+]);
 const FIXED_SITE_MODULE = /[\\/]src[\\/]lib[\\/]hosting[\\/]fixedSite\.ts$/;
 const PATHNAME_HOOK = /[\\/]src[\\/]hooks[\\/]usePublicPathname\.ts$/;
 const APP_ROUTE = /[\\/]src[\\/]app[\\/]/;
@@ -45,7 +54,7 @@ export default {
     schema: [],
     messages: {
       siteEnv:
-        "process.env.{{name}}: a site's id and keys come from the request (src/lib/site/currentSite.ts); only src/lib/hosting/fixedSite.ts reads them.",
+        "process.env.{{name}}: a site's id, keys, origin and lifecycle come from the request and its site record (src/lib/site/currentSite.ts); only src/lib/hosting/fixedSite.ts reads the front-door values.",
       barePathname:
         "usePathname from next/navigation: a render under a rewrite sees the internal path; read the visitor's path with usePublicPathname (src/hooks/usePublicPathname.ts).",
       pathCache:

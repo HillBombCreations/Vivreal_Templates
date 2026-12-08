@@ -11,16 +11,15 @@ import type { SiteData } from '@/types/SiteData';
  * the prospect's real URL; at cutover the site flips to `live` and becomes
  * fully indexable with its own sitemap + redirects.
  *
- * Signal precedence:
- *   1. `siteData.lifecycleState` — the site doc's flag (flips at cutover with a
- *      revalidate, no rebuild). The primary mechanism.
- *   2. `process.env.SITE_LIFECYCLE` — a build-time fallback so a demo can be
- *      protected even before the flag is written to the doc.
+ * The signal is `siteData.lifecycleState`, the site doc's flag (flips at
+ * cutover with a new site version, no rebuild). Release E (hosting design
+ * 6.3): the build-time `SITE_LIFECYCLE` fallback is gone, since one server
+ * answers every site and a process-wide env cannot speak for one of them.
  *
  * **Fail-safe defaults, and they are NOT symmetric:**
  *   - Doc field truly ABSENT (`undefined` — the key is missing from
- *     `siteDetails.values` entirely) ⇒ NOT a demo ⇒ fully indexable, falling
- *     back to the env flag. That is deliberate — every existing fleet site
+ *     `siteDetails.values` entirely) ⇒ NOT a demo ⇒ fully indexable. That is
+ *     deliberate — every existing fleet site
  *     that predates this field must never be accidentally deindexed by this
  *     gate.
  *   - Doc field PRESENT — including an explicit `null` — but not the literal
@@ -61,12 +60,10 @@ export const isDemoSite = (
   if (siteData?.degraded === true) return true;
 
   const docState = siteData?.lifecycleState;
-  if (docState === undefined) {
-    // The key is truly missing — fall back to the build-time env flag, same
-    // as before. This is the ONLY path that can return "not a demo" without
-    // an affirmative 'live', preserving the existing-fleet fail-safe default.
-    return process.env.SITE_LIFECYCLE === 'demo';
-  }
+  // The key is truly missing: the ONLY path that can return "not a demo"
+  // without an affirmative 'live', preserving the existing-fleet fail-safe
+  // default. No env is read (release E: one server, many sites).
+  if (docState === undefined) return false;
   // Present in any other form — including an explicit `null` — fails safe
   // toward demo. `null !== 'live'` is true, so this covers it without a
   // dedicated branch.

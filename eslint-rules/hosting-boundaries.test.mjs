@@ -19,6 +19,7 @@ test('ALLOW the fixed site module and other env reads; REFUSE a site env read an
     valid: [
       { code: 'const id = process.env.SITE_ID;', filename: at('src/lib/hosting/fixedSite.ts') },
       { code: 'const key = process.env.API_KEY;', filename: at('src/lib/hosting/fixedSite.ts') },
+      { code: 'const origin = process.env.NEXT_PUBLIC_SITE_URL;', filename: at('src/lib/hosting/fixedSite.ts') },
       { code: 'const api = process.env.NEXT_PUBLIC_CLIENT_API;', filename: at('src/lib/api/client.ts') },
       { code: 'const site = await currentSiteId();', filename: at('src/lib/api/client.ts') },
     ],
@@ -27,6 +28,8 @@ test('ALLOW the fixed site module and other env reads; REFUSE a site env read an
       { code: "const key = process.env['API_KEY'];", filename: at('src/app/api/contact/route.ts'), errors: [{ messageId: 'siteEnv' }] },
       { code: 'const k = process.env.INTERNAL_METER_KEY;', filename: at('src/lib/api/internalToken.ts'), errors: [{ messageId: 'siteEnv' }] },
       { code: 'const g = process.env.INTERNAL_METER_GROUP_ID;', filename: at('src/lib/hosting/fixedSiteHelper.ts'), errors: [{ messageId: 'siteEnv' }] },
+      { code: 'const origin = process.env.NEXT_PUBLIC_SITE_URL;', filename: at('src/lib/og/siteOrigin.ts'), errors: [{ messageId: 'siteEnv' }] },
+      { code: "const demo = process.env['SITE_LIFECYCLE'] === 'demo';", filename: at('src/lib/seo/demoSafety.ts'), errors: [{ messageId: 'siteEnv' }] },
     ],
   });
 });

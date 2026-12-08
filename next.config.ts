@@ -166,6 +166,10 @@ const nextConfig: NextConfig = {
   // enters the page cache that way (`bailOutOfCachingDegradedRender()` in
   // src/lib/renderGate.ts). The first visitor after each 300 s window waits
   // for one render (0.6 to 2.6 s measured locally).
+  //
+  // Release E (hosting design 6.3): one fleet constant. The shared server is one
+  // function whose one SITE_CACHE_TTL_SECONDS is the fleet's, so every site
+  // gets the same expireTime; no per-site app value is left to differ.
   expireTime: Math.min(ISR_REVALIDATE_SECONDS, parseSiteCacheTtlSeconds(process.env.SITE_CACHE_TTL_SECONDS)),
   // v5 search R4: HSTS on every response. Every fleet host (custom domains,
   // *.vivreal.io subdomains, vivreal.io) is already HTTPS-only behind a 301,
