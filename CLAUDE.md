@@ -27,18 +27,6 @@ npm test             # `tsc --noEmit` FIRST, then the node test runner over THRE
 npm run check:free-year             # NOT in `npm test`: reads the npm registry.
                                     # Runs weekly in CI. See "The free-year sentence".
 node _lockcensus.cjs <before.json>   # Lockfile diff, by entry. Run it on any lockfile change.
-node scripts/isr-build-check.mjs     # NOT in npm test (a full build, minutes). Builds against a
-                                     # fixture Client API on 127.0.0.1 and checks the route table
-                                     # and real cache headers. --gate-off checks SITE_RENDER_MODE unset.
-                                     # Run it on ANY change to [slug], [slug]/[itemId] or the layout,
-                                     # and on EVERY next bump: its F41 phase is the only real-route
-                                     # proof of the site version fence, which reads Next internals
-                                     # (lib/api/siteData/siteVersionFence.ts) and silently reads as
-                                     # before if they move.
-                                     # Its F648 T-4 phase loads held pages in a real headless
-                                     # Chromium (scripts/browser-console.mjs, no dependency): set
-                                     # CHROME_PATH if no Playwright headless shell or Chrome is
-                                     # installed; no browser is a FAIL, never a skip.
 node scripts/view-transition-motion.mjs  # NOT in npm test (starts the same headless Chromium).
                                      # D-112: measures globals.css's reduced-motion rule for the
                                      # layout's <ViewTransition>: no page cross-fade with reduced
@@ -128,7 +116,7 @@ src/
 │   └── Providers/                  # QueryClient, CSS var injection, renderer context (onSubscribe, cart)
 ├── lib/
 │   ├── api/                        # client.ts, siteData/, composition/buildPageContext, per-domain fetchers
-│   ├── og/siteOrigin.ts            # resolveSiteOrigin(siteData, {surface}): canonicalUrl → NEXT_PUBLIC_SITE_URL → live_url → domainName
+│   ├── og/siteOrigin.ts            # resolveSiteOrigin(siteData, {surface}): canonicalUrl → NEXT_PUBLIC_SITE_URL (fixed front doors only) → live_url → domainName
 │   │                               #   ONE order for both surface values; `surface` selects STRICTNESS, not order — `durable`
 │   │                               #   (JSON-LD/robots/sitemap/schedule feed) also refuses a *.amplifyapp.com host.
 │   │                               #   resolveSiteOriginResult() additionally returns WHY a candidate was refused
@@ -151,7 +139,7 @@ All data fetching goes through `src/lib/api/client.ts`:
 
 1. **`clientFetch<T>(path)`** — fetches from VR_Client_API, unwraps `{ success, data, error }` envelope
 2. **`clientFetchSafe<T>(path, fallback)`** — same but returns fallback on error
-3. **`clientFetchCached<T>(path, fallback, ttl, …, tags)`** — Next.js Data Cache read. TTL from `SITE_CACHE_TTL_SECONDS` (default 60s, safe under VR_Client_API's 300s signed-URL TTL). Tag-invalidated on Studio edits via `POST /api/revalidate` (HMAC-signed webhook from VR_Secure_API). Portal preview requests (`?vivreal_preview=<token>`, relayed by middleware) bypass the cache and quota tracking.
+3. **`clientFetchCached<T>(path, fallback, ttl, …, tags)`** — Next.js Data Cache read. TTL from `SITE_CACHE_TTL_SECONDS` (default 60s, safe under VR_Client_API's 300s signed-URL TTL). Since release E a save bumps the site version, which every content read carries (`v=`) and every cache key holds, so an edit shows on the next request; the HMAC revalidate webhook is gone. Portal preview requests (`?vivreal_preview=<token>`, relayed by middleware) bypass the cache and quota tracking.
 
 `isQuotaError()` detects 402 quota responses — the root layout renders `<QuotaExceeded />` instead of crashing.
 
@@ -232,13 +220,13 @@ VIVREAL_SCRIPT_POLICY          # Release C PRL-RA11, per app on its `stable` bra
                                #   flip tool), never a deployment. Every route also sends F608's set whatever this says:
                                #   `frame-ancestors 'self'` (enforced), `X-Content-Type-Options: nosniff`,
                                #   `Referrer-Policy: strict-origin-when-cross-origin` (src/lib/securityHeaders.ts).
-NEXT_PUBLIC_SITE_URL           # Optional per-site origin override (CloudFront rewrites Host — never derive from request).
-                               #   NOT set by the deploy pipeline: measured unset across the fleet's Amplify apps at the time
-                               #   that was written, so this level was inert in production. That is an INFRASTRUCTURE snapshot,
-                               #   not a property of this repo, and nothing here can re-check it. Confirm against the apps
-                               #   before relying on it. The persisted `siteDetails.values.canonicalUrl` outranks it either way.
+NEXT_PUBLIC_SITE_URL           # A fixed front-door build's published origin (the help centre's https://vivreal.io),
+                               #   read only in fixed mode (src/lib/hosting/fixedSite.ts). The shared server never reads it.
 SITE_CACHE_TTL_SECONDS         # Data Cache TTL (default 60; 86400 only after raising signed-URL TTL)
-REVALIDATE_WEBHOOK_SECRET      # HMAC secret for /api/revalidate webhook verification
+VIVREAL_SITE_MODE              # Build setting: unset = the shared site server; `fixed` = a front-door build (marketing,
+                               #   help) serving its one site from SITE_ID / API_KEY. Inlined at build; any other value fails it.
+VIVREAL_FLEET_CREDENTIAL_SECRET_ID # Shared server: the NAME of the fleet credential secret (the origin stack's parameter).
+VIVREAL_EDGE_SECRET_ID         # Shared server: the NAME of the edge secret the gate checks first.
 NEXT_PUBLIC_ANALYTICS_ENDPOINT # SiteBeacon collector override (default https://collect.vivreal.io/e, src/lib/beaconEndpoint.ts)
                                #   On vivreal.io and help, its origin (and NEXT_PUBLIC_DOMAINS_API's) is written into the
                                #   policy's connect-src, so an override that is not an absolute https address fails their build.
@@ -251,8 +239,8 @@ INTERNAL_METER_GROUP_ID        # The group that key was derived for. Both writte
 ```
 
 All env vars are injected by the EventHandler during Amplify deployment — they are NOT stored in this repo. A new name
-reaches the running server only if the app's STORED buildSpec greps it into `.env.production` (the `SITE_RENDER_MODE`
-trap): EventHandler's buildSpec adds the two `INTERNAL_METER_*` greps, and existing apps get them through
+reaches the running server only if the app's STORED buildSpec greps it into `.env.production` (the stored-buildSpec
+trap; release E: this applies to the two front-door apps only): EventHandler's buildSpec adds the two `INTERNAL_METER_*` greps, and existing apps get them through
 `updateSiteEnvVars` (the X-F0 one-shot), so a site mints only after that and its next build.
 
 ---
@@ -286,7 +274,7 @@ Studio-authored chrome threads through the shells:
 Pages are async Server Components that fetch data and pass it to Client Components:
 - `page.tsx` → fetches data → passes to client components
 - `Navbar.tsx` and `Footer` are also Server Components (they fetch nav data)
-- **Pages are sent complete (F323, release C).** No page route holds a page-authored `<Suspense>` box or a `loading.tsx`, so a reader that runs no scripts (a search engine, a link preview) gets every page whole, and a guard anywhere in the render sets a real status. The only box left is the layout's progress bar (`RouteProgress`, the one `useSearchParams()` caller). The shop takes its query from the route (`liveProductsOverrides(query)`, seeded by `src/lib/composition/productQuerySeed.ts`), so it needs no box and a stored page that gains a shop still renders on the server. `src/lib/pageBoundaries.test.ts` and the build check's no-script read (`scripts/isr-build-check.mjs`, measure in `scripts/no-script-read.mjs`, also the live probe) pin it.
+- **Pages are sent complete (F323, release C).** No page route holds a page-authored `<Suspense>` box or a `loading.tsx`, so a reader that runs no scripts (a search engine, a link preview) gets every page whole, and a guard anywhere in the render sets a real status. The only box left is the layout's progress bar (`RouteProgress`, the one `useSearchParams()` caller). The shop takes its query from the route (`liveProductsOverrides(query)`, seeded by `src/lib/composition/productQuerySeed.ts`), so it needs no box and a stored page that gains a shop still renders on the server. `src/lib/pageBoundaries.test.ts` and the no-script read (`scripts/no-script-read.mjs`, also the live probe) pin it.
 
 ### Metadata is Dynamic
 
@@ -382,8 +370,8 @@ cannot tell those two audiences apart, so that case is on you (see `H36`).
 - **`/book` greys closed days and names services from Client** (next release 2026-11, N3). The subset may carry `timeZone`, `closedWeekdays` (0 = Sunday, as `getUTCDay` and Client's `slotMath.js` number it; absent when the shop has no hours) and `services[].name` for a public item. `readBooking` keeps each field by field and drops a weekday that is not 0 to 6, `bookingDays` marks those days `closed`, both forms use `booking.timeZone ?? siteData.timezone`, and only a service Client did not name is looked up on the pages. Opening times themselves never reach the site.
 - **`/api/booking/*`** forward to Client through `lib/booking/bookingProxy.ts`: 4 KB cap, field allowlist, honeypot never forwarded, the visitor's address forwarded (Client rate-limits per visitor), only the stable `errorCode` back to the browser.
 - **Reserved page names**: every top-level entry in `src/app` must be in the renderer's `RESERVED_PAGE_SLUGS`; `lib/booking/bookPage.test.ts` fails otherwise. Adding a top-level route means a renderer change first.
-- **A build copy is dated at its build (F698, release D).** `npm run build` takes the instant just before `next build` and, after it, writes `routeCacheLastModified` into the `.meta` of every route the build's `prerender-manifest.json` lists at a number, in `.next/server/app` and the standalone copy where Next wrote it, `.next/standalone/<relativeAppDir>/.next/server/app` from the build's `.next/required-server-files.json` (D-78: a lockfile above the app nests it; a standalone folder with no copy there refuses, `standalone-copy-missing`) (`scripts/build-seed-dates.mjs`, plan first, write after). Next dates a build copy by that field before its file time, and Amplify gives each new instance a copy whose file times are its own start, so before this a new instance answered the build's old copy of a changed page as fresh for up to 300 s. The build logs `build seeds: dated <n> of <m> stored pages at <ISO> (<k> copies)`. The switch `VIVREAL_SEED_DATING` (build environment only): unset, empty or `on` dates, `off` skips and logs `build seeds: OFF by VIVREAL_SEED_DATING` (the per-app rollback, a branch setting plus a same-commit rebuild), anything else fails the build. A refusal (`build seeds: REFUSED <check> <route>`) fails the build. `scripts/build-seed-dates.test.mjs` pins Next's own reader (16.4.5) on a real seed; `scripts/new-instance-repro.mjs` is the red proof (W-698-1, a heavy run, not in `npm test`; since D-698T it reads `/`, a stored `/menu` and a listed item page, with controls C1, C2, C3 (the Client down: the build's content, never a 5xx), C5 (a page saved after the build served and listed) and C6, and `--seed-dating-off` is its kept mutation, RED); `scripts/isr-build-check.mjs` builds through the wrapper and checks the stamps (`--seed-dating-off` for the off pass).
-- **Inner and item pages are ISR like the home page.** `[slug]` reads `searchParams` only when `pageReadsQuery(page)` says the page can use it; `[slug]/[itemId]` lists collection items in `generateStaticParams` plus a sentinel that bails. Both rules exist so the build writes NO `dynamicRoutes` fallback (an unlisted address then renders dynamic, never 500). Pages and items added after a build stay dynamic until the next fleet build. `scripts/isr-build-check.mjs` proves it. Inner pages, then item pages, are prerendered only up to a per-site budget (`src/lib/pages/prerenderBudget.ts`, priced from the site record's size), so a site with a large record keeps some or all of them dynamic and `no-store`; `scripts/build-size-guard.mjs` fails the build at 30 MiB of prerender and snapshot output, before Amplify's output cap (2026-10-30, #223).
+- **A build copy is dated at its build (F698, release D).** `npm run build` takes the instant just before `next build` and, after it, writes `routeCacheLastModified` into the `.meta` of every route the build's `prerender-manifest.json` lists at a number, in `.next/server/app` and the standalone copy where Next wrote it, `.next/standalone/<relativeAppDir>/.next/server/app` from the build's `.next/required-server-files.json` (D-78: a lockfile above the app nests it; a standalone folder with no copy there refuses, `standalone-copy-missing`) (`scripts/build-seed-dates.mjs`, plan first, write after). Next dates a build copy by that field before its file time, and Amplify gives each new instance a copy whose file times are its own start, so before this a new instance answered the build's old copy of a changed page as fresh for up to 300 s. The build logs `build seeds: dated <n> of <m> stored pages at <ISO> (<k> copies)`. The switch `VIVREAL_SEED_DATING` (build environment only): unset, empty or `on` dates, `off` skips and logs `build seeds: OFF by VIVREAL_SEED_DATING` (the per-app rollback, a branch setting plus a same-commit rebuild), anything else fails the build. A refusal (`build seeds: REFUSED <check> <route>`) fails the build. `scripts/build-seed-dates.test.mjs` pins Next's own reader (16.4.5) on a real seed. Release E retired its red proof (`new-instance-repro.mjs`) and the per-app build check with the per-app builds.
+- **Inner and item pages are ISR like the home page (release E).** No page is built ahead (`generateStaticParams` lists none): each renders on its first request under `/sr/<site>/<version>` and is then cached, so a page added in Studio renders at once. `[slug]` and `[slug]/[itemId]` read `searchParams` only when `pageReadsQuery(page)` and `mayReadQuery()` both allow it (`src/lib/queryReadGate.test.ts`).
 - **A prerendered page never reads the query at runtime** (`lib/queryReadGate.ts`, review B2). The query is read only in a dynamic request render or in the build's own prerender. A page cached at build that the owner later gives a storefront, search or schedule renders it UNFILTERED until the next build, never a 500. In that window it offers no control the server will not apply (F648, release D): `shopControlsHeld(pageReadsQuery(page), mayReadQuery())` is passed as `holdShopControls` to `liveProductsOverrides` (its second argument is required) and to `renderComposedPage`, so the shared shop draws no search, sort or filters and a search page no field or chips; outside the window nothing is passed and the markup is unchanged. The gate reads Next 16.4.1 internals; `queryReadGate.test.ts` fails when a Next bump moves them.
 - **No reserved name is ever in `[slug]`'s build list** (review B1): a fixed route and the build list claiming the same path made `/book` answer 500.
 - **Preview** (`lib/previewGuard.ts`): enable lands on a `vr_pv` nonce, draft-mode links keep it, and an inline backstop reloads a non-draft page once when the `vr_pv_on` marker is set. `/api/preview/disable` ends it.
