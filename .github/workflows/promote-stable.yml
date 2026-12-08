@@ -175,10 +175,21 @@ jobs:
         run: |
           set -euo pipefail
           ON=0; READ=0
-          for APP in $(aws amplify list-apps --max-items 1000 --query 'apps[].appId' --output text); do
+          # The CLI reads every page of apps (no item cap, which would stop at a count with no error), and a failed
+          # list stops the step here (an assignment, where a failure in a for list would read as no apps).
+          APPS=$(aws amplify list-apps --query 'apps[].appId' --output text)
+          ERR="$RUNNER_TEMP/get-branch.err"
+          for APP in $APPS; do
             case " $FRONTDOOR_APP_IDS " in *" $APP "*) continue ;; esac
-            AUTO=$(aws amplify get-branch --app-id "$APP" --branch-name stable --query 'branch.enableAutoBuild' --output text 2>/dev/null || echo absent)
-            [ "$AUTO" = absent ] && continue
+            # Only NotFoundException means the app has no stable branch. Any other error (a throttle, AccessDenied,
+            # the network) stops the step: an app read as absent could still build stable and go dark on the push.
+            if ! AUTO=$(aws amplify get-branch --app-id "$APP" --branch-name stable --query 'branch.enableAutoBuild' --output text 2>"$ERR"); then
+              if grep -q '(NotFoundException)' "$ERR"; then continue; fi
+              # The error's code only: its message can name the role and the account, and this repository is public.
+              CODE=$(grep -o '([A-Za-z]*Exception)' "$ERR" | head -n 1 | tr -d '()' || true)
+              echo "::error::reading app $APP's stable branch failed (${CODE:-no error code}); stable is not moved"
+              exit 1
+            fi
             READ=$((READ + 1))
             [ "$AUTO" = False ] || [ "$AUTO" = false ] || ON=$((ON + 1))
           done
@@ -239,7 +250,7 @@ jobs:
           fi
           KEEP=()
           for P in BlueArtifactKey GreenArtifactKey BlueCodeSha256 GreenCodeSha256 EdgeSecretId FleetCredentialSecretId \
-                   ParkedQueueName LimiterTableName AlarmTopicArn ServerMemorySize; do
+                   ParkedQueueName LimiterTableName AlarmTopicArn ServerMemorySize UnknownHostThreshold UnknownHostActions; do
             KEEP+=("ParameterKey=$P,UsePreviousValue=true")
           done
           aws cloudformation update-stack --stack-name "$STACK" --use-previous-template \

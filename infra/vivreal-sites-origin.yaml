@@ -68,6 +68,20 @@ Parameters:
     MinValue: 512
     MaxValue: 3008
     Description: The server function's memory in MB (S4 measured at 1,024 MB, max memory used 409 MB).
+  UnknownHostThreshold:
+    Type: Number
+    Default: 1000
+    MinValue: 1
+    Description: >-
+      Unknown-host answers in five minutes, three periods running, that the unknown-host alarm calls a spike (plan 9.3
+      row 3). Set from the 7-day read (PR-E-21) by a parameter-only update, with no template change.
+  UnknownHostActions:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      Whether the unknown-host alarm notifies. Off until the 7-day read sets its threshold; the PR-E-21 flip turns it
+      on by a parameter-only update, with no template change.
 
 Rules:
   # Both slots need an artifact key and its code hash, or neither slot has one (the first deploy: buckets only).
@@ -96,6 +110,7 @@ Rules:
 Conditions:
   ServerOn: !Not [!Equals [!Ref BlueArtifactKey, '']]
   LiveIsBlue: !Equals [!Ref LiveSlot, blue]
+  UnknownHostActionsOn: !Equals [!Ref UnknownHostActions, 'true']
 
 Resources:
   # The release workflow uploads artifact/<commit>.zip here before the slot's update. Private, encrypted.
@@ -406,7 +421,9 @@ Resources:
 
   # Plan 9.3 row 3: the gate writes {"event":"site.host.unknown"} for each unknown host's 404 (gate.ts
   # UNKNOWN_HOST_EVENT). Created with actions OFF: with the *.vivreal.io record every scanner's made-up name reaches
-  # the server, so the threshold is set from a 7-day read after the window, then the actions flip on (PR-E-21).
+  # the server, so the threshold is set from a 7-day read after the window, then the actions flip on (PR-E-21). Both
+  # are parameters (UnknownHostThreshold, UnknownHostActions), so that flip is a parameter-only update, never a
+  # second deployment of this template.
   UnknownHostMetricFilter:
     Type: AWS::Logs::MetricFilter
     Properties:
@@ -428,10 +445,10 @@ Resources:
       Period: 300
       EvaluationPeriods: 3
       DatapointsToAlarm: 3
-      Threshold: 1000
+      Threshold: !Ref UnknownHostThreshold
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
-      ActionsEnabled: false
+      ActionsEnabled: !If [UnknownHostActionsOn, true, false]
       AlarmActions: [!Ref AlarmTopicArn]
 
   # Plan 9.3 row 12 (A4): the origin's concurrency at 80% of its reserved 100. No data until traffic, and a breach

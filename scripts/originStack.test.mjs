@@ -195,8 +195,31 @@ test('alarm row 3: vivreal-sites-unknown-host-spike counts the gate\'s line, act
   assert.ok(filter.includes(`FilterPattern: '{ $.event = "${event}" }'`));
   const alarm = resources.get('UnknownHostAlarm');
   assert.equal(field(alarm, 'AlarmName'), 'vivreal-sites-unknown-host-spike');
-  assert.equal(field(alarm, 'ActionsEnabled'), 'false');
   assert.equal(field(alarm, 'TreatMissingData'), 'notBreaching');
+});
+
+// PR-E-21 (plan 9.3 row 3): the threshold and the actions are set from the 7-day read after the window, a flip.
+// Both are parameters, so the flip is a parameter-only update and never a second deployment of the template.
+test('alarm row 3 ALLOW: threshold and actions are parameters, defaults as created (1000, off), wired into the alarm', () => {
+  const threshold = parameters.get('UnknownHostThreshold');
+  assert.ok(threshold, 'UnknownHostThreshold is a parameter');
+  assert.equal(field(threshold, 'Type'), 'Number');
+  assert.equal(field(threshold, 'Default'), '1000');
+  const actions = parameters.get('UnknownHostActions');
+  assert.ok(actions, 'UnknownHostActions is a parameter');
+  assert.equal(field(actions, 'Default'), "'false'");
+  assert.equal(field(actions, 'AllowedValues'), "['true', 'false']");
+  assert.match(section(template, 'Conditions'), /^ {2}UnknownHostActionsOn: !Equals \[!Ref UnknownHostActions, 'true'\]$/m);
+  const alarm = resources.get('UnknownHostAlarm');
+  assert.equal(field(alarm, 'Threshold'), '!Ref UnknownHostThreshold');
+  assert.equal(field(alarm, 'ActionsEnabled'), '!If [UnknownHostActionsOn, true, false]');
+});
+
+test('alarm row 3 REFUSE: no literal threshold or on/off in the alarm, so turning it on needs no template change', () => {
+  const alarm = resources.get('UnknownHostAlarm');
+  assert.doesNotMatch(field(alarm, 'Threshold'), /^\d/);
+  assert.doesNotMatch(field(alarm, 'ActionsEnabled'), /^(true|false)$/);
+  assert.equal([...alarm.matchAll(/^\s+(Threshold|ActionsEnabled):/gm)].length, 2, 'each is set once');
 });
 
 test('alarm row 12 (A4): actions on, missing data notBreaching, so it cannot page at creation (L-C-27)', () => {
