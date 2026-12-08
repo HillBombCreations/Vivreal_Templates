@@ -159,7 +159,9 @@ neither here alone.
 ### Sentry: what never leaves (next release 2026-11, 3.PII)
 
 All three inits (`instrumentation.ts` nodejs and edge, `instrumentation-client.ts`) set `sendDefaultPii: false` and run
-`lib/sentry/scrubCredentials.ts` as `beforeSend`, `beforeSendTransaction` and `beforeBreadcrumb`. `sendDefaultPii:
+`lib/sentry/scrubCredentials.ts` as `beforeSend`, `beforeSendTransaction` and `beforeBreadcrumb` (the two server inits
+use `scrubServerEvent`, which also drops the request body and URL query below; the browser init `scrubCredentials`;
+all three `scrubBreadcrumbCredentials`). `sendDefaultPii:
 false` alone removes only the SDK's own IP; the hooks delete `request.cookies`, every header on the 33-name FLEET list
 (`FLEET_SECRET_HEADERS`, the same array in every repo; never add the release check's `x-vr-check-control` to it), the
 IP, and the same names as span keys in both spellings, cookies by prefix. Tracing is off (`tracesSampleRate: 0`).
