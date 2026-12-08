@@ -387,8 +387,9 @@ export async function clientFetchCached<T>(
   // render read (a build, an ISR regeneration, a revalidation), so it carries
   // the internal-meter token, minted here, per upstream call, so each call gets
   // a fresh one and nothing per-request reaches the cache key. A fresh shell
-  // read (RW-4) is the same render read and mints here too. The preview path
-  // below and every uncached `clientFetch` never mint.
+  // read (RW-4) is the same render read and mints here too, with the current
+  // site's own meter key (TPL-F416-4: an uncached `clientFetch` carries the
+  // site's server token as well). The preview path below never mints.
   const renderRead = async (readPath: string) =>
     doClientFetch<T>(api, readPath, null, init, await internalTokenFor(meter));
   const cached = unstable_cache(

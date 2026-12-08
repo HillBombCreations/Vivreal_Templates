@@ -39,7 +39,7 @@ export const dynamic = "force-dynamic";
  * That split is the point. Everything that decides WHO GETS MAILED and WHAT
  * IT SAYS is resolved server-side from a credential this app does not hold.
  * Nothing a browser can send changes a recipient or a word of the email.
- * `siteId` comes from `SITE_ID`, an Amplify build env var, not from the body.
+ * `siteId` is the request's own site, from the site context (`currentSiteAndKey`), not from the body.
  *
  * ── AND WHY THE ANSWER IS ALWAYS SHAPED THE SAME ─────────────────────
  *

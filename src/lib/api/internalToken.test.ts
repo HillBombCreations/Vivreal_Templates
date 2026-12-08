@@ -51,41 +51,55 @@ function walk(dir: string): string[] {
   });
 }
 
-test('ALLOW: clientFetchCached mints inside its data-cache closure, once', () => {
+test('ALLOW: clientFetchCached mints inside its data-cache closure, once, with the current site\'s meter', () => {
   const cached = functionBody(client, 'clientFetchCached');
   // Re-pointed for RW-4: the mint moved into `renderRead`, which the data-cache
   // closure and the fresh shell read (also a render read) both call, so there
-  // is still one minter and it is still inside clientFetchCached.
+  // is still one minter and it is still inside clientFetchCached. Release E
+  // (TPL-F416-4): the meter is the current site's, read outside the closure.
+  assert.match(cached, /const meter = await currentMeterConfig\(\);/);
   assert.match(
     cached,
-    /const renderRead = async \(readPath: string\) =>\s*doClientFetch<T>\(CLIENT_API, readPath, null, init, await internalTokenFor\(readPath, init\)\);/,
+    /const renderRead = async \(readPath: string\) =>\s*doClientFetch<T>\(api, readPath, null, init, await internalTokenFor\(meter\)\);/,
   );
-  assert.match(cached, /unstable_cache\(\s*async \(\) => renderRead\(path\),/);
-  assert.match(cached, /const fresh = \(\) => renderRead\(versionedPath\(path, new Date\(\)\.toISOString\(\)\)\);/);
+  assert.match(cached, /unstable_cache\(\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*async \(\) => renderRead\(contentReadPath\(path, version\)\),/);
   assert.equal((client.match(/internalTokenFor\(/g) ?? []).length, 1, 'one call site in client.ts');
   assert.match(client, /import \{ internalTokenFor \} from '\.\/internalToken';/);
 });
 
-test('REFUSE: the uncached clientFetch and clientFetchSafe never mint', () => {
-  for (const name of ['clientFetch', 'clientFetchSafe']) {
-    const body = functionBody(client, name);
-    assert.doesNotMatch(body, /internalTokenFor|INTERNAL_METER|x-vivreal-internal/, `${name} mints nothing`);
-  }
-  // clientFetch passes exactly four arguments, so the token slot stays null.
-  assert.match(functionBody(client, 'clientFetch'), /return doClientFetch<T>\(CLIENT_API, path, await readPreviewToken\(\), init\);/);
+test('ALLOW (TPL-F416-4): the uncached clientFetch carries the current site\'s server token; REFUSE: no process meter', () => {
+  // Release E changed release D's "uncached never mints" on purpose: every Client API call carries the
+  // site's server token, so the key ceiling counts it in its server lane (R-F416).
+  assert.match(
+    functionBody(client, 'clientFetch'),
+    /return doClientFetch<T>\(await clientApi\(\), path, await readPreviewToken\(\), withViewer, await currentServerToken\(\)\);/,
+  );
+  assert.doesNotMatch(client, /process\.env\.INTERNAL_METER|readInternalMeterConfig\(process\.env\)/, 'the meter is the site\'s, never a process value');
+  assert.doesNotMatch(functionBody(client, 'clientFetchSafe'), /internalTokenFor|INTERNAL_METER|x-vivreal-internal/, 'clientFetchSafe goes through clientFetch, never its own mint');
 });
 
 test('REFUSE: only client.ts imports the minter; no route handler, MCP, .well-known or feed file imports it or sets the header', () => {
   const files = walk(src).filter((f) => !/\.test\.(ts|tsx|mjs)$/.test(f));
   assert.ok(files.length > 100, 'positive control: the walk found the source tree');
-  const importers = files
-    .filter((f) => /from ['"][^'"]*internalToken(Core)?(\.ts)?['"]/.test(fs.readFileSync(f, 'utf8')))
-    .map((f) => path.relative(src, f).split(path.sep).join('/'))
-    .sort();
-  // P3-F1 (release D): the middleware's site map refresh is the fourth reader,
-  // through the Web Crypto core only (never the server-only minter), by design.
-  assert.deepEqual(importers, ['lib/api/client.ts', 'lib/api/clientFetchCore.ts', 'lib/api/internalToken.ts', 'lib/edgeSiteMap.ts']);
-  assert.doesNotMatch(fs.readFileSync(path.join(src, 'lib/edgeSiteMap.ts'), 'utf8'), /from ['"][^'"]*internalToken(\.ts)?['"]/, 'the edge refresh never imports the server-only minter');
+  const importersOf = (pattern: RegExp) =>
+    files
+      .filter((f) => pattern.test(fs.readFileSync(f, 'utf8')))
+      .map((f) => path.relative(src, f).split(path.sep).join('/'))
+      .sort();
+  // The server-only minter: client.ts alone.
+  assert.deepEqual(importersOf(/from ['"][^'"]*\/internalToken(\.ts)?['"]/), ['lib/api/client.ts']);
+  // The Web Crypto core: P3-F1 (release D) gave the middleware's map refresh a reader; release E's
+  // hosting modules build each site's meter from its own keys (resolver, fixed site, the upstream
+  // headers, the middleware), by design.
+  assert.deepEqual(importersOf(/from ['"][^'"]*internalTokenCore(\.ts)?['"]/), [
+    'lib/api/clientFetchCore.ts',
+    'lib/api/internalToken.ts',
+    'lib/edgeSiteMap.ts',
+    'lib/hosting/fixedSite.ts',
+    'lib/hosting/resolver.ts',
+    'lib/hosting/siteUpstream.ts',
+    'middleware.ts',
+  ]);
   for (const dir of ['app/api', 'app/mcp', 'app/.well-known', 'app/feeds']) {
     const routeFiles = walk(path.join(src, dir));
     assert.ok(routeFiles.length > 0, `positive control: ${dir} has files`);
@@ -95,21 +109,22 @@ test('REFUSE: only client.ts imports the minter; no route handler, MCP, .well-kn
   }
 });
 
-test('REFUSE: the minter is server-only and reads no NEXT_PUBLIC_ name', () => {
+test('REFUSE: the minter is server-only and reads no process value and no NEXT_PUBLIC_ name', () => {
   const minter = read('internalToken.ts');
   assert.match(minter, /^import 'server-only';/, 'first line imports server-only');
-  assert.match(minter, /readInternalMeterConfig\(process\.env\)/);
+  // Release E: the meter config is the caller's (the current site's), never read from the process here.
+  assert.doesNotMatch(minter, /process\.env/);
   for (const source of [minter, read('internalTokenCore.ts')]) {
     assert.doesNotMatch(source, /NEXT_PUBLIC_INTERNAL/);
   }
   // A minting failure never fails the read: the call is wrapped and returns null.
-  assert.match(minter, /try \{\s*return await internalTokenForRequest\(CONFIG, path, init\?\.method, Date\.now\(\)\);\s*\} catch/);
+  assert.match(minter, /try \{\s*return await serverCallToken\(config, Date\.now\(\)\);\s*\} catch/);
 });
 
 test('ALLOW (review note 1): the cached read mints with no condition on its caller, so a route that fills the cache mints', () => {
   const cached = functionBody(client, 'clientFetchCached');
-  // The only inputs to the mint are the path read and the init: nothing about which route is rendering.
-  assert.match(cached, /await internalTokenFor\(readPath, init\)/);
+  // The only input to the mint is the site's meter: nothing about which route is rendering.
+  assert.match(cached, /await internalTokenFor\(meter\)/);
   assert.doesNotMatch(cached, /internalTokenFor\([^)]*(route|caller|segment|pathname)/i);
   // Positive control that route handlers DO reach it: these routes read site data through
   // getSiteData, which reads through clientFetchCached.
