@@ -7,7 +7,9 @@
  * WHEN IT IS WRITTEN. After a successful upstream read (a data cache fill, a fresh or plain shell
  * read; a data cache hit writes nothing, `../client.ts`), for a path the floor may hold
  * (`./eligibility.ts`, the allowlist the snapshot used) and never for a read that opts out
- * (products and the filter list).
+ * (products and the filter list). At most once per key per process (`WrittenFloorKeys`): the data
+ * cache refills every minute in every instance, and the version in the key fixes the site, so a
+ * refill of a key this process already wrote costs no S3 write; a new version writes its keys once.
  *
  * WHEN IT IS READ. Only when the live read and the data cache produced nothing (`./seam.ts`), so
  * the floor never wins over a live tier and is never written into the data cache.
@@ -44,8 +46,39 @@ export interface FloorAnswerContext {
   readonly elapsedMs: number | null;
 }
 
+/**
+ * The floor keys this process has written (or is writing), bounded: past `limit` the oldest is
+ * forgotten, so the worst case is one more write of it, never unbounded memory.
+ */
+export interface WrittenFloorKeys {
+  /** True when `key` was already claimed; otherwise claims it and answers false. */
+  claim(key: string): boolean;
+  /** Gives a claim back (its write failed), so the next read of the key writes again. */
+  release(key: string): void;
+}
+
+export function createWrittenFloorKeys(limit = 10_000): WrittenFloorKeys {
+  const keys = new Set<string>();
+  return {
+    claim(key) {
+      if (keys.has(key)) return true;
+      if (keys.size >= limit) {
+        const oldest = keys.values().next();
+        if (!oldest.done) keys.delete(oldest.value);
+      }
+      keys.add(key);
+      return false;
+    },
+    release(key) {
+      keys.delete(key);
+    },
+  };
+}
+
 export interface SiteFloorDeps {
   readonly store: FloorStore;
+  /** The process-wide record of written keys (one per process, shared by every site's floor). */
+  readonly written: WrittenFloorKeys;
   readonly siteId: string;
   readonly version: string;
   readonly now: () => number;
@@ -55,7 +88,7 @@ export interface SiteFloorDeps {
 }
 
 export interface SiteFloor {
-  /** Keeps a successful read's value under `path`. Resolves, never rejects. */
+  /** Keeps a successful read's value under `path`, once per key per process. Resolves, never rejects. */
   keep(path: string, value: unknown): Promise<void>;
   /** The kept copy of `path`, a fresh marked object, or undefined. Resolves, never rejects. */
   lookup<T>(path: string): Promise<T | undefined>;
@@ -89,9 +122,12 @@ export function createSiteFloor(deps: SiteFloorDeps): SiteFloor {
     async keep(path, value) {
       const key = keyFor(path);
       if (!key || value === undefined) return;
+      // Claimed before the write, so two refills racing on one key still write it once.
+      if (deps.written.claim(key)) return;
       try {
         await store.put(key, JSON.stringify(value));
       } catch (err) {
+        deps.written.release(key);
         deps.log(JSON.stringify({ event: 'site.floor.write_failed', ...fields(path, key), error: errorName(err) }));
       }
     },

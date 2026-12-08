@@ -2,7 +2,7 @@
  * Test support for the floor: a site floor over an in-memory store, with every put, get and log
  * line counted. Not imported by app code.
  */
-import { createSiteFloor, type FloorStore, type SiteFloor } from './siteFloor.ts';
+import { createSiteFloor, createWrittenFloorKeys, type FloorStore, type SiteFloor, type WrittenFloorKeys } from './siteFloor.ts';
 
 export interface FloorHarness {
   readonly floor: SiteFloor;
@@ -22,6 +22,8 @@ export function floorHarness(opts: {
   kept?: Record<string, unknown>;
   now?: number;
   store?: Partial<FloorStore>;
+  /** The process's record of written keys; a fresh one unless a test shares one between two floors. */
+  written?: WrittenFloorKeys;
 }): FloorHarness {
   const version = opts.version ?? '1';
   const { store: override } = opts;
@@ -46,6 +48,7 @@ export function floorHarness(opts: {
   };
   const floor = createSiteFloor({
     store,
+    written: opts.written ?? createWrittenFloorKeys(),
     siteId: opts.siteId,
     version,
     now: () => opts.now ?? Date.UTC(2026, 11, 8, 2, 0, 0),

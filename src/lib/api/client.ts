@@ -29,7 +29,7 @@ async function requestViewerHeaders(): Promise<Record<string, string>> {
 import { createFailureMemo } from './failureMemo';
 import { createCaptureThrottle } from './captureThrottle';
 import { readCachedWithFloor } from './floor/seam';
-import { createSiteFloor, type SiteFloor } from './floor/siteFloor';
+import { createSiteFloor, createWrittenFloorKeys, type SiteFloor } from './floor/siteFloor';
 import { getFloorStore } from '../hosting/floorStore';
 import { parseSiteCacheTtlSeconds } from '../siteCacheTtl';
 import { siteVersionPath, versionedPath } from '../cacheInvalidation';
@@ -85,6 +85,9 @@ function reportFloorAnswer(fields: Record<string, unknown>): void {
   });
 }
 
+/** The floor keys this process has written, shared by every site's floor (B3: one S3 write per key per process). */
+const floorKeysWritten = createWrittenFloorKeys();
+
 /**
  * The floor of one site at one version (./floor/siteFloor.ts), or null when this server has no
  * floor store (no bucket named, a build, a front-door build) or the read has no site.
@@ -92,7 +95,7 @@ function reportFloorAnswer(fields: Record<string, unknown>): void {
 function siteFloorFor(siteId: string, version: string): SiteFloor | null {
   const store = getFloorStore();
   if (!store || !siteId || !version) return null;
-  return createSiteFloor({ store, siteId, version, now: Date.now, log: (line) => console.log(line), report: reportFloorAnswer });
+  return createSiteFloor({ store, written: floorKeysWritten, siteId, version, now: Date.now, log: (line) => console.log(line), report: reportFloorAnswer });
 }
 
 /**
@@ -345,9 +348,11 @@ export async function clientFetchCached<T>(
   // site's server token as well). The preview path below never mints.
   const renderRead = async (readPath: string) =>
     doClientFetch<T>(api, readPath, null, init, await internalTokenFor(meter));
-  // The floor store (design 6.3): every successful upstream read is kept on this site and
-  // version's floor under the read's floor path, inside the data cache's callback, so a data cache
-  // hit writes nothing. A read that opts out of the floor is neither kept nor floored.
+  // The floor store (design 6.3): a successful upstream read is kept on this site and version's
+  // floor under the read's floor path, inside the data cache's callback, so a data cache hit writes
+  // nothing, and a refill of a key this process already wrote writes nothing either (B3: the version
+  // fixes the content, so one write per key per process, not one per refill). A read that opts out
+  // of the floor is neither kept nor floored.
   const floor = opts?.floor === false ? null : siteFloorFor(siteId, version);
   const floorPath = opts?.floorPath ?? path;
   const readAndKeep = async (readPath: string): Promise<T> => {

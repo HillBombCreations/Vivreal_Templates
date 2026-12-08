@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { floorKey } from './siteFloor.ts';
+import { createWrittenFloorKeys, floorKey } from './siteFloor.ts';
 import { floorHarness } from './testSupport.ts';
 import { isFloorValue } from './floorValue.ts';
 import { collectionObjectsPath, integrationObjectsPath, siteDetailsPath } from '../readPaths.ts';
@@ -75,4 +75,52 @@ test('floorKey REFUSE: a bad site id, a bad version, a relative path or a key pa
   assert.equal(floorKey(SITE, '1', 'tenant/x'), null);
   assert.equal(floorKey(SITE, '1', `/${'x'.repeat(1024)}`), null);
   assert.equal(floorKey(SITE.toUpperCase(), '1', MENU), `${SITE}/1${MENU}`);
+});
+
+// B3 (review pass 1): the data cache refills each read every minute in every instance, and every refill keeps its
+// value. The version in the key fixes the site, so a key this process wrote is never written again: one S3 write
+// per key per process, as the design costed (per save), not one per refill. Each request builds its own floor, so
+// the record is the process's, shared by every floor (`../client.ts` floorKeysWritten).
+test('B3 ALLOW: the first keep of a key writes it; a new version of the site writes its key once', async () => {
+  const written = createWrittenFloorKeys();
+  const v1 = floorHarness({ siteId: SITE, version: '1', written });
+  await v1.floor.keep(MENU, VALUE);
+  assert.deepEqual(v1.puts, [`${SITE}/1${MENU}`]);
+  const v2 = floorHarness({ siteId: SITE, version: '2', written });
+  await v2.floor.keep(MENU, VALUE);
+  await v2.floor.keep(MENU, VALUE);
+  assert.deepEqual(v2.puts, [`${SITE}/2${MENU}`]);
+});
+
+test('B3 REFUSE: a refill of a key this process wrote writes nothing, from the same floor or the next request\'s', async () => {
+  const written = createWrittenFloorKeys();
+  const first = floorHarness({ siteId: SITE, written });
+  await first.floor.keep(MENU, VALUE);
+  await first.floor.keep(MENU, VALUE);
+  const next = floorHarness({ siteId: SITE, written });
+  await Promise.all([next.floor.keep(MENU, VALUE), next.floor.keep(MENU, VALUE)]);
+  assert.deepEqual(first.puts, [`${SITE}/1${MENU}`]);
+  assert.deepEqual(next.puts, []);
+});
+
+test('B3 ALLOW: a failed write is given back, so the next refill writes the key; another site\'s key is its own', async () => {
+  const written = createWrittenFloorKeys();
+  const failing = floorHarness({ siteId: SITE, written, store: { put: async () => { throw new Error('throttled'); } } });
+  await failing.floor.keep(MENU, VALUE);
+  const retry = floorHarness({ siteId: SITE, written });
+  await retry.floor.keep(MENU, VALUE);
+  assert.deepEqual(retry.puts, [`${SITE}/1${MENU}`]);
+  const other = floorHarness({ siteId: 'b2'.repeat(12), written });
+  await other.floor.keep(MENU, VALUE);
+  assert.deepEqual(other.puts, [`${'b2'.repeat(12)}/1${MENU}`]);
+});
+
+test('B3 the record is bounded: past its limit the oldest key is forgotten (one more write), never unbounded', () => {
+  const written = createWrittenFloorKeys(2);
+  assert.equal(written.claim('a'), false);
+  assert.equal(written.claim('b'), false);
+  assert.equal(written.claim('a'), true);
+  assert.equal(written.claim('c'), false);
+  assert.equal(written.claim('a'), false, 'the oldest was forgotten');
+  assert.equal(written.claim('c'), true);
 });
