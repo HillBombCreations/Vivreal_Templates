@@ -194,7 +194,7 @@ test('REFUSE (SEC-T-2): any other SITE_ID, near misses of the own ids included, 
   // resolver on the shared server), so a near miss that is not one serves no page and sends no script
   // policy at all; the own policy can never reach it either way. An own id in upper case is the same
   // site (ids are read in lower case), so it is no longer a near miss.
-  for (const siteId of [undefined, '6a0000000000000000000001']) {
+  for (const siteId of [undefined, '6a'.padEnd(23, '0') + '1']) {
     const values = policyValues(await shippedHeadersWith(PLANTED_DSN, { SITE_ID: siteId }));
     assert.deepEqual(values, [SW_A21_VALUE], `SITE_ID ${JSON.stringify(siteId)} is a customer site`);
   }

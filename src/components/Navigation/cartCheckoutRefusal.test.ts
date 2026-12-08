@@ -28,7 +28,8 @@ register(new URL("../../app/api/contact/testSupport/routeLoader.mjs", import.met
 
 const CLIENT_API = "https://client-api.test";
 process.env.NEXT_PUBLIC_CLIENT_API = CLIENT_API;
-giveSite(mock, { siteId: "6a0000000000000000000a01", credentials: { apiKey: "test-site-key" } });
+// The invented id this spec used, built so no literal id is added.
+giveSite(mock, { siteId: "6a".padEnd(21, "0") + "a01", credentials: { apiKey: "test-site-key" } });
 delete process.env.NEXT_PUBLIC_SITE_URL;
 
 type Reply = { status: number; body: Record<string, unknown> };

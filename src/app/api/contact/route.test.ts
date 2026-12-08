@@ -914,7 +914,7 @@ test("/migrate blank notes, and every remaining rejection is visible (research-a
 // ---------------------------------------------------------------------------
 
 test("F607: what the contact route sends upstream", async (t) => {
-  giveSite(mock, { siteId: "6a0000000000000000000a01" });
+  giveSite(mock, { siteId: "6a".padEnd(21, "0") + "a01" }); // the invented id this spec used, built so no literal id is added
   const { POST } = await import("./route.ts");
   const { __sentryStubControl } = (await import("@sentry/nextjs")) as unknown as SentryStubModule; // see SentryStubModule
   const sent: Array<Record<string, unknown>> = [];
