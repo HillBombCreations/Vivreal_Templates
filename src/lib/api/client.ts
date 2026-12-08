@@ -33,7 +33,7 @@ import { createSiteFloor, type SiteFloor } from './floor/siteFloor';
 import { getFloorStore } from '../hosting/floorStore';
 import { parseSiteCacheTtlSeconds } from '../siteCacheTtl';
 import { siteVersionPath, versionedPath } from '../cacheInvalidation';
-import { currentApiKey, currentSite, currentSiteId } from '../site/currentSite';
+import { currentApiKey, currentSite, currentSiteCredentials, currentSiteId } from '../site/currentSite';
 import { contentReadPath, dataCacheKey, siteReadKey } from './siteCacheKey';
 
 export { ApiError, isQuotaError };
@@ -159,10 +159,15 @@ export const SITE_CACHE_TTL_SECONDS = parseSiteCacheTtlSeconds(process.env.SITE_
  */
 async function readPreviewToken(): Promise<string | null> {
   try {
-    return await resolvePreviewToken(draftMode, cookies);
+    return await resolvePreviewToken(draftMode, cookies, currentSiteGroupID);
   } catch {
     return null;
   }
+}
+
+/** The current site's group, which a relayed preview token must name (hosting design 6.6, boundary 7). */
+async function currentSiteGroupID(): Promise<string | null> {
+  return (await currentSiteCredentials())?.groupID || null;
 }
 
 /**

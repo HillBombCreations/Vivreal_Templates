@@ -72,6 +72,8 @@ const { workUnitAsyncStorage } = await import(
 
 const TOKEN = 'Njg3OTM2YmVhZTQwZjk2MTFhMGM0NTlhOjE3NTYwMDAwMDAwMDA.'
   + '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08';
+// The group TOKEN was minted for, read here without the code under test.
+const TOKEN_GROUP = Buffer.from(TOKEN.split('.')[0], 'base64url').toString('utf8').split(':')[0];
 
 type TestWorkStore = WorkStore & {
   dynamicUsageDescription?: string;
@@ -163,7 +165,7 @@ test('CONTROL: an unconditional cookies() read DOES abort Next static generation
 
 test('the public path reads no request data, so the route stays prerenderable', async () => {
   const { store, result, error } = await underPrerender(() =>
-    resolvePreviewToken(draftMode, cookies),
+    resolvePreviewToken(draftMode, cookies, async () => TOKEN_GROUP),
   );
 
   assert.equal(error, undefined, 'the public path must not abort static generation');
@@ -181,7 +183,7 @@ test('the public path reads no request data, so the route stays prerenderable', 
 
 test('a preview render resolves the token so it can be relayed to VR_Client_API', async () => {
   const token = await underRequest(`${PREVIEW_TOKEN_COOKIE}=${TOKEN}`, true, () =>
-    resolvePreviewToken(draftMode, cookies),
+    resolvePreviewToken(draftMode, cookies, async () => TOKEN_GROUP),
   );
 
   assert.equal(
@@ -193,7 +195,7 @@ test('a preview render resolves the token so it can be relayed to VR_Client_API'
 
 test('the token cookie alone, without draft mode, is NOT a preview', async () => {
   const token = await underRequest(`${PREVIEW_TOKEN_COOKIE}=${TOKEN}`, false, () =>
-    resolvePreviewToken(draftMode, cookies),
+    resolvePreviewToken(draftMode, cookies, async () => TOKEN_GROUP),
   );
 
   assert.equal(token, null, 'a stray cookie must never bypass the cache on its own');
@@ -201,7 +203,7 @@ test('the token cookie alone, without draft mode, is NOT a preview', async () =>
 
 test('draft mode with an expired/absent token cookie degrades to a metered render', async () => {
   const token = await underRequest('other=1', true, () =>
-    resolvePreviewToken(draftMode, cookies),
+    resolvePreviewToken(draftMode, cookies, async () => TOKEN_GROUP),
   );
 
   assert.equal(token, null, 'no token means no bypass claim — never a fabricated one');
@@ -209,7 +211,7 @@ test('draft mode with an expired/absent token cookie degrades to a metered rende
 
 test('a malformed cookie value is not forwarded as a token', async () => {
   const token = await underRequest(`${PREVIEW_TOKEN_COOKIE}=not-a-token`, true, () =>
-    resolvePreviewToken(draftMode, cookies),
+    resolvePreviewToken(draftMode, cookies, async () => TOKEN_GROUP),
   );
 
   assert.equal(token, null);
@@ -308,7 +310,7 @@ const middlewareSource = fs.readFileSync(
 );
 
 test('client.ts resolves the preview token through the tested guarded read', () => {
-  assert.match(clientSource, /resolvePreviewToken\(draftMode, cookies\)/);
+  assert.match(clientSource, /resolvePreviewToken\(draftMode, cookies, currentSiteGroupID\)/);
 });
 
 test('client.ts no longer reads a preview HEADER — that was the ISR blocker', () => {
