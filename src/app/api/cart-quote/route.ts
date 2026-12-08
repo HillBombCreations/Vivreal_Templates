@@ -1,3 +1,4 @@
+import { siteUpstreamHeaders } from "@/lib/hosting/siteUpstream";
 import { NextRequest, NextResponse } from "next/server";
 import { currentSiteAndKey } from "@/lib/site/currentSite";
 import { redactSecrets } from "@/lib/log/redact";
@@ -54,7 +55,7 @@ export async function POST(request: NextRequest) {
   try {
     const res = await fetch(`${clientApiUrl}/tenant/cartQuote`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: apiKey ?? "" },
+      headers: { "Content-Type": "application/json", Authorization: apiKey ?? "", ...(await siteUpstreamHeaders(request)) },
       body: JSON.stringify({
         cartLineItems: cartLineItems.map((l) => ({ price: l.price, quantity: l.quantity })),
         ...delivery,

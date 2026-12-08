@@ -75,8 +75,8 @@ export type Resolution =
 export interface ResolverDeps {
   /** One `GET /fleet/site?host=` read. Throws on a transport failure or any status but 200 and 404. */
   readFleetSite: (host: string) => Promise<FleetRead>;
-  /** The site's version (an ISO instant, or null for none), read with that site's own key. */
-  readSiteVersion: (siteId: string, apiKey: string) => Promise<string | null>;
+  /** The site's version (an ISO instant, or null for none), read with that site's own keys. */
+  readSiteVersion: (siteId: string, credentials: SiteCredentials) => Promise<string | null>;
   now: () => number;
   /** Operational lines: host names, site ids and outcomes only, never a value. */
   log: (line: string) => void;
@@ -164,14 +164,14 @@ export function createSiteResolver(deps: ResolverDeps): SiteResolver {
     return null;
   }
 
-  async function siteVersion(siteId: string, apiKey: string): Promise<string | null> {
+  async function siteVersion(siteId: string, credentials: SiteCredentials): Promise<string | null> {
     const held = versions.get(siteId);
     if (held && deps.now() - held.at < VERSION_TTL_MS) return held.value;
     let pending = versionsInFlight.get(siteId);
     if (!pending) {
       pending = (async () => {
         try {
-          const token = versionToken(await deps.readSiteVersion(siteId, apiKey));
+          const token = versionToken(await deps.readSiteVersion(siteId, credentials));
           versions.set(siteId, { value: token, at: deps.now() });
           return token;
         } catch (err) {
@@ -209,7 +209,7 @@ export function createSiteResolver(deps: ResolverDeps): SiteResolver {
     if (!answer) return found.lastKnown ? { kind: 'unavailable', host, reason: 'resolver-unreadable' } : { kind: 'unknown', host };
     if (answer.redirectTo) return { kind: 'redirect', host, location: answer.redirectTo };
     if (answer.kind === 'parked') return parkedOf(host, answer);
-    const version = await siteVersion(answer.siteId, answer.apiKey);
+    const version = await siteVersion(answer.siteId, { groupID: answer.groupID, apiKey: answer.apiKey, internalMeterKey: answer.internalMeterKey });
     if (version === null) return { kind: 'unavailable', host, reason: 'version-unreadable' };
     return {
       kind: 'site',

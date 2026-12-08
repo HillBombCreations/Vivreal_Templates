@@ -20,7 +20,8 @@ import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-sec
 import { doClientFetch } from '../api/clientFetchCore.ts';
 import { readSiteVersion, siteVersionPath } from '../cacheInvalidation.ts';
 import { fleetAuthorization, fleetCredentialFrom } from './fleetCredential.ts';
-import { createSiteResolver, type FleetRead, type SiteResolver } from './resolverCore.ts';
+import { meterConfigFor, serverCallToken } from '../api/internalTokenCore.ts';
+import { createSiteResolver, type FleetRead, type SiteCredentials, type SiteResolver } from './resolverCore.ts';
 
 export const FLEET_CREDENTIAL_SECRET_ENV = 'VIVREAL_FLEET_CREDENTIAL_SECRET_ID';
 const FLEET_READ_TIMEOUT_MS = 3_000;
@@ -94,9 +95,10 @@ async function readFleetSite(host: string): Promise<FleetRead> {
   return { status: 'found', data };
 }
 
-/** The site's version from the Client API's version route, read with the site's own key. */
-async function readVersion(siteId: string, apiKey: string): Promise<string | null> {
-  const data = await doClientFetch<unknown>({ baseUrl: clientApiUrl(), apiKey }, siteVersionPath(siteId), null);
+/** The site's version from the Client API's version route, read with the site's own keys (TPL-F416-4: the server token too). */
+async function readVersion(siteId: string, credentials: SiteCredentials): Promise<string | null> {
+  const token = await serverCallToken(meterConfigFor(credentials), Date.now());
+  const data = await doClientFetch<unknown>({ baseUrl: clientApiUrl(), apiKey: credentials.apiKey }, siteVersionPath(siteId), null, undefined, token);
   return readSiteVersion(data, siteId);
 }
 

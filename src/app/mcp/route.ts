@@ -15,6 +15,7 @@
  * Auth header is the raw API_KEY (no "Bearer" prefix); VR_Client_Auth
  * does exact-match.
  */
+import { siteUpstreamHeaders } from '@/lib/hosting/siteUpstream';
 import { NextRequest, NextResponse } from 'next/server';
 import { currentSiteAndKey } from '@/lib/site/currentSite';
 import { mcpGetAnswer } from '@/lib/mcpBrowserGet';
@@ -68,13 +69,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   // re-serializing (preserves JSON-RPC `id` types like strings vs. numbers).
   const body = await request.text();
 
-  // Forward originating IP so the upstream per-IP rate limit can scope
-  // correctly. CloudFront / API Gateway in front of VR_Client_API reads
-  // x-forwarded-for; Vercel/Amplify edges add their own hop, so we prepend.
-  const forwardedFor =
-    request.headers.get('x-forwarded-for') ??
-    request.headers.get('x-real-ip') ??
-    '';
+  // TPL-F416-1 (release E, R-F416): the visitor's address from CloudFront-Viewer-Address only (never
+  // the visitor-written x-forwarded-for or x-real-ip), with the visitor token, so the Client API's
+  // per-visitor limit buckets the real visitor, not this shared server.
+  const upstreamHeaders = await siteUpstreamHeaders(request);
 
   try {
     const upstream = await fetch(
@@ -84,7 +82,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         headers: {
           Authorization: apiKey,
           'Content-Type': 'application/json',
-          ...(forwardedFor ? { 'x-forwarded-for': forwardedFor } : {}),
+          ...upstreamHeaders,
         },
         body,
         cache: 'no-store',

@@ -1,3 +1,4 @@
+import { siteUpstreamHeaders } from "@/lib/hosting/siteUpstream";
 import { NextRequest, NextResponse } from "next/server";
 import { currentSiteAndKey } from "@/lib/site/currentSite";
 import { redactSecrets, topLevelKeys } from "@/lib/log/redact";
@@ -124,6 +125,7 @@ export async function POST(request: NextRequest) {
       headers: {
         "Content-Type": "application/json",
         Authorization: apiKey ?? "",
+        ...(await siteUpstreamHeaders(request)),
       },
       body: JSON.stringify({
         products,

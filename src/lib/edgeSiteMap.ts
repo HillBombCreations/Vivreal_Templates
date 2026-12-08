@@ -25,7 +25,7 @@
 import type { SiteRedirect } from '@/lib/redirects';
 import type { SiteData } from '@/types/SiteData';
 import { fetchWithReconnect } from './api/fetchWithReconnect.ts';
-import { INTERNAL_METER_HEADER, internalTokenForRequest, readInternalMeterConfig } from './api/internalTokenCore.ts';
+import { INTERNAL_METER_HEADER, serverCallToken, type InternalMeterConfig } from './api/internalTokenCore.ts';
 import { toOriginSource } from './api/siteData/originSource.ts';
 import { startAwakeTimeout } from './awakeTimeout.ts';
 import { resolveSiteOrigin } from './og/siteOrigin.ts';
@@ -200,6 +200,8 @@ interface CacheEntry {
 export interface EdgeSite {
   siteId: string;
   apiKey: string;
+  /** The site's internal-meter config (its own derived key); absent or null, the read is metered as direct. */
+  meter?: InternalMeterConfig | null;
 }
 
 /**
@@ -523,7 +525,8 @@ async function fetchSiteMap(state: SiteMapState, controller: AbortController): P
     const path = `/tenant/siteDetails?siteId=${encodeURIComponent(siteId)}`;
     let internal: string | null = null;
     try {
-      internal = await internalTokenForRequest(readInternalMeterConfig(process.env), path, 'GET', Date.now());
+      // Release E: the site's own derived key (EdgeSite.meter), never a process value; TPL-F416-4's server token.
+      internal = await serverCallToken(state.site.meter ?? null, Date.now());
     } catch {
       internal = null;
     }

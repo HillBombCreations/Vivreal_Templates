@@ -133,7 +133,8 @@ export async function currentEdgeSite(): Promise<EdgeSite | null> {
   if (!site) return null;
   const creds = await credentialsForSite(site.siteId);
   if (!creds) return null;
-  return { siteId: site.siteId, apiKey: creds.apiKey };
+  const { meterConfigFor } = await import('../api/internalTokenCore.ts');
+  return { siteId: site.siteId, apiKey: creds.apiKey, meter: meterConfigFor(creds) };
 }
 
 /** Site id and API key together, for a route that sends both upstream. */

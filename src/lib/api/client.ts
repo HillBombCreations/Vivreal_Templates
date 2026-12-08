@@ -13,6 +13,18 @@ import { buildFetchFailureCapture, stripQueryString, upstreamFallbackLine } from
 import { ApiError, doClientFetch, isQuotaError, type ClientApiConfig } from './clientFetchCore';
 import { resolvePreviewToken } from './previewToken';
 import { internalTokenFor } from './internalToken';
+import { currentMeterConfig, currentServerToken } from '../hosting/siteUpstream';
+import { viewerHeaders } from '../hosting/viewerToken';
+
+/** The visitor token headers for the request in hand (a route handler's write), or none outside a request. */
+async function requestViewerHeaders(): Promise<Record<string, string>> {
+  try {
+    return viewerHeaders(await headers(), await currentMeterConfig(), Date.now());
+  } catch {
+    // No request scope (a build step): no visitor to vouch for.
+    return {};
+  }
+}
 import { createFailureMemo } from './failureMemo';
 import { createCaptureThrottle } from './captureThrottle';
 import { RECORD_DIR_ENV } from './snapshot/constants';
@@ -246,7 +258,13 @@ export async function clientFetch<T>(
   path: string,
   init?: RequestInit
 ): Promise<T> {
-  return doClientFetch<T>(await clientApi(), path, await readPreviewToken(), init);
+  // TPL-F416-4: every Client API call carries the current site's server token. TPL-F416-1: a write
+  // (a sign-up, a review) is a visitor's call, so it carries the visitor token too; a read never asks
+  // for the request headers, which would turn an ISR render dynamic.
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const viewer = method === 'GET' || method === 'HEAD' ? {} : await requestViewerHeaders();
+  const withViewer = Object.keys(viewer).length ? { ...init, headers: { ...viewer, ...(init?.headers as Record<string, string> | undefined) } } : init; // RequestInit headers here are always a plain record (every caller in this repo)
+  return doClientFetch<T>(await clientApi(), path, await readPreviewToken(), withViewer, await currentServerToken());
 }
 
 /**
@@ -256,7 +274,7 @@ export async function clientFetch<T>(
  * at most once per 5 s per instance, aborted by `signal` on its timeout.
  */
 export async function fetchSiteVersion(siteId: string, signal: AbortSignal): Promise<unknown> {
-  return doClientFetch<unknown>(await clientApi(), siteVersionPath(siteId), null, { signal });
+  return doClientFetch<unknown>(await clientApi(), siteVersionPath(siteId), null, { signal }, await currentServerToken());
 }
 
 /**
@@ -360,6 +378,7 @@ export async function clientFetchCached<T>(
   // T1: the site and its key are read here, outside the data cache's callback, which runs with no
   // request scope of its own.
   const api = await clientApi();
+  const meter = await currentMeterConfig();
   const site = await currentSite();
   const siteId = site?.siteId ?? '';
   const version = site?.version ?? '';
@@ -371,7 +390,7 @@ export async function clientFetchCached<T>(
   // read (RW-4) is the same render read and mints here too. The preview path
   // below and every uncached `clientFetch` never mint.
   const renderRead = async (readPath: string) =>
-    doClientFetch<T>(api, readPath, null, init, await internalTokenFor(readPath, init));
+    doClientFetch<T>(api, readPath, null, init, await internalTokenFor(meter));
   const cached = unstable_cache(
     // Plan 7.2: a content read carries the site version, so the Client API's own cache never answers
     // a new version with an old copy (./siteCacheKey.ts contentReadPath).

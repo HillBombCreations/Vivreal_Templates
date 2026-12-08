@@ -1,3 +1,4 @@
+import { siteUpstreamHeaders } from "@/lib/hosting/siteUpstream";
 import { NextRequest, NextResponse } from "next/server";
 import { currentSiteAndKey } from "@/lib/site/currentSite";
 import { handleBookingRoute } from "@/lib/booking/bookingProxy";
@@ -19,6 +20,7 @@ export async function POST(request: NextRequest) {
       // T1: the site and key of the host this request came in on (the one site context).
       ...(await currentSiteAndKey()),
       clientApiUrl: process.env.NEXT_PUBLIC_CLIENT_API ?? "https://client.vivreal.io",
+      upstreamHeaders: await siteUpstreamHeaders(request),
     },
     fetch,
   );

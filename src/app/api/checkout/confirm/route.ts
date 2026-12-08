@@ -1,3 +1,4 @@
+import { siteUpstreamHeaders } from "@/lib/hosting/siteUpstream";
 import { NextRequest, NextResponse } from "next/server";
 import { currentSiteAndKey } from "@/lib/site/currentSite";
 import { isOrderConfirmationId, orderCheckFromAnswer, orderCheckFromRefusal } from "../../../../lib/orderConfirmationId";
@@ -89,6 +90,7 @@ export async function POST(request: NextRequest) {
       headers: {
         "Content-Type": "application/json",
         Authorization: apiKey,
+        ...(await siteUpstreamHeaders(request)),
       },
       cache: "no-store",
       body: JSON.stringify({ sessionId, siteId }),

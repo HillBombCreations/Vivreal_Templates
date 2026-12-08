@@ -61,8 +61,8 @@ function harness(table: Record<string, FleetRead | Error>) {
       if (entry instanceof Error) throw entry;
       return entry;
     },
-    readSiteVersion: async (siteId, apiKey) => {
-      versionReads.push(`${siteId}:${apiKey}`);
+    readSiteVersion: async (siteId, credentials) => {
+      versionReads.push(`${siteId}:${credentials.apiKey}`);
       if (versionAnswer instanceof Error) throw versionAnswer;
       return versionAnswer;
     },

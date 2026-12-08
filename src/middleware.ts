@@ -26,6 +26,8 @@ import {
   isWellFormedPreviewToken,
 } from '@/lib/api/previewToken'
 import { doClientFetch } from '@/lib/api/clientFetchCore'
+import { meterConfigFor, type InternalMeterConfig } from '@/lib/api/internalTokenCore'
+import { VIEWER_HEADER } from '@/lib/hosting/viewerToken'
 import { readSiteVersion, siteVersionPath } from '@/lib/cacheInvalidation'
 import { scriptPolicyHeaders, scriptPolicyMode } from '@/lib/scriptPolicy'
 import { FRAME_ANCESTORS_DIRECTIVE } from '@/lib/securityHeaders'
@@ -71,12 +73,13 @@ const readFixedServedSite = createFixedSiteReader({
 })
 
 /** The keys of a site this request serves: the fixed site's on a front-door build, else the resolver's. */
-async function siteCredentials(siteId: string): Promise<{ apiKey: string } | null> {
+async function siteCredentials(siteId: string): Promise<{ apiKey: string; meter: InternalMeterConfig | null } | null> {
   if (currentSiteMode() === 'fixed') {
     const fixed = fixedSite()
-    return fixed && fixed.siteId === siteId ? { apiKey: fixed.apiKey } : null
+    return fixed && fixed.siteId === siteId ? { apiKey: fixed.apiKey, meter: fixed.meter } : null
   }
-  return getSiteResolver().credentialsFor(siteId)
+  const credentials = await getSiteResolver().credentialsFor(siteId)
+  return credentials ? { apiKey: credentials.apiKey, meter: meterConfigFor(credentials) } : null
 }
 
 /** The script policy for a site answer: the resolver's stored mode on the shared server, the build setting on a front door. */
@@ -103,6 +106,8 @@ function forwardedHeaders(request: NextRequest, site: ServedSite | null): Header
   const headers = withSiteHeaders(request.headers, site)
   headers.delete(EDGE_HEADER)
   headers.delete(PARKED_HOST_HEADER)
+  // TPL-F416-2: a visitor never sends its own visitor token; the server mints one per upstream call.
+  headers.delete(VIEWER_HEADER)
   // Task 14 item 2 (dashboard-insights-phase-3-capture/plan.md, D7) --
   // compute the visitor bot verdict ONCE, here, where the inbound request
   // still carries the real user-agent. lib/api/client.ts relays the VERDICT
@@ -220,7 +225,8 @@ async function serveSite(request: NextRequest, site: ServedSite, viewerPath: str
   // (Next's middleware adapter makes a same-host `Location` relative), never naming `/_h/`.
   const viewer = new URL(`${viewerPath}${request.nextUrl.search}`, request.nextUrl.origin)
   const credentials = await siteCredentials(site.siteId)
-  const edgeSite: EdgeSite | null = credentials ? { siteId: site.siteId, apiKey: credentials.apiKey } : null
+  // The edge map's own read carries this site's server token (its derived key), never a process value.
+  const edgeSite: EdgeSite | null = credentials ? { siteId: site.siteId, apiKey: credentials.apiKey, meter: credentials.meter } : null
   const requestHeaders = forwardedHeaders(request, { siteId: site.siteId, version: site.version, host: site.host })
   const rewritePath = siteRewritePath(site, viewerPath, isPublicFile)
   const fallthrough = () =>

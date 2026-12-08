@@ -1,3 +1,4 @@
+import { siteUpstreamHeaders } from "@/lib/hosting/siteUpstream";
 import { NextRequest, NextResponse } from "next/server";
 import { currentSiteAndKey } from "@/lib/site/currentSite";
 import * as Sentry from "@sentry/nextjs";
@@ -259,6 +260,7 @@ export async function POST(request: NextRequest) {
       headers: {
         "Content-Type": "application/json",
         Authorization: apiKey ?? "",
+        ...(await siteUpstreamHeaders(request)),
       },
       // F607 (release C, SW-C3): no `siteName` and no `customHtml`. The owner's
       // email takes the business name, logo and colours from the stored
