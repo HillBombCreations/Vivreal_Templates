@@ -63,7 +63,9 @@ export default async function ParkedPage({ params }: ParkedParams) {
   const accentStyle = (parked.accent ? { '--accent': parked.accent } : {}) as CSSProperties;
 
   return (
-    <main className="page" style={accentStyle}>
+    // PARK-HQ-1's probe contract (hq health watcher `parkedProbe.js`): the holding page, and no other
+    // page, carries `data-vivreal-parked` in its server-rendered HTML.
+    <main className="page" style={accentStyle} data-vivreal-parked="true">
       <div className="card">
         {parked.businessName ? (
           <>
