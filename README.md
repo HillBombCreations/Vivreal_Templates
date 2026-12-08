@@ -18,10 +18,12 @@ and keys every cache by site and version.
 - **`main`** is integration; merging to it touches no live site.
 - **A release is one explicit step**, the release workflow
   (`.github/workflows/promote-stable.yml`, `workflow_dispatch` from `main` only).
-  It builds the idle slot of the origin function at the release commit,
-  fast-forwards `stable`, starts the two front-door builds pinned to that commit,
-  runs the full-fleet diff for an owner to read, and flips the live slot.
-  **Rollback is the same flip back**, with no build.
+  Its dispatches build the idle slot of the origin function at the release
+  commit (`build-idle`), fast-forward `stable` and start the two front-door
+  builds pinned to that commit (`release-frontdoors`), then, after the release
+  engineer's classified full-fleet diff has been read by an owner, flip the live
+  slot (`flip`, which takes the diff's sha256). **Rollback is the same flip
+  back** (`flip-back`), with no build.
 
 ## Getting Started
 

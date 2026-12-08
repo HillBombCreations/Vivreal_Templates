@@ -1,105 +1,193 @@
-name: Promote main to stable
+name: Release the shared site server
 
-# Manual promotion only. Advancing the `stable` release channel is a deliberate
-# release action, never an automatic side-effect of merging to main: every
-# customer site builds from `stable`. Run this workflow from the Actions tab
-# when integration on `main` is ready to ship. One release promote a week;
-# a hotfix only for a security fix or a broken live site.
+# The release workflow (release E, hosting design 6.5). Every customer site is served by one shared server, the
+# origin function in the stack infra/vivreal-sites-origin.yaml, in two slots (blue and green). A release is four
+# dispatches from `main`, each short, in this order; an owner reads the diff between the third and the fourth:
 #
-# WHICH SITES BUILD (cost cut V7.247). After the push, `scripts/fleet-build.mjs`
-# starts a RELEASE build pinned to the promoted commit for the `live` build tier
-# only (paying customers plus vivreal.io and help; an untagged app counts as
-# live). Demo sites catch up weekly in `demo-catchup.yml`. `scope: all` builds
-# every site, for a security fix, and works with no new commit to promote.
-# Until git-push autobuild is switched off on each app, the push ALSO builds
-# every site; fleet-build skips an app already building this commit, so the
-# overlap costs at most one extra build per live site.
+#   build-idle         builds the release commit on arm64, packs it (scripts/pack-origin.sh: links dereferenced, the
+#                      start proof), uploads it and publishes it into the IDLE slot. The live slot is untouched.
+#   release-frontdoors refuses unless every old site app has autobuild off on `stable`, fast-forwards `stable` to the
+#                      commit, and starts the marketing site's and the help centre's builds pinned to it (their build
+#                      stops over Amplify's output cap, scripts/build.mjs).
+#   (the diff)         the classified full-fleet diff of the idle slot against the live answer is run by the release
+#                      engineer, not here (P-no-long-ci: about 0.5 to 2 hours at 10 requests a second); an owner reads
+#                      its sorted list, and its sha256 is the flip's input.
+#   flip / flip-back   a parameter-only update of the stack on its current template: LiveSlot moves, every other
+#                      parameter keeps its value. Rollback is the same flip back, with no build.
 #
-# ORDER IS LOAD-BEARING. A dispatch from any branch but `main` is refused, then
-# the AWS role is assumed, and only then is `stable` pushed. A sign-in failure
-# therefore stops the run with `stable` unmoved; once autobuild is off, a
-# sign-in failure AFTER the push would leave every live site unbuilt.
-#
-# RECOVERY. If the fan-out fails or reports an app `busy`, run
-# `demo-catchup.yml` by hand with `tier: live` (or `all`). It builds at
-# `stable`'s head. NEVER re-run this workflow to recover: it re-reads `main`
-# and would move `stable` again to whatever has merged since.
+# LiveSlot is passed UsePreviousValue by every update except the flip itself (design 6.5, review B11), so no build
+# can move the fleet. Every name that is not this repository's (the role, the stack, the secrets, the parked queue
+# and table, the alarm topic, the two front-door apps) is a repository variable (F-TPL-1; this repository is public).
+# A dispatch from any branch but `main` is refused before the AWS role is assumed.
 on:
   workflow_dispatch:
     inputs:
-      scope:
-        description: "live: build live sites only (a release). all: build every site, demos and QA too (a security fix)."
+      action:
+        description: "build-idle, release-frontdoors, flip or flip-back"
         type: choice
         options:
-          - live
-          - all
-        default: live
-      dry_run:
-        description: "Plan only. stable is NOT moved and no build starts; the run summary lists what would build."
-        type: boolean
-        default: false
+          - build-idle
+          - release-frontdoors
+          - flip
+          - flip-back
+        default: build-idle
+      diff_sha256:
+        description: "flip only: the sha256 of the classified diff's sorted list an owner read"
+        type: string
+        default: ""
 
-# Least privilege: the push authenticates as the GitHub App below, not the
-# default GITHUB_TOKEN. id-token is for the AWS role (OIDC), nothing else.
 permissions:
   contents: read
   id-token: write
 
-# Serialize promotions so two concurrent runs can't race the `stable` ref.
-# V7.277: the group is shared with demo-catchup.yml's live and all recoveries.
-# GitHub keeps ONE pending run per group and a newer one REPLACES it (the older
-# pending run is cancelled, shown as "cancelled" in Actions). So only runs that
-# must not overlap share the group: a real promote and a manual `tier: live` or
-# `tier: all` recovery. The weekly schedule and manual `tier: demo` runs touch
-# no live app and keep their own `demo-catchup` group, and a dry run builds
-# nothing and gets a group of its own (keyed by run id), so none of them can
-# replace a pending live run. Residual, accepted: a promote and a live/all
-# recovery dispatched inside the ~2 minutes a run holds the group can still
-# replace each other while one waits; check the run list after dispatching both.
-# Queue, never cancel: cancel-in-progress true would stop a fan-out midway.
-# scripts/fleet-concurrency.test.mjs evaluates these expressions for every kind
-# of run and fails if the wrong runs join the shared group.
+# One release action at a time; never cancel one midway (a half-applied stack update rolls back on its own).
 concurrency:
-  group: ${{ inputs.dry_run && format('fleet-dry-run-{0}', github.run_id) || 'templates-fleet-build' }}
+  group: templates-release
   cancel-in-progress: false
 
+env:
+  AWS_REGION: us-east-1
+  STACK: ${{ vars.SITES_ORIGIN_STACK }}
+
 jobs:
-  promote:
-    runs-on: ubuntu-latest
+  release:
+    runs-on: ubuntu-24.04-arm
     steps:
-      # Refuse before anything else. The promote always pushes `main`, whatever
-      # branch it was dispatched from, so a dispatch from another branch is a
-      # mistake, and the AWS role would refuse it anyway, only later. A dry run
-      # pushes nothing, so it is allowed (the role will still refuse a non-main
-      # ref, which is the expected answer there).
       - name: Refuse a dispatch from a branch other than main
-        env:
-          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          if [ "$GITHUB_REF" != "refs/heads/main" ] && [ "$DRY_RUN" != "true" ]; then
-            echo "::error::Refusing to promote: dispatched from $GITHUB_REF. Run this workflow from main."
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Refusing: dispatched from $GITHUB_REF. Run this workflow from main."
             exit 1
           fi
 
-      # Assume the AWS role BEFORE the push, so a sign-in failure leaves
-      # `stable` unmoved. Role `VivrealTemplatesFleetBuild`: amplify:ListApps,
-      # ListTagsForResource, ListJobs and StartJob only, trusted for this
-      # repo's `main` ref.
-      - name: Configure AWS credentials (OIDC)
+      - name: Configure AWS credentials (OIDC, Templates' release role)
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
-          role-to-assume: ${{ vars.TEMPLATES_FLEET_BUILD_ROLE_ARN }}
-          role-session-name: promote-stable-${{ github.run_id }}
+          role-to-assume: ${{ vars.TEMPLATES_RELEASE_ROLE_ARN }}
+          role-session-name: templates-release-${{ github.run_id }}
           aws-region: us-east-1
 
+      - name: Read the stack's live slot
+        id: slot
+        run: |
+          set -euo pipefail
+          if ! LIVE=$(aws cloudformation describe-stacks --stack-name "$STACK" \
+                --query "Stacks[0].Parameters[?ParameterKey=='LiveSlot'].ParameterValue | [0]" --output text 2>/dev/null); then
+            LIVE=none
+          fi
+          case "$LIVE" in
+            blue) IDLE=green ;;
+            green) IDLE=blue ;;
+            none|None) LIVE=none; IDLE=blue ;;
+            *) echo "::error::LiveSlot reads '$LIVE'"; exit 1 ;;
+          esac
+          echo "live=$LIVE" >> "$GITHUB_OUTPUT"; echo "idle=$IDLE" >> "$GITHUB_OUTPUT"
+          echo "live slot: $LIVE, idle slot: $IDLE"
+
+      # ---------------------------------------------------------------- build-idle
+      - name: Checkout the release commit
+        if: inputs.action == 'build-idle' || inputs.action == 'release-frontdoors'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: inputs.action == 'build-idle'
         with:
           node-version: '22'
 
-      # Authenticate as the Vivreal GitHub App (contents:write on this repo)
-      # instead of a long-lived PAT. Scope the installation token to this repo
-      # only; feed it to checkout so the push below authenticates as the App.
+      # The repository's .npmrc reads NODE_AUTH_TOKEN for the engine's registry.
+      - name: Install
+        if: inputs.action == 'build-idle'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN }}
+        run: npm ci --no-audit --no-fund
+
+      # The shared mode: VIVREAL_SITE_MODE unset. NEXT_PUBLIC_ values are baked in here, so the Sentry address is the
+      # one setting the build reads; the start proof below then sends at most one `service.started` log line, no error.
+      - name: Build the shared server at the commit
+        if: inputs.action == 'build-idle'
+        env:
+          AWS_COMMIT_ID: ${{ github.sha }}
+          NEXT_PUBLIC_SENTRY_DSN: ${{ vars.SITES_SENTRY_DSN }}
+          NEXT_PUBLIC_SENTRY_ENVIRONMENT: production
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: npm run build
+
+      - name: Pack and prove the package (links dereferenced, start proof)
+        if: inputs.action == 'build-idle'
+        run: bash scripts/pack-origin.sh "$GITHUB_SHA" "$RUNNER_TEMP/origin"
+
+      # The first release creates the stack with its buckets only, then publishes the same build into both slots,
+      # blue live. Every later release touches the idle slot's two parameters alone.
+      - name: Publish the package into the idle slot
+        if: inputs.action == 'build-idle'
+        env:
+          LIVE: ${{ steps.slot.outputs.live }}
+          IDLE: ${{ steps.slot.outputs.idle }}
+          EDGE_SECRET_ID: ${{ vars.SITES_EDGE_SECRET_ID }}
+          FLEET_CREDENTIAL_SECRET_ID: ${{ vars.SITES_FLEET_CREDENTIAL_SECRET_ID }}
+          PARKED_QUEUE_NAME: ${{ vars.SITES_PARKED_QUEUE_NAME }}
+          LIMITER_TABLE_NAME: ${{ vars.SITES_LIMITER_TABLE_NAME }}
+          ALARM_TOPIC_PARAMETER: ${{ vars.SITES_ALARM_TOPIC_PARAMETER }}
+        run: |
+          set -euo pipefail
+          KEY="artifact/$GITHUB_SHA.zip"
+          CODE_SHA=$(cat "$RUNNER_TEMP/origin/origin-$GITHUB_SHA.sha256")
+          TOPIC=$(aws ssm get-parameter --name "$ALARM_TOPIC_PARAMETER" --query Parameter.Value --output text)
+          [[ "$TOPIC" =~ ^arn:aws:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]+$ ]] || { echo "::error::the alarm topic parameter does not hold an SNS ARN"; exit 1; }
+          NAMES=(EdgeSecretId="$EDGE_SECRET_ID" FleetCredentialSecretId="$FLEET_CREDENTIAL_SECRET_ID"
+                 ParkedQueueName="$PARKED_QUEUE_NAME" LimiterTableName="$LIMITER_TABLE_NAME" AlarmTopicArn="$TOPIC")
+          if [ "$LIVE" = none ]; then
+            aws cloudformation deploy --stack-name "$STACK" --template-file infra/vivreal-sites-origin.yaml \
+              --capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset \
+              --parameter-overrides LiveSlot=blue "${NAMES[@]}"
+          fi
+          BUCKET=$(aws cloudformation describe-stacks --stack-name "$STACK" \
+            --query "Stacks[0].Outputs[?OutputKey=='ArtifactBucket'].OutputValue | [0]" --output text)
+          aws s3 cp "$RUNNER_TEMP/origin/origin-$GITHUB_SHA.zip" "s3://$BUCKET/$KEY" --only-show-errors
+          if [ "$LIVE" = none ]; then
+            SLOTS=(BlueArtifactKey="$KEY" BlueCodeSha256="$CODE_SHA" GreenArtifactKey="$KEY" GreenCodeSha256="$CODE_SHA")
+          elif [ "$IDLE" = blue ]; then
+            SLOTS=(BlueArtifactKey="$KEY" BlueCodeSha256="$CODE_SHA")
+          else
+            SLOTS=(GreenArtifactKey="$KEY" GreenCodeSha256="$CODE_SHA")
+          fi
+          # No LiveSlot here: `deploy` keeps every parameter it is not given, so the live slot cannot move.
+          aws cloudformation deploy --stack-name "$STACK" --template-file infra/vivreal-sites-origin.yaml \
+            --capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset \
+            --parameter-overrides "${SLOTS[@]}" "${NAMES[@]}"
+          AFTER=$(aws cloudformation describe-stacks --stack-name "$STACK" \
+            --query "Stacks[0].Parameters[?ParameterKey=='LiveSlot'].ParameterValue | [0]" --output text)
+          if [ "$LIVE" != none ] && [ "$AFTER" != "$LIVE" ]; then echo "::error::LiveSlot moved during a build ($LIVE to $AFTER)"; exit 1; fi
+          {
+            echo "## Idle slot built"
+            echo ""
+            echo "Commit \`$GITHUB_SHA\` is in the \`$IDLE\` slot (live: \`$AFTER\`). CodeSha256 \`$CODE_SHA\`."
+            echo "Next: release-frontdoors, then the classified diff of \`$IDLE\` for an owner, then flip."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # ---------------------------------------------------------------- release-frontdoors
+      - name: Refuse unless every old site app has autobuild off on stable
+        if: inputs.action == 'release-frontdoors'
+        env:
+          FRONTDOOR_APP_IDS: ${{ vars.FRONTDOOR_MARKETING_APP_ID }} ${{ vars.FRONTDOOR_HELP_APP_ID }}
+        run: |
+          set -euo pipefail
+          ON=0; READ=0
+          for APP in $(aws amplify list-apps --max-items 1000 --query 'apps[].appId' --output text); do
+            case " $FRONTDOOR_APP_IDS " in *" $APP "*) continue ;; esac
+            AUTO=$(aws amplify get-branch --app-id "$APP" --branch-name stable --query 'branch.enableAutoBuild' --output text 2>/dev/null || echo absent)
+            [ "$AUTO" = absent ] && continue
+            READ=$((READ + 1))
+            [ "$AUTO" = False ] || [ "$AUTO" = false ] || ON=$((ON + 1))
+          done
+          echo "old apps with a stable branch: $READ; autobuild on: $ON"
+          [ "$READ" -ge 1 ] || { echo "::error::no app read (the read is empty, which proves nothing)"; exit 1; }
+          [ "$ON" -eq 0 ] || { echo "::error::$ON old app(s) still build on a push to stable; stable is not moved"; exit 1; }
+
       - name: Mint GitHub App installation token
+        if: inputs.action == 'release-frontdoors'
         id: app-token
         uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1.12.0
         with:
@@ -108,84 +196,62 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
 
-      # Full-history checkout so both channel tips are reachable for the
-      # ancestry check below.
-      - name: Checkout with full history
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-          token: ${{ steps.app-token.outputs.token }}
-
-      - name: Fast-forward promote main → stable
-        id: promote
+      - name: Fast-forward stable to the commit
+        if: inputs.action == 'release-frontdoors'
         env:
-          DRY_RUN: ${{ inputs.dry_run }}
+          TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -euo pipefail
-
-          # Fetch both channel tips explicitly into remote-tracking refs so the
-          # rev-parse / ancestry check below don't depend on checkout's default
-          # fetch refspec.
-          git fetch --no-tags origin \
-            +refs/heads/main:refs/remotes/origin/main \
-            +refs/heads/stable:refs/remotes/origin/stable
-
+          git fetch --no-tags origin +refs/heads/stable:refs/remotes/origin/stable
           OLD_SHA="$(git rev-parse origin/stable)"
-          NEW_SHA="$(git rev-parse origin/main)"
+          if [ "$OLD_SHA" = "$GITHUB_SHA" ]; then echo "stable is already at $GITHUB_SHA"; exit 0; fi
+          git merge-base --is-ancestor origin/stable "$GITHUB_SHA" || { echo "::error::stable ($OLD_SHA) is not an ancestor of $GITHUB_SHA"; exit 1; }
+          git push "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA:refs/heads/stable"
+          echo "stable: $OLD_SHA to $GITHUB_SHA"
 
-          # The commit the sites build at. Set before any early exit: on the
-          # no-op path below the fan-out still runs, so `scope: all` can
-          # rebuild every site for a security fix without a dummy commit.
-          echo "sha=$NEW_SHA" >> "$GITHUB_OUTPUT"
-
-          if [ "$OLD_SHA" = "$NEW_SHA" ]; then
-            echo "stable is already at main ($NEW_SHA) — nothing to promote."
-            {
-              echo "## Promote main → stable"
-              echo ""
-              echo "No-op: \`stable\` already at \`$NEW_SHA\`. Sites in scope that are behind it still build below."
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-
-          # Fast-forward guard: stable must be a strict ancestor of main. If stable
-          # carries commits main does not, promotion would diverge/rewrite the
-          # channel — refuse loudly instead of forcing it.
-          if ! git merge-base --is-ancestor origin/stable origin/main; then
-            echo "::error::Refusing to promote: origin/stable ($OLD_SHA) is not an ancestor of origin/main ($NEW_SHA). Not a fast-forward — reconcile the branches before promoting."
-            exit 1
-          fi
-
-          if [ "$DRY_RUN" = "true" ]; then
-            echo "Dry run: would promote stable $OLD_SHA → $NEW_SHA. Not pushing."
-            {
-              echo "## Promote main → stable (dry run)"
-              echo ""
-              echo "Would fast-forward \`stable\`: \`$OLD_SHA\` → \`$NEW_SHA\`. Nothing was pushed."
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-
-          # Fast-forward-only push of main's tip onto stable. Without --force, git
-          # also rejects a non-fast-forward push here, so this is a second guard.
-          git push origin origin/main:refs/heads/stable
-
-          echo "Promoted stable: $OLD_SHA → $NEW_SHA"
-          {
-            echo "## Promote main → stable"
-            echo ""
-            echo "Fast-forwarded \`stable\`: \`$OLD_SHA\` → \`$NEW_SHA\`."
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      # If this step fails, `stable` HAS moved. Do not re-run this workflow:
-      # run demo-catchup.yml with `tier: live` (see RECOVERY at the top).
-      - name: Build sites at the promoted commit
+      - name: Start the two front-door builds pinned to the commit
+        if: inputs.action == 'release-frontdoors'
         env:
-          SHA: ${{ steps.promote.outputs.sha }}
-          SCOPE: ${{ inputs.scope }}
-          DRY_RUN: ${{ inputs.dry_run }}
+          MARKETING: ${{ vars.FRONTDOOR_MARKETING_APP_ID }}
+          HELP: ${{ vars.FRONTDOOR_HELP_APP_ID }}
         run: |
           set -euo pipefail
-          args=(--commit "$SHA" --scope "$SCOPE")
-          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
-          node scripts/fleet-build.mjs "${args[@]}"
+          for APP in "$MARKETING" "$HELP"; do
+            [ -n "$APP" ] || { echo "::error::a front-door app id variable is empty"; exit 1; }
+            JOB=$(aws amplify start-job --app-id "$APP" --branch-name stable --job-type RELEASE --commit-id "$GITHUB_SHA" \
+              --query 'jobSummary.jobId' --output text)
+            echo "front-door build started: job $JOB at $GITHUB_SHA"
+          done
+
+      # ---------------------------------------------------------------- flip and flip-back
+      - name: Flip the live slot (parameter-only, current template)
+        if: inputs.action == 'flip' || inputs.action == 'flip-back'
+        env:
+          LIVE: ${{ steps.slot.outputs.live }}
+          IDLE: ${{ steps.slot.outputs.idle }}
+          ACTION: ${{ inputs.action }}
+          DIFF_SHA256: ${{ inputs.diff_sha256 }}
+        run: |
+          set -euo pipefail
+          [ "$LIVE" != none ] || { echo "::error::no stack yet"; exit 1; }
+          if [ "$ACTION" = flip ]; then
+            [[ "$DIFF_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::flip needs diff_sha256, the classified diff an owner read"; exit 1; }
+          fi
+          KEEP=()
+          for P in BlueArtifactKey GreenArtifactKey BlueCodeSha256 GreenCodeSha256 EdgeSecretId FleetCredentialSecretId \
+                   ParkedQueueName LimiterTableName AlarmTopicArn ServerMemorySize; do
+            KEEP+=("ParameterKey=$P,UsePreviousValue=true")
+          done
+          aws cloudformation update-stack --stack-name "$STACK" --use-previous-template \
+            --capabilities CAPABILITY_NAMED_IAM \
+            --parameters "ParameterKey=LiveSlot,ParameterValue=$IDLE" "${KEEP[@]}" >/dev/null
+          aws cloudformation wait stack-update-complete --stack-name "$STACK"
+          AFTER=$(aws cloudformation describe-stacks --stack-name "$STACK" \
+            --query "Stacks[0].Parameters[?ParameterKey=='LiveSlot'].ParameterValue | [0]" --output text)
+          [ "$AFTER" = "$IDLE" ] || { echo "::error::LiveSlot reads $AFTER after the flip"; exit 1; }
+          {
+            echo "## $ACTION"
+            echo ""
+            echo "Live slot: \`$LIVE\` to \`$AFTER\`. Diff read: \`${DIFF_SHA256:-none (flip-back)}\`."
+            echo "Rollback: flip-back, with no build."
+          } >> "$GITHUB_STEP_SUMMARY"

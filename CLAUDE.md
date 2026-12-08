@@ -4,7 +4,7 @@
 
 The **universal** site template on `main` — a Next.js 16 site that renders ANY Vivreal customer site from Studio-authored page configs via `@hillbombcreations/site-renderer` (`composePage()` + page templates). Fully data-driven: all branding, theming, pages, content, and navigation come from the Vivreal CMS via VR_Client_API.
 
-`Vivreal_Templates` has exactly two long-lived branches: `main` (development) and `stable` (the release channel). Every customer site's Amplify app builds from the shared `stable` branch — per-customer branches no longer exist. Releases ship via the manual `promote-stable` workflow, which fast-forwards `main` → `stable` and rebuilds the entire fleet. **Never push WIP to `main`** — work on feature branches; promote `main` → `stable` only when it's ready for every live customer site.
+`Vivreal_Templates` has exactly two long-lived branches: `main` (development) and `stable` (the release channel of the two front-door builds, the marketing site and the help centre). Every customer site is served by ONE shared server, the origin function in `infra/vivreal-sites-origin.yaml`, in two slots (blue and green). Releases ship via the manual `promote-stable` workflow in four dispatches from `main`: `build-idle` (build, pack, publish into the idle slot), `release-frontdoors` (fast-forward `stable`, start the two front-door builds pinned to the commit), the classified full-fleet diff an owner reads, then `flip` (rollback: `flip-back`, no build). **Never push WIP to `main`** — work on feature branches; release only when it's ready for every live customer site.
 
 ---
 
@@ -640,8 +640,8 @@ one.
 ## Template Branch Model
 
 - `main` = the **single universal template** (development branch). There are no separate showcase/ecommerce template branches — one template renders every site type from config
-- `stable` = the **release channel**. Every customer site's Amplify app builds from the shared `stable` branch — per-customer site branches no longer exist
-- `.github/workflows/promote-stable.yml`: manual `workflow_dispatch` that fast-forwards `main` → `stable` (GitHub App installation token, `promote-stable` concurrency group with `cancel-in-progress: false`, `git merge-base --is-ancestor` guard + non-force push) — a promotion rebuilds the **entire fleet**
+- `stable` = the **release channel** of the two front-door builds (the marketing site and the help centre); customer sites are served by the shared server's live slot, not by per-site apps
+- `.github/workflows/promote-stable.yml`: the release workflow, manual `workflow_dispatch` from `main` with an `action` input (`build-idle`, `release-frontdoors`, `flip`, `flip-back`; one `templates-release` concurrency group, `cancel-in-progress: false`). `LiveSlot` is passed `UsePreviousValue` by every update but the flip, and the flip needs the sha256 of the classified diff an owner read. `release-frontdoors` refuses unless every old site app has autobuild off on `stable`, then fast-forwards `stable` (`git merge-base --is-ancestor` guard, non-force push, GitHub App token)
 - Do all work on feature branches, merge to `main` when integration-ready; promote `main` → `stable` only when it's ready for every customer site
 - **Never commit client-specific content** — everything must be data-driven
 
