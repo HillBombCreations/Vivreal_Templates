@@ -372,7 +372,9 @@ test('the enable route validates both the token and the redirect target', () => 
 
 test('the token cookie is httpOnly, site-wide, and bounded', () => {
   assert.match(enableRouteSource, /httpOnly: true/);
-  assert.match(enableRouteSource, /path: '\/'/);
+  // Release E F376 N2: site-wide means the site's base path (`/` on every site but the help
+  // centre), never the host root shared with another app (src/lib/previewCookiePath.test.ts).
+  assert.match(enableRouteSource, /path: PREVIEW_COOKIE_PATH,/);
   assert.match(enableRouteSource, /maxAge: PREVIEW_TOKEN_MAX_AGE_SECONDS/);
 });
 

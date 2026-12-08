@@ -88,7 +88,8 @@ test('the routes and the layout reach the guard', () => {
   assert.match(enable, /Location: sitePath\(location\),/);
   const disable = fs.readFileSync(new URL('../app/api/preview/disable/route.ts', import.meta.url), 'utf8');
   assert.match(disable, /\(await draftMode\(\)\)\.disable\(\);/);
-  assert.match(disable, /jar\.delete\(PREVIEW_TOKEN_COOKIE\);\s*jar\.delete\(PREVIEW_MARKER_COOKIE\);/);
+  // Release E F376 N2: deleted under the path they were set on.
+  assert.match(disable, /jar\.delete\(\{ name: PREVIEW_TOKEN_COOKIE, path: PREVIEW_COOKIE_PATH \}\);\s*jar\.delete\(\{ name: PREVIEW_MARKER_COOKIE, path: PREVIEW_COOKIE_PATH \}\);/);
   assert.match(disable, /resolvePreviewRedirectTarget\(/, 'same-origin targets only');
   const layout = fs.readFileSync(new URL('../app/sr/[site]/[v]/layout.tsx', import.meta.url), 'utf8');
   assert.match(layout, /\{isDraft && <meta name=\{DRAFT_META_NAME\} content="1" \/>\}/);

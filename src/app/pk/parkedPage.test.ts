@@ -64,7 +64,9 @@ test('its own root layout: html and body, the plain stylesheet, no provider, ana
 
 test('the form posts same-origin and by POST; the honeypot is out of reach; the consent line names the business', () => {
   const form = code(read(path.join(HERE, '..', '..', 'components', 'Parked', 'SignupForm.tsx')));
-  assert.match(form, /fetch\(SUBSCRIBE_PATH, \{\s*method: 'POST'/);
+  // Through sitePath like every own-route fetch (TP-13, src/lib/sitePathCoverage.test.ts); the
+  // shared server has no base path, so this is still the same-origin /api/subscribe.
+  assert.match(form, /fetch\(sitePath\(SUBSCRIBE_PATH\), \{\s*method: 'POST'/);
   assert.match(form, /<form className="signup" method="post" action=\{SUBSCRIBE_PATH\}/);
   assert.match(form, /<div className="honeypot" aria-hidden="true">/);
   assert.match(form, /tabIndex=\{-1\}/);

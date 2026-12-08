@@ -13,6 +13,7 @@ import {
   consentLine,
 } from '@/lib/parked/copy';
 import { HONEYPOT_FIELD, SUBSCRIBE_PATH, type SubscribeErrorCode } from '@/lib/parked/formContract';
+import { sitePath } from '@/lib/sitePath';
 
 type FormState = 'idle' | 'sending' | 'done' | 'error';
 
@@ -43,7 +44,7 @@ export function ParkedSignupForm({ businessName }: { businessName: string }) {
     setMessage(null);
 
     try {
-      const response = await fetch(SUBSCRIBE_PATH, {
+      const response = await fetch(sitePath(SUBSCRIBE_PATH), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

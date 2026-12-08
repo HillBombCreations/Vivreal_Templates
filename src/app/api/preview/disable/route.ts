@@ -5,7 +5,7 @@ import {
   PREVIEW_TOKEN_COOKIE,
   resolvePreviewRedirectTarget,
 } from '@/lib/api/previewToken';
-import { PREVIEW_MARKER_COOKIE } from '@/lib/previewGuard';
+import { PREVIEW_COOKIE_PATH, PREVIEW_MARKER_COOKIE } from '@/lib/previewGuard';
 import { sitePath } from '@/lib/sitePath';
 
 // Same runtime as /api/preview/enable: `draftMode()` writes the bypass cookie.
@@ -22,8 +22,9 @@ export async function GET(request: NextRequest) {
   const target = resolvePreviewRedirectTarget(request.nextUrl.searchParams.get(PREVIEW_ENABLE_REDIRECT_PARAM));
   (await draftMode()).disable();
   const jar = await cookies();
-  jar.delete(PREVIEW_TOKEN_COOKIE);
-  jar.delete(PREVIEW_MARKER_COOKIE);
+  // Deleted under the path they were set on (F376 N2), or the browser keeps them.
+  jar.delete({ name: PREVIEW_TOKEN_COOKIE, path: PREVIEW_COOKIE_PATH });
+  jar.delete({ name: PREVIEW_MARKER_COOKIE, path: PREVIEW_COOKIE_PATH });
   return new NextResponse(null, {
     status: 307,
     headers: { Location: sitePath(target), 'Cache-Control': 'no-store' },
