@@ -19,7 +19,7 @@ import type { Resolution } from './resolverCore.ts';
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SITE = 'a01'.padStart(24, '0');
-const SECRET = 'edge-secret-made-up-000000000001';
+const SECRET = 'edge-secret-made-up-for-tests-only';
 
 const siteResolution = (host: string): Resolution => ({
   kind: 'site',
@@ -168,7 +168,7 @@ test('fixed mode ALLOW: the front-door build serves its one site and reads no ho
 
 test('fixed mode REFUSE: a /_h/ or /sr/ (or /pk/) path answers 404 and never another site', async () => {
   const fixed = { fixedSite: async () => ({ siteId: SITE, version: '7', host: 'fixed.site.invalid' }) };
-  for (const p of ['/_h/other.example.test/', '/sr/b01b01b01b01b01b01b01b01/1/', '/pk/other.example.test', '/sr', '/_h']) {
+  for (const p of ['/_h/other.example.test/', `/sr/${'b01'.repeat(8)}/1/`, '/pk/other.example.test', '/sr', '/_h']) {
     const d = await decideFixedGate({ method: 'GET', pathname: p, search: '', edgeHeader: null }, fixed);
     assert.ok(d.kind === 'answer' && d.status === 404, p);
   }
