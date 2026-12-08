@@ -978,3 +978,82 @@ test("F607: what the contact route sends upstream", async (t) => {
     assert.deepEqual(sent[0].customFields, { phone: "555 0100" });
   });
 });
+
+test("TPL-CONTACT-BODY (F933, F828): the optional-message switch and the bound list reach Client", async (t) => {
+  giveSite(mock, { siteId: "6a".padEnd(21, "0") + "a02" }); // an invented id, built so no literal id is added
+  const { POST } = await import("./route.ts");
+  const { __sentryStubControl } = (await import("@sentry/nextjs")) as unknown as SentryStubModule; // see SentryStubModule
+  const sent: Array<Record<string, unknown>> = [];
+  t.beforeEach(() => {
+    sent.length = 0;
+    // A refused submission flushes Sentry before answering: settle it up front.
+    __sentryStubControl.reset();
+    __sentryStubControl.resolveFlush(true);
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = String(input);
+      if (url.includes("/tenant/siteDetails")) {
+        return new Response(JSON.stringify({ businessInfo: { name: "Stored Bakery", contactInfo: { email: "owner@example.com" } } }), { status: 200 });
+      }
+      if (url.includes("/tenant/sendContactEmail")) {
+        sent.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ success: true }), { status: 201 });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    };
+  });
+  t.afterEach(() => {
+    globalThis.fetch = realFetch;
+    __sentryStubControl.reset();
+  });
+  t.after(() => {
+    mock.restoreAll();
+  });
+  const LIST = "6b".padEnd(22, "0") + "c3";
+
+  await t.test("ALLOW: a message-optional form sends with no message: messageRequired false (a JSON boolean) and an empty message", async () => {
+    const res = await POST(fakeRequest({ name: "Ada", customerEmail: "ada@example.com", message: "", messageRequired: false, listId: LIST }));
+    assert.equal(res.status, 200);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].messageRequired, false);
+    assert.equal(typeof sent[0].messageRequired, "boolean");
+    assert.equal(sent[0].message, "", "no filler sentence in place of the visitor's empty box");
+    assert.equal(sent[0].listId, LIST, "the form section's bound list");
+  });
+
+  await t.test("ALLOW: an upper-case bound list id is sent lower case, as Client compares it", async () => {
+    await POST(fakeRequest({ name: "Ada", customerEmail: "ada@example.com", message: "hi", listId: LIST.toUpperCase() }));
+    assert.equal(sent[0].listId, LIST);
+  });
+
+  await t.test("REFUSE: a form not set so sends no messageRequired, and still needs its message", async () => {
+    const res = await POST(fakeRequest({ name: "Ada", customerEmail: "ada@example.com", message: "hi" }));
+    assert.equal(res.status, 200);
+    assert.equal("messageRequired" in sent[0], false);
+    assert.equal("listId" in sent[0], false);
+    sent.length = 0;
+    const blank = await POST(fakeRequest({ name: "Ada", customerEmail: "ada@example.com", message: "" }));
+    assert.equal(blank.status, 400);
+    assert.equal(sent.length, 0, "nothing forwarded");
+  });
+
+  await t.test('REFUSE: the string "false", true, 0 and null never make the message optional, and "false" is never sent', async () => {
+    for (const messageRequired of ["false", true, 0, null]) {
+      sent.length = 0;
+      const res = await POST(fakeRequest({ name: "Ada", customerEmail: "ada@example.com", message: "", messageRequired }));
+      assert.equal(res.status, 400, JSON.stringify(messageRequired));
+      assert.equal(sent.length, 0);
+    }
+    sent.length = 0;
+    await POST(fakeRequest({ name: "Ada", customerEmail: "ada@example.com", message: "hi", messageRequired: "false" }));
+    assert.equal("messageRequired" in sent[0], false, 'the string "false" is never sent');
+  });
+
+  await t.test("REFUSE: a malformed bound list id is never sent", async () => {
+    for (const listId of ["x", `${LIST}0`, ` ${LIST}`, `${LIST.slice(0, 23)}g`, 42, null, { $ne: 1 }]) {
+      sent.length = 0;
+      const res = await POST(fakeRequest({ name: "Ada", customerEmail: "ada@example.com", message: "hi", listId }));
+      assert.equal(res.status, 200, "the message is still sent, to the site's contact list");
+      assert.equal("listId" in sent[0], false, JSON.stringify(listId));
+    }
+  });
+});

@@ -15,6 +15,8 @@ import { createCaptureThrottle } from "@/lib/api/captureThrottle";
 import {
   classifyContactForm,
   isBlankText,
+  isMessageOptional,
+  listIdToForward,
   messageToForward,
   missingRequiredContactFields,
   withFormTypeMarker,
@@ -65,6 +67,13 @@ interface ContactPayload {
    * BEFORE the renderer bump ships (deploy-order note in the plan).
    */
   company_website?: string;
+  /**
+   * Release E, F933: `false` (the JSON boolean only) when the form's settings
+   * make the message optional; see `isMessageOptional`.
+   */
+  messageRequired?: unknown;
+  /** Release E, F828: the form section's bound list; see `listIdToForward`. */
+  listId?: unknown;
   /** F607: accepted from an older form and type-checked, never forwarded (see `siteName`). */
   branding?: {
     primary?: string;
@@ -128,7 +137,9 @@ export async function POST(request: NextRequest) {
   // arrive with a blank message and is accepted. A plain contact message still
   // needs one. See `@/lib/contactSubmission`.
   const formType = classifyContactForm(body.customFields);
-  const missingFields = missingRequiredContactFields(body, formType);
+  // Release E, F933: a message-optional form (the boolean only) may send none.
+  const messageOptional = isMessageOptional(body);
+  const missingFields = missingRequiredContactFields(body, formType, { messageOptional });
   if (missingFields.length > 0) {
     // A refused submission is a lost lead, so it reaches Sentry (by field
     // name, never value). A filled honeypot is a bot, not a lead: no capture.
@@ -142,7 +153,8 @@ export async function POST(request: NextRequest) {
   }
   // VR_Client_API refuses an empty `message` (`Joi.string().required()`), so a
   // migration request with no notes sends a fixed sentence instead.
-  const message = messageToForward(body.message);
+  const message = messageToForward(body.message, { messageOptional });
+  const listId = listIdToForward(body.listId);
 
   // review-templates-184.md P2-1: `resolveContactRecipient()` runs
   // `body.siteName?.trim()`, which throws a TypeError on a non-string value
@@ -288,6 +300,10 @@ export async function POST(request: NextRequest) {
         customFields,
         // Task 14 item 4b — forward the honeypot verbatim when present.
         company_website: body.company_website,
+        // Release E, TPL-CONTACT-BODY (F933, F828): each key only when it
+        // holds, so a form not set so sends exactly what it did before.
+        ...(messageOptional ? { messageRequired: false } : {}),
+        ...(listId ? { listId } : {}),
       }),
     });
 
