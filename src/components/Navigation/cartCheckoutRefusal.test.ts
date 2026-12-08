@@ -1,4 +1,5 @@
-import { test } from "node:test";
+import { test, mock } from "node:test";
+import { giveSite } from "../../testSupport/giveSite.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { register } from "node:module";
@@ -27,8 +28,7 @@ register(new URL("../../app/api/contact/testSupport/routeLoader.mjs", import.met
 
 const CLIENT_API = "https://client-api.test";
 process.env.NEXT_PUBLIC_CLIENT_API = CLIENT_API;
-process.env.API_KEY = "test-site-key";
-process.env.SITE_ID = "6a0000000000000000000a01";
+giveSite(mock, { siteId: "6a0000000000000000000a01", credentials: { apiKey: "test-site-key" } });
 delete process.env.NEXT_PUBLIC_SITE_URL;
 
 type Reply = { status: number; body: Record<string, unknown> };
@@ -53,7 +53,7 @@ async function routeReply(status: number, body: Record<string, unknown>): Promis
     throw new Error(`unexpected fetch: ${url}`);
   };
   try {
-    return await POST({ json: async () => ({ products: [{ price: "price_shirts", quantity: 1, name: "Shirts" }], requiresShipping: false, originUrl: "https://shop.example.com" }) });
+    return await POST({ headers: new Headers(), json: async () => ({ products: [{ price: "price_shirts", quantity: 1, name: "Shirts" }], requiresShipping: false, originUrl: "https://shop.example.com" }) });
   } finally {
     globalThis.fetch = realFetch;
   }

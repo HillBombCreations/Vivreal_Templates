@@ -1,4 +1,5 @@
-import { test } from "node:test";
+import { test, mock } from "node:test";
+import { giveSite } from "../../../testSupport/giveSite.ts";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 
@@ -22,8 +23,7 @@ const SITE_ID = "6a0000000000000000000a01";
 const PRODUCTS = [{ price: "SQVAR_COOKIES", quantity: 1 }];
 
 process.env.NEXT_PUBLIC_CLIENT_API = CLIENT_API;
-process.env.API_KEY = "test-site-key";
-process.env.SITE_ID = SITE_ID;
+giveSite(mock, { siteId: SITE_ID, credentials: { apiKey: "test-site-key" } });
 delete process.env.NEXT_PUBLIC_SITE_URL;
 
 type Reply = { status: number; body: Record<string, unknown> };
@@ -52,7 +52,7 @@ async function forwardedBody(body: Record<string, unknown>): Promise<Record<stri
     throw new Error(`unexpected fetch: ${url}`);
   };
   try {
-    const reply = await POST({ json: async () => ({ products: PRODUCTS, requiresShipping: false, ...body }) });
+    const reply = await POST({ headers: new Headers(), json: async () => ({ products: PRODUCTS, requiresShipping: false, ...body }) });
     assert.equal(reply.status, 200, JSON.stringify(reply.body));
     assert.equal(forwarded.length, 1, "one checkout was started");
     return forwarded[0];

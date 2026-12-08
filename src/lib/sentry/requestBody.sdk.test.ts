@@ -1,4 +1,5 @@
-import { test } from "node:test";
+import { test, mock } from "node:test";
+import { giveSite } from "../../testSupport/giveSite.ts";
 import assert from "node:assert/strict";
 import { register as registerLoader } from "node:module";
 
@@ -148,9 +149,12 @@ test("a visitor's request body and URL query never reach Sentry; the error they 
   process.env.NEXT_PUBLIC_SENTRY_DSN = "https://public@sentry.invalid/0";
   process.env.NEXT_PUBLIC_SENTRY_ENVIRONMENT = "production";
   process.env.NEXT_PUBLIC_CLIENT_API = CLIENT_API;
-  process.env.SITE_ID = SITE_ID;
-  delete process.env.API_KEY;
+  giveSite(mock, { siteId: SITE_ID, credentials: null });
 
+  // Release E: the shared server's start reads its fleet credential first (TPL-FLEET-CRED), which
+  // this Sentry spec does not exercise; it starts in the fixed mode a front-door build runs, whose
+  // Sentry start is the same code.
+  process.env.VIVREAL_SITE_MODE = "fixed";
   const { register } = await import("../../instrumentation.ts");
   await register();
   const Sentry = (await import("@sentry/nextjs")) as unknown as RealSentryModule;

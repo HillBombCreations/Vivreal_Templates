@@ -1,4 +1,5 @@
-import { test } from "node:test";
+import { test, mock } from "node:test";
+import { giveSite } from "../../../testSupport/giveSite.ts";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 
@@ -68,10 +69,9 @@ async function drain() {
 }
 
 const realFetch = globalThis.fetch;
-const realSiteId = process.env.SITE_ID;
 
 test("/api/review reports a lost review to Sentry, never the visitor's details", async (t) => {
-  process.env.SITE_ID = SITE_ID;
+  giveSite(mock, { siteId: SITE_ID });
   const { POST } = await import("./route.tsx");
   // See `SentryStubModule` for why this cast is the true runtime shape.
   const { __sentryStubControl: sentry } = (await import("@sentry/nextjs")) as unknown as SentryStubModule;
@@ -161,8 +161,7 @@ test("/api/review reports a lost review to Sentry, never the visitor's details",
     globalThis.fetch = realFetch;
   });
   t.after(() => {
-    if (realSiteId === undefined) delete process.env.SITE_ID;
-    else process.env.SITE_ID = realSiteId;
+    mock.restoreAll();
   });
 
   // F103: an upstream 429 is now the by-design rate-limit answer, a 429 with its own words and no
