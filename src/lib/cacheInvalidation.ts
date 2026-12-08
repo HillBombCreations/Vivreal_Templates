@@ -195,12 +195,13 @@ export type ReaderClass = 'full' | 'known' | 'plain';
  * Each is rendered per request, so a probe or an uncached read there cannot
  * turn a cached response dynamic.
  */
+// A site's pages render under /sr/[site]/[v] (release E, hosting design 6.3), so Next names them there.
 export const FULL_READERS: ReadonlySet<string> = new Set([
-  '/[slug]/page',
-  '/[slug]/[itemId]/page',
-  '/[...segments]/page',
-  '/book/page',
-  '/booking/manage/page',
+  '/sr/[site]/[v]/[slug]/page',
+  '/sr/[site]/[v]/[slug]/[itemId]/page',
+  '/sr/[site]/[v]/[...segments]/page',
+  '/sr/[site]/[v]/book/page',
+  '/sr/[site]/[v]/booking/manage/page',
   '/og/[slug]/route',
   '/og/[slug]/[itemId]/route',
   '/sitemap.xml/route',
@@ -224,8 +225,8 @@ export const FULL_READERS: ReadonlySet<string> = new Set([
  * a direct request for an unknown address renders `/_not-found/page`.
  */
 export const KNOWN_READERS: ReadonlySet<string> = new Set([
-  '/page',
-  '/domains/page',
+  '/sr/[site]/[v]/page',
+  '/sr/[site]/[v]/domains/page',
   '/_not-found/page',
   '/robots.txt/route',
   '/icon/route',

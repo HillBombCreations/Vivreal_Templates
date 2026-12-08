@@ -51,7 +51,7 @@ test('a blank id is dropped, never emitted as a bare prefix', () => {
 const routeSource = fs.readFileSync(new URL('../revalidateTags.ts', import.meta.url), 'utf8');
 assert.match(
   fs.readFileSync(new URL('../../app/api/revalidate/route.ts', import.meta.url), 'utf8'),
-  /tagsForEvent\(event, body\.data, SITE_ID\)/,
+  /tagsForEvent\(event, body\.data, siteId\)/,
 );
 
 test('every tag this module mints is a tag /api/revalidate knows how to clear', () => {
@@ -82,12 +82,12 @@ const teamSource = fs.readFileSync(new URL('./team/index.tsx', import.meta.url),
 
 test('the shows read backing detail pages is cached AND tagged', () => {
   assert.match(showsSource, /clientFetchCached</);
-  assert.match(showsSource, /collectionTags\(SITE_ID, id\)/);
+  assert.match(showsSource, /collectionTags\(siteId, id\)/);
 });
 
 test('the team read backing detail pages is cached AND tagged', () => {
   assert.match(teamSource, /clientFetchCached</);
-  assert.match(teamSource, /collectionTags\(SITE_ID, id\)/);
+  assert.match(teamSource, /collectionTags\(siteId, id\)/);
 });
 
 test('the paginated shows read stays UNCACHED — its key comes off a public query string', () => {

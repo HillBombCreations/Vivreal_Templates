@@ -682,11 +682,11 @@ test('REFUSE (T18, I5, I6): a KNOWN reader never probes and never reads fresh, a
 test('ALLOW (section 6, I6): the reader classes', () => {
   const { readerClassFor } = api();
   for (const page of [
-    '/[slug]/page',
-    '/[slug]/[itemId]/page',
-    '/[...segments]/page',
-    '/book/page',
-    '/booking/manage/page',
+    '/sr/[site]/[v]/[slug]/page',
+    '/sr/[site]/[v]/[slug]/[itemId]/page',
+    '/sr/[site]/[v]/[...segments]/page',
+    '/sr/[site]/[v]/book/page',
+    '/sr/[site]/[v]/booking/manage/page',
     '/og/[slug]/route',
     '/og/[slug]/[itemId]/route',
     '/sitemap.xml/route',
@@ -697,7 +697,7 @@ test('ALLOW (section 6, I6): the reader classes', () => {
     assert.equal(readerClassFor({ type: 'prerender-legacy' }, { page }), 'known', `${page} regenerating`);
     assert.equal(readerClassFor({ type: 'prerender' }, { page }), 'known', `${page} at build (the glue makes the build PLAIN)`);
   }
-  for (const page of ['/page', '/domains/page', '/robots.txt/route', '/icon/route', '/brand/logo/route', '/img/[slug]/[itemId]/route', '/api/revalidate/route']) {
+  for (const page of ['/sr/[site]/[v]/page', '/sr/[site]/[v]/domains/page', '/robots.txt/route', '/icon/route', '/brand/logo/route', '/img/[slug]/[itemId]/route', '/api/revalidate/route']) {
     assert.equal(readerClassFor({ type: 'request' }, { page }), 'known', page);
   }
   assert.equal(readerClassFor(undefined, undefined), 'known', 'outside a render');
@@ -834,18 +834,20 @@ test('SOURCE: one shell call site, the fence on globalThis, a stale answer marke
   assert.match(siteData, /plain: \(signal\) => read\(path, signal, \{ uncached: true \}\),/, 'D-77: the plain read upstream, through the one call site');
   assert.match(siteData, /floor: \(\) => floorAnswerFor<SiteDetailsResponse>\(path, 'own_read'\) \?\? null/);
   const glue = fs.readFileSync(new URL('./api/siteData/siteVersionFence.ts', import.meta.url), 'utf8');
-  assert.match(glue, /const FENCE: SiteVersionFence = \(slot\[FENCE_SLOT\] \?\?= createSiteVersionFence\(\{/, 'I5: one fence per process');
+  // Release E (T6): one fence per site, held on the process global, so every bundled copy shares it.
+  assert.match(glue, /const FENCES: Map<string, SiteVersionFence> = \(slot\[FENCE_SLOT\] \?\?= new Map\(\)\);/, 'I5: one fence per site per process');
   assert.match(glue, /readerClassFor\(workUnitAsyncStorage\.getStore\(\), workAsyncStorage\.getStore\(\)\)/);
   assert.match(glue, /startAwakeTimeout\(ms, onExpire\)/, 'an awake-time timer, never a wall-clock one');
-  assert.match(glue, /if \(!SITE_ID \|\| isBuildPhase\(\)\) return 'plain';\s*if \(await isPreviewRender\(\)\) return 'plain';/, 'I9: build and preview are PLAIN');
+  assert.match(glue, /if \(!siteId \|\| isBuildPhase\(\)\) return 'plain';\s*if \(await isPreviewRender\(\)\) return 'plain';/, 'I9: build and preview are PLAIN');
   assert.match(glue, /const shared = request \? RESOLUTIONS\.get\(request\) : undefined;\s*if \(shared\) return shared/, 'I3: one resolution per request (the 500 pass reuses it)');
   const route = fs.readFileSync(new URL('../app/api/revalidate/route.ts', import.meta.url), 'utf8');
-  assert.match(route, /if \(event\.startsWith\("site\."\)\) markSiteVersionProbeDue\(\);/, 'G5: marked, not awaited');
+  assert.match(route, /if \(event\.startsWith\("site\."\)\) markSiteVersionProbeDue\(siteId\);/, 'G5: marked for this site, not awaited');
   assert.doesNotMatch(route, /await markSiteVersionProbeDue/);
   const client = fs.readFileSync(new URL('./api/client.ts', import.meta.url), 'utf8');
-  assert.match(client, /doClientFetch<unknown>\(CLIENT_API, siteVersionPath\(siteId\), null, \{ signal \}\)/);
+  assert.match(client, /doClientFetch<unknown>\(await clientApi\(\), siteVersionPath\(siteId\), null, \{ signal \}, await currentServerToken\(\)\)/);
   // D-77: the plain read upstream has a memo key of its own as well.
-  assert.match(client, /path: opts\?\.fresh \? `\$\{path\}#fresh` : opts\?\.uncached \? `\$\{path\}#plain` : path,/, 'I5: concurrent fresh reads share one memo key');
+  // T6 (release E): the memo key carries the site, so one site's reads never join another's.
+  assert.match(client, /path: siteReadKey\(siteId, opts\?\.fresh \? `\$\{path\}#fresh` : opts\?\.uncached \? `\$\{path\}#plain` : path\),/, 'I5: concurrent fresh reads of one site share one memo key');
   assert.match(client, /const uncached = \(\) => renderRead\(path\);/, 'D-77: the plain read upstream is the path itself, past the data cache');
   assert.match(client, /onFailure: \(err\) => \{\s*opts\?\.onUpstreamError\?\.\(err\);/);
   const { siteVersionPath } = api();
