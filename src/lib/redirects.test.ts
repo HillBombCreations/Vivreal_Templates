@@ -423,6 +423,7 @@ test('middleware.ts wiring: the authored 301 copies publicSearch(), never the ra
     .split(/\r?\n/)
     .map((line) => line.replace(/\/\/.*$/, ''))
     .join('\n');
-  assert.match(code, /redirectUrl\.search = publicSearch\(request\.nextUrl\)/);
-  assert.doesNotMatch(code, /redirectUrl\.search = request\.nextUrl\.search/);
+  // Release E (hosting design 6.3): the visitor's URL (`viewer`, the /_h/<host> prefix taken off).
+  assert.match(code, /redirectUrl\.search = publicSearch\(viewer\)/);
+  assert.doesNotMatch(code, /redirectUrl\.search = (request\.nextUrl|viewer)\.search/);
 });

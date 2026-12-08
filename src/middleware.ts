@@ -307,7 +307,7 @@ async function serveSite(request: NextRequest, site: ServedSite, viewerPath: str
   // keeps the owner's preview, `/_next/*`, `/api/*`, robots.txt and sitemap.xml
   // working on a frozen site. `isSiteFrozen(site)` is a pure read of the verdict the
   // `getEdgeSiteMap()` call above refreshed for this site, and fails open.
-  if (isSiteFrozen()) {
+  if (isSiteFrozen(edgeSite)) {
     return demoAware(
       new NextResponse(renderFrozenPage(), {
         status: FROZEN_STATUS,

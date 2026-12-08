@@ -28,7 +28,8 @@ import {
 } from './snapshot/snapshotFile';
 import { parseSiteCacheTtlSeconds } from '../siteCacheTtl';
 import { siteVersionPath, versionedPath } from '../cacheInvalidation';
-import { currentApiKey, currentSiteId } from '../site/currentSite';
+import { currentApiKey, currentSite, currentSiteId } from '../site/currentSite';
+import { contentReadPath, dataCacheKey, siteReadKey } from './siteCacheKey';
 
 export { ApiError, isQuotaError };
 
@@ -319,8 +320,8 @@ export async function clientFetchSafe<T>(
  *   can't be read inside a cache scope.
  * - 402 (quota; a freeze is a 400, see clientFetchSafe) is never cached: it
  *   re-throws so the page re-evaluates quota state on the next request.
- * - Cache key includes `path` (so different siteIds/params are isolated); each
- *   customer site is its own deployment, so entries are effectively per-site.
+ * - Cache key is `['vr-client-api', siteId, version, path]` (Release E (hosting design 6.3),
+ *   `./siteCacheKey.ts`): one server serves many sites, so no entry is shared.
  * - Callers must keep `revalidateSeconds` UNDER VR_Client_API's 300s signed
  *   media-URL TTL so cached payloads never carry expired CDN links — UNLESS the
  *   payload is media-free (see the cache-invalidation design, signed-URL crux).
@@ -359,7 +360,9 @@ export async function clientFetchCached<T>(
   // T1: the site and its key are read here, outside the data cache's callback, which runs with no
   // request scope of its own.
   const api = await clientApi();
-  const siteId = await currentSiteId();
+  const site = await currentSite();
+  const siteId = site?.siteId ?? '';
+  const version = site?.version ?? '';
 
   // F0 (next release 2026-11, T4): a cached read that goes upstream is a page
   // render read (a build, an ISR regeneration, a revalidation), so it carries
@@ -370,8 +373,11 @@ export async function clientFetchCached<T>(
   const renderRead = async (readPath: string) =>
     doClientFetch<T>(api, readPath, null, init, await internalTokenFor(readPath, init));
   const cached = unstable_cache(
-    async () => renderRead(path),
-    ['vr-client-api', path],
+    // Plan 7.2: a content read carries the site version, so the Client API's own cache never answers
+    // a new version with an old copy (./siteCacheKey.ts contentReadPath).
+    async () => renderRead(contentReadPath(path, version)),
+    // T6: keyed by site and version, never by the path alone (./siteCacheKey.ts).
+    dataCacheKey(siteId, version, path),
     { revalidate: revalidateSeconds, ...(tags && tags.length ? { tags } : {}) }
   );
   const fresh = () => renderRead(versionedPath(path, new Date().toISOString()));
@@ -400,8 +406,10 @@ export async function clientFetchCached<T>(
     {
       // The memo key: a fresh read has its own, so it never joins (or waits
       // out the pause of) a cached read of the same path.
-      path: opts?.fresh ? `${path}#fresh` : opts?.uncached ? `${path}#plain` : path,
-      ...(opts?.floorPath ? { floorPath: opts.floorPath } : {}),
+      // T6: the failure memo and the in-flight join are keyed by site, so one site's failing read
+      // never pauses or joins another's.
+      path: siteReadKey(siteId, opts?.fresh ? `${path}#fresh` : opts?.uncached ? `${path}#plain` : path),
+      floorPath: opts?.floorPath ?? path,
       fallback,
       floorOptOut: opts?.floor === false,
       // Never cache preview traffic, and never answer it from the floor.

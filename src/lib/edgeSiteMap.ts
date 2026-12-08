@@ -193,58 +193,88 @@ interface CacheEntry {
   fetchedAt: number;
 }
 
-// Module-scope cache — lives for the lifetime of the edge instance. One entry
-// only: the map is per-DEPLOYMENT (one site per Amplify app), not per-visitor,
-// so there is no cache key.
-let cache: CacheEntry | null = null;
-// Dedupe: at most one in-flight network refresh at a time, shared by every
-// concurrent request that observes a stale/absent cache.
-let inFlight: Promise<EdgeSiteMap | null> | null = null;
-// Wall-clock start of `inFlight`. The cold branch enforces ONE absolute
-// deadline across every caller sharing that promise, rather than giving each
-// caller a fresh countdown of its own (which would let a late arrival wait
-// COLD_FETCH_DEADLINE_MS past a deadline that had already blown).
-let inFlightStartedAt = 0;
-// Abort handle for `inFlight`, so abandoning it also releases the socket
-// instead of leaving a doomed request running against an upstream that is
-// already struggling.
-let inFlightAbort: AbortController | null = null;
-// Bumped once per fetch. Abandonment makes two fetches able to overlap for the
-// first time, so a straggler must be stopped from overwriting a newer answer.
-let fetchGeneration = 0;
-// Negative cache: timestamp of the most recent fetchSiteMap() failure, or
-// null if the last attempt succeeded (or none has run yet).
-let lastFailureAt: number | null = null;
-// Billing-freeze verdict, carried on the SAME siteDetails fetch the redirect
-// map already makes. Riding that fetch is the entire reason this is cheap:
-// the gate adds no request, no timeout and no blocking to a path that runs on
-// every document request of every site.
-//
-// `null` means "never observed", which reads as NOT frozen. Absence is always
-// the open state here.
-let frozenState: { frozen: boolean; observedAt: number } | null = null;
-
 /**
- * Release E (hosting design 6.3): the site this map is for, passed by the caller (one server serves many sites),
- * never a process value. The state above holds ONE site's map; a call for another site starts
- * clean, so one site's map, redirects or frozen verdict can never answer for another. Keying the
- * state by site (so sites do not evict each other) is design 1.3 T6.
+ * The site a map is for, passed by the caller (Release E (hosting design 6.3): one server serves many sites),
+ * never a process value.
  */
 export interface EdgeSite {
   siteId: string;
   apiKey: string;
 }
-let mapSite: EdgeSite | null = null;
 
-/** Points the map at `site`, clearing every held value when it is another site; false when there is no site. */
-function selectSite(site: EdgeSite | null | undefined): boolean {
-  if (!site?.siteId || !site.apiKey) return false;
-  if (mapSite?.siteId !== site.siteId) {
-    inFlightAbort?.abort();
-    resetMapState();
+/**
+ * One site's map state (Release E (hosting design 6.3): the edge site map keyed by site). Every
+ * value below used to be one module-scope variable for the deployment's one site; each site now
+ * has its own, so one site's map, redirects or frozen verdict can never answer for another and
+ * sites never evict each other. Module scope, so it lives for the server process.
+ */
+interface SiteMapState {
+  site: EdgeSite;
+  // The map, or null before the first good read.
+  cache: CacheEntry | null;
+  // Dedupe: at most one in-flight network refresh at a time, shared by every
+  // concurrent request that observes a stale/absent cache.
+  inFlight: Promise<EdgeSiteMap | null> | null;
+  // Wall-clock start of `inFlight`. The cold branch enforces ONE absolute
+  // deadline across every caller sharing that promise, rather than giving each
+  // caller a fresh countdown of its own (which would let a late arrival wait
+  // COLD_FETCH_DEADLINE_MS past a deadline that had already blown).
+  inFlightStartedAt: number;
+  // Abort handle for `inFlight`, so abandoning it also releases the socket
+  // instead of leaving a doomed request running against an upstream that is
+  // already struggling.
+  inFlightAbort: AbortController | null;
+  // Bumped once per fetch. Abandonment makes two fetches able to overlap for the
+  // first time, so a straggler must be stopped from overwriting a newer answer.
+  fetchGeneration: number;
+  // Negative cache: timestamp of the most recent fetchSiteMap() failure, or
+  // null if the last attempt succeeded (or none has run yet).
+  lastFailureAt: number | null;
+  // Billing-freeze verdict, carried on the SAME siteDetails fetch the redirect
+  // map already makes. Riding that fetch is the entire reason this is cheap:
+  // the gate adds no request, no timeout and no blocking to a path that runs on
+  // every document request of every site.
+  //
+  // `null` means "never observed", which reads as NOT frozen. Absence is always
+  // the open state here.
+  frozenState: { frozen: boolean; observedAt: number } | null;
+}
+
+/**
+ * Every site's state, by site id, least recently used first: at most `MAX_SITE_STATES` (the
+ * resolver's own host cap), so a server asked for many sites drops the coldest one's map, which
+ * its next request reads again.
+ */
+const MAX_SITE_STATES = 10_000;
+const STATES = new Map<string, SiteMapState>();
+
+/** `site`'s state (created on first use, its key kept current), or null when there is no site. */
+function stateFor(site: EdgeSite | null | undefined): SiteMapState | null {
+  if (!site?.siteId || !site.apiKey) return null;
+  const held = STATES.get(site.siteId);
+  if (held) {
+    held.site = site;
+    // Most recently used last, so the eviction below drops the coldest site.
+    STATES.delete(site.siteId);
+    STATES.set(site.siteId, held);
+    return held;
   }
-  mapSite = site;
-  return true;
+  const fresh: SiteMapState = {
+    site,
+    cache: null,
+    inFlight: null,
+    inFlightStartedAt: 0,
+    inFlightAbort: null,
+    fetchGeneration: 0,
+    lastFailureAt: null,
+    frozenState: null,
+  };
+  STATES.set(site.siteId, fresh);
+  if (STATES.size > MAX_SITE_STATES) {
+    const coldest = STATES.keys().next().value;
+    if (coldest !== undefined) STATES.delete(coldest);
+  }
+  return fresh;
 }
 
 interface RawPageConfig {
@@ -366,14 +396,14 @@ export function isSelfRedirectLoop(fromPath: string, target: string): boolean {
  * runs on every document request of every site, so it is guarded at its own
  * level too.
  */
-async function recordFrozenVerdictFromError(res: Response): Promise<void> {
+async function recordFrozenVerdictFromError(state: SiteMapState, res: Response): Promise<void> {
   // Only a 400 can be a freeze. Checking first avoids reading a body on every
   // unrelated 500 or 401.
   if (res.status !== 400) return;
   try {
     const body = (await res.json()) as { code?: unknown } | null;
     if (body?.code === FROZEN_CODE) {
-      frozenState = { frozen: true, observedAt: Date.now() };
+      state.frozenState = { frozen: true, observedAt: Date.now() };
     }
   } catch {
     // Unreadable or non-JSON body. Cannot confirm a freeze, so do not claim
@@ -382,7 +412,7 @@ async function recordFrozenVerdictFromError(res: Response): Promise<void> {
 }
 
 /**
- * Is this site's owner account currently frozen?
+ * Is this site's owner account currently frozen? (T6: `site`'s verdict, never another site's.)
  *
  * A PURE READ of the verdict `getEdgeSiteMap()` refreshes as a side effect of
  * the fetch it already makes. It performs no network call and never blocks, so
@@ -404,7 +434,8 @@ async function recordFrozenVerdictFromError(res: Response): Promise<void> {
  * negative-cache path rechecks every 30s and UNFREEZING is fast, which is the
  * direction the customer is actually waiting on.
  */
-export function isSiteFrozen(): boolean {
+export function isSiteFrozen(site?: EdgeSite | null): boolean {
+  const frozenState = site?.siteId ? STATES.get(site.siteId)?.frozenState : null;
   if (!frozenState || !frozenState.frozen) return false;
   return Date.now() - frozenState.observedAt < FROZEN_SIGNAL_TTL_MS;
 }
@@ -422,11 +453,10 @@ export function isSiteFrozen(): boolean {
  * `getEdgeSiteMap()` is awaited directly by middleware on a cold instance, so
  * a throw escaping here would 500 every route on the site.
  */
-async function fetchSiteMap(controller: AbortController): Promise<EdgeSiteMap | null> {
+async function fetchSiteMap(state: SiteMapState, controller: AbortController): Promise<EdgeSiteMap | null> {
   // Read call-time, not hoisted to a module-scope const -- see the comment
   // above CLIENT_API_URL.
-  const apiKey = mapSite?.apiKey ?? '';
-  const siteId = mapSite?.siteId ?? '';
+  const { apiKey, siteId } = state.site;
 
   // Guard the env before fetching (review pass 1 hardening note): a
   // misconfigured Amplify env would otherwise pay a permanent per-request
@@ -475,7 +505,7 @@ async function fetchSiteMap(controller: AbortController): Promise<EdgeSiteMap | 
   // the meantime. A background refresh (`cache !== null`) is unaffected:
   // nothing blocks on it, and it already has a stale map to fall back on, so
   // it keeps the cheaper 800 ms budget.
-  const isColdLookup = cache === null;
+  const isColdLookup = state.cache === null;
   const timeout = startAwakeTimeout(
     isColdLookup ? COLD_FETCH_DEADLINE_MS : FETCH_TIMEOUT_MS,
     () => controller.abort(),
@@ -512,7 +542,7 @@ async function fetchSiteMap(controller: AbortController): Promise<EdgeSiteMap | 
       // take the whole request down. Log for visibility; the caller falls
       // back to the last-known cached value, or null if there is none.
       console.error(`[edgeSiteMap] ${res.status} ${res.statusText} fetching siteDetails`);
-      await recordFrozenVerdictFromError(res);
+      await recordFrozenVerdictFromError(state, res);
       return null;
     }
     const json = (await res.json()) as ApiEnvelope;
@@ -558,7 +588,7 @@ async function fetchSiteMap(controller: AbortController): Promise<EdgeSiteMap | 
     // makes unfreezing fast: the first successful read after the owner fixes
     // their billing clears the gate on this instance immediately, with no
     // separate signal and no webhook required.
-    frozenState = { frozen: false, observedAt: Date.now() };
+    state.frozenState = { frozen: false, observedAt: Date.now() };
     return { slugs, redirects, isDemo, origin };
   } catch (err) {
     // Deliberate fail-open: a network error that survived the reconnect
@@ -578,21 +608,21 @@ async function fetchSiteMap(controller: AbortController): Promise<EdgeSiteMap | 
  * Synchronous: `inFlight`, `inFlightStartedAt` and `inFlightAbort` are all set
  * before this returns, so a caller can rely on the module state immediately.
  */
-function startRefresh(now: number): Promise<EdgeSiteMap | null> {
+function startRefresh(state: SiteMapState, now: number): Promise<EdgeSiteMap | null> {
   const controller = new AbortController();
-  const generation = (fetchGeneration += 1);
-  const promise: Promise<EdgeSiteMap | null> = fetchSiteMap(controller)
+  const generation = (state.fetchGeneration += 1);
+  const promise: Promise<EdgeSiteMap | null> = fetchSiteMap(state, controller)
     .then((value) => {
       // Only the most recently STARTED fetch may write shared state. Before
       // abandonment existed there could only ever be one fetch at a time, so
       // this was implicit; an abandoned fetch can now settle after a newer one
       // has already answered, and must not overwrite it with older data.
-      if (generation !== fetchGeneration) return value;
+      if (generation !== state.fetchGeneration) return value;
       if (value) {
-        cache = { value, fetchedAt: Date.now() };
-        lastFailureAt = null;
+        state.cache = { value, fetchedAt: Date.now() };
+        state.lastFailureAt = null;
       } else {
-        lastFailureAt = Date.now();
+        state.lastFailureAt = Date.now();
       }
       return value;
     })
@@ -603,20 +633,20 @@ function startRefresh(now: number): Promise<EdgeSiteMap | null> {
       // and 500s every route on the site, which is the precise failure this
       // whole module is built to avoid.
       console.error('[edgeSiteMap] in-flight refresh rejected, failing open:', err);
-      if (generation === fetchGeneration) lastFailureAt = Date.now();
+      if (generation === state.fetchGeneration) state.lastFailureAt = Date.now();
       return null;
     })
     .finally(() => {
       // Guarded: an abandoned fetch settling late must not clear a NEWER
       // in-flight promise that has since replaced it.
-      if (inFlight === promise) {
-        inFlight = null;
-        inFlightAbort = null;
+      if (state.inFlight === promise) {
+        state.inFlight = null;
+        state.inFlightAbort = null;
       }
     });
-  inFlight = promise;
-  inFlightStartedAt = now;
-  inFlightAbort = controller;
+  state.inFlight = promise;
+  state.inFlightStartedAt = now;
+  state.inFlightAbort = controller;
   return promise;
 }
 
@@ -632,18 +662,18 @@ function startRefresh(now: number): Promise<EdgeSiteMap | null> {
  * deadline blew after someone else already replaced it cannot clobber the
  * replacement.
  */
-function abandonInFlight(pending: Promise<EdgeSiteMap | null>): void {
-  if (inFlight !== pending) return;
+function abandonInFlight(state: SiteMapState, pending: Promise<EdgeSiteMap | null>): void {
+  if (state.inFlight !== pending) return;
   // Release the socket too. A fetch nobody is waiting on must not keep running
   // against the upstream whose slowness caused this.
-  inFlightAbort?.abort();
-  inFlight = null;
-  inFlightAbort = null;
+  state.inFlightAbort?.abort();
+  state.inFlight = null;
+  state.inFlightAbort = null;
   // Count it as a failure so the negative cache absorbs the next
   // NEGATIVE_CACHE_MS. Without this, request 2 would immediately start another
   // fetch against the same sick upstream and pay the same deadline, turning
   // one slow request into a slow request for every visitor.
-  lastFailureAt = Date.now();
+  state.lastFailureAt = Date.now();
 }
 
 /** Sentinel: the deadline, not the fetch, won the race in `awaitWithDeadline`. */
@@ -667,6 +697,7 @@ const DEADLINE_EXPIRED = Symbol('edgeSiteMap.deadlineExpired');
  * check in `getEdgeSiteMap()`, which protects every request after the first.
  */
 async function awaitWithDeadline(
+  state: SiteMapState,
   pending: Promise<EdgeSiteMap | null>,
   deadlineMs: number,
 ): Promise<EdgeSiteMap | null> {
@@ -678,8 +709,8 @@ async function awaitWithDeadline(
     const winner = await Promise.race([pending, deadline]);
     if (winner !== DEADLINE_EXPIRED) return winner;
     console.error(`[edgeSiteMap] cold read exceeded ${deadlineMs}ms, falling through`);
-    abandonInFlight(pending);
-    return cache ? cache.value : null;
+    abandonInFlight(state, pending);
+    return state.cache ? state.cache.value : null;
   } finally {
     clearTimeout(timer);
   }
@@ -712,7 +743,9 @@ async function awaitWithDeadline(
  * NEGATIVE_CACHE_MS window; it can never take the instance down.
  */
 export async function getEdgeSiteMap(site?: EdgeSite | null): Promise<EdgeSiteMap | null> {
-  if (!selectSite(site)) return null;
+  const state = stateFor(site);
+  if (!state) return null;
+  const { cache } = state;
   const now = Date.now();
 
   if (cache && now - cache.fetchedAt < TTL_MS) {
@@ -729,21 +762,21 @@ export async function getEdgeSiteMap(site?: EdgeSite | null): Promise<EdgeSiteMa
   // it can legitimately span a Lambda freeze and be minutes old in wall clock
   // while having had almost no awake time. Abandoning those would undo the
   // 2026-09-16 awake-timeout fix and stop quiet sites refreshing at all.
-  if (!cache && inFlight && now - inFlightStartedAt >= COLD_FETCH_DEADLINE_MS) {
-    abandonInFlight(inFlight);
+  if (!cache && state.inFlight && now - state.inFlightStartedAt >= COLD_FETCH_DEADLINE_MS) {
+    abandonInFlight(state, state.inFlight);
   }
 
   if (
-    !inFlight &&
-    lastFailureAt !== null &&
-    now - lastFailureAt < NEGATIVE_CACHE_MS
+    !state.inFlight &&
+    state.lastFailureAt !== null &&
+    now - state.lastFailureAt < NEGATIVE_CACHE_MS
   ) {
     // Sustained upstream failure -- skip the network call for this window.
     // Still fail-open to the last-known value if one exists.
     return cache ? cache.value : null;
   }
 
-  const pending = inFlight ?? startRefresh(now);
+  const pending = state.inFlight ?? startRefresh(state, now);
 
   if (cache) {
     // Stale-while-revalidate: serve the stale value now. The in-flight
@@ -756,7 +789,7 @@ export async function getEdgeSiteMap(site?: EdgeSite | null): Promise<EdgeSiteMa
   // have to wait for the network, but only until the shared absolute deadline.
   // The subtraction is positive here: a `pending` older than that was already
   // abandoned above, and a `pending` created by startRefresh() started at `now`.
-  return awaitWithDeadline(pending, inFlightStartedAt + COLD_FETCH_DEADLINE_MS - now);
+  return awaitWithDeadline(state, pending, state.inFlightStartedAt + COLD_FETCH_DEADLINE_MS - now);
 }
 
 /**
@@ -775,12 +808,13 @@ export async function getEdgeSiteMap(site?: EdgeSite | null): Promise<EdgeSiteMa
  * the header themselves, which covers the cold case (`demoRobotsHeader.ts`).
  */
 export function peekEdgeSiteMap(site?: EdgeSite | null): EdgeSiteMap | null {
-  if (!selectSite(site)) return null;
+  const state = stateFor(site);
+  if (!state) return null;
   const now = Date.now();
-  if (cache && now - cache.fetchedAt < TTL_MS) return cache.value;
-  const inNegativeWindow = lastFailureAt !== null && now - lastFailureAt < NEGATIVE_CACHE_MS;
-  if (!inFlight && !inNegativeWindow) startRefresh(now);
-  return cache ? cache.value : null;
+  if (state.cache && now - state.cache.fetchedAt < TTL_MS) return state.cache.value;
+  const inNegativeWindow = state.lastFailureAt !== null && now - state.lastFailureAt < NEGATIVE_CACHE_MS;
+  if (!state.inFlight && !inNegativeWindow) startRefresh(state, now);
+  return state.cache ? state.cache.value : null;
 }
 
 /**
@@ -792,20 +826,10 @@ export function peekEdgeSiteMap(site?: EdgeSite | null): EdgeSiteMap | null {
  * `middleware.ts` or any production path.
  */
 export function __resetEdgeSiteMapCacheForTests(): void {
-  resetMapState();
-}
-
-/** Clears every held value (T1: also when the map is pointed at another site, `selectSite`). */
-function resetMapState(): void {
-  cache = null;
-  inFlight = null;
-  inFlightStartedAt = 0;
-  inFlightAbort = null;
-  lastFailureAt = null;
-  frozenState = null;
-  // Bump the generation too, so a never-settling fetch left behind by an
+  // Bump each generation too, so a never-settling fetch left behind by an
   // earlier case cannot write into the next one if it ever does settle.
-  fetchGeneration += 1;
+  for (const state of STATES.values()) state.fetchGeneration += 1;
+  STATES.clear();
 }
 
 /**
@@ -816,8 +840,8 @@ function resetMapState(): void {
  * or any production path.
  */
 export function __setFrozenObservedAtForTests(observedAt: number): void {
-  if (frozenState) {
-    frozenState = { frozen: frozenState.frozen, observedAt };
+  for (const state of STATES.values()) {
+    if (state.frozenState) state.frozenState = { frozen: state.frozenState.frozen, observedAt };
   }
 }
 
@@ -834,7 +858,7 @@ export function __setFrozenObservedAtForTests(observedAt: number): void {
  * production path.
  */
 export function __setLastFailureAtForTests(at: number | null): void {
-  lastFailureAt = at;
+  for (const state of STATES.values()) state.lastFailureAt = at;
 }
 
 /**
@@ -848,7 +872,7 @@ export function __setLastFailureAtForTests(at: number | null): void {
  * `middleware.ts` or any production path.
  */
 export function __setCacheFetchedAtForTests(fetchedAt: number): void {
-  if (cache) {
-    cache = { value: cache.value, fetchedAt };
+  for (const state of STATES.values()) {
+    if (state.cache) state.cache = { value: state.cache.value, fetchedAt };
   }
 }
