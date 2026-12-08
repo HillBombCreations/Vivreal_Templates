@@ -127,7 +127,7 @@ test('[B1.6-G] no integration-object read goes through an untagged fetch', () =>
   );
   assert.match(
     sources.get('collections/index.ts')!,
-    /clientFetchCached<[\s\S]*?integrationTags\(SITE_ID, storedType\)/,
+    /clientFetchCached<[\s\S]*?integrationTags\(siteId, storedType\)/,
     'getIntegrationItems() must still be the cached+tagged read this gate assumes exists',
   );
 

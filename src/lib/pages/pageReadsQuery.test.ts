@@ -57,9 +57,9 @@ test('REFUSE: the route never awaits searchParams except behind pageReadsQuery',
 test('ALLOW: a per-page save (Secure S16, site.updated with a slug) drops the tag every page read carries', () => {
   assert.deepEqual(tagsForEvent('site.updated', { siteId: 's1', slug: 'pricing', changedFields: ['labels'] }, 'site123'), ['site:site123']);
   const siteData = fs.readFileSync(new URL('../api/siteData/index.tsx', import.meta.url), 'utf8');
-  assert.match(siteData, /const SITE_CHROME_TAG = SITE_ID \? \[`site:\$\{SITE_ID\}`\] : undefined;/, 'getSiteData tags its read site:<id>');
+  assert.match(siteData, /function siteChromeTag\(siteId: string\): string\[\] \| undefined \{\s*return siteId \? \[`site:\$\{siteId\}`\] : undefined;/, 'getSiteData tags its read site:<id>');
   const route = fs.readFileSync(new URL('../../app/api/revalidate/route.ts', import.meta.url), 'utf8');
-  assert.match(route, /tagsForEvent\(event, body\.data, SITE_ID\)/);
+  assert.match(route, /tagsForEvent\(event, body\.data, siteId\)/);
 });
 
 test('ALLOW: an event that drops a tag also purges every page by path; REFUSE: one that drops nothing purges nothing', () => {

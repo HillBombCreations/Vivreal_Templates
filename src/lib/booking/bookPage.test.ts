@@ -64,8 +64,8 @@ test('the local mode rule is the renderer\'s bookingModeOf, value for value', ()
 test('ALLOW (T14): booking off serves the owner\'s own book page through the [slug] render', () => {
   assert.deepEqual(decideBookPage({ pageConfigs: [ABOUT, OWNER_BOOK] }), { kind: 'owner-page' });
   const source = fs.readFileSync(new URL('../../app/sr/[site]/[v]/book/page.tsx', import.meta.url), 'utf8');
-  assert.match(source, /if \(decision\.kind === "owner-page"\) return SlugPage\(\{ params: BOOK_PARAMS, searchParams \}\);/);
-  assert.match(source, /if \(decision\.kind === "owner-page"\) return slugMetadata\(\{ params: BOOK_PARAMS, searchParams \}\);/);
+  assert.match(source, /if \(decision\.kind === "owner-page"\) return SlugPage\(\{ params: bookParams\(params\), searchParams \}\);/);
+  assert.match(source, /if \(decision\.kind === "owner-page"\) return slugMetadata\(\{ params: bookParams\(params\), searchParams \}\);/);
   assert.match(source, /import SlugPage, \{ generateMetadata as slugMetadata \} from "\.\.\/\[slug\]\/page";/);
 });
 
@@ -116,19 +116,24 @@ function fixedTopLevelAddresses(entries: readonly string[]): string[] {
   });
 }
 
+/** The top-level entries a visitor can reach: src/app's own and the site's pages, served at the root from /sr/[site]/[v] (release E). */
+function appEntries(): string[] {
+  return [...fs.readdirSync(new URL('../../app/', import.meta.url)), ...fs.readdirSync(new URL('../../app/sr/[site]/[v]/', import.meta.url))];
+}
+
 function unlisted(entries: readonly string[]): string[] {
   const reserved = new Set(RESERVED_PAGE_SLUGS);
   return fixedTopLevelAddresses(entries).filter((address) => !reserved.has(address));
 }
 
 test('REFUSE: a top-level route missing from RESERVED_PAGE_SLUGS fails (planted-entry control)', () => {
-  const real = fs.readdirSync(new URL('../../app/', import.meta.url));
+  const real = appEntries();
   assert.ok(real.includes('book') && real.includes('booking'), 'the listing sees the new routes');
   assert.deepEqual(unlisted([...real, 'gift-cards']), ['gift-cards'], 'a planted route is caught');
 });
 
 test('ALLOW: every fixed top-level route in src/app is reserved', () => {
-  const real = fs.readdirSync(new URL('../../app/', import.meta.url));
+  const real = appEntries();
   assert.ok(fixedTopLevelAddresses(real).length >= 15, 'the listing parsed real routes');
   assert.deepEqual(unlisted(real), []);
 });

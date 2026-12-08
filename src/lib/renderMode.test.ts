@@ -424,21 +424,6 @@ test('the bail does NOT fail a build that runs during an upstream outage', async
 /*  Layer 3: the literal contract with the route files                 */
 /* ------------------------------------------------------------------ */
 
-/**
- * Every route file the ISR gate touches. The two sitemap routes left this list
- * on purpose (RW-4 follow-up): they render per request in every mode, through
- * the site version fence, so a new page is in the list on the first read after
- * a save. Pinned below and in `cacheInvalidation.fence.test.ts`.
- */
-const GATED_ROUTES = [
-  '../app/sr/[site]/[v]/page.tsx',
-  '../app/sr/[site]/[v]/[slug]/page.tsx',
-  '../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx',
-  '../app/robots.tsx',
-  '../app/icon.tsx',
-  '../app/apple-icon.tsx',
-] as const;
-
 const sourceOf = (rel: string) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
 
 test('the sitemap routes render per request through the fence, never from a page cache', () => {
@@ -449,54 +434,14 @@ test('the sitemap routes render per request through the fence, never from a page
   }
 });
 
-test('every gated route exports the revalidate literal this module defines', () => {
-  for (const rel of GATED_ROUTES) {
-    assert.match(
-      sourceOf(rel),
-      // Trailing semicolon optional: icon.tsx / apple-icon.tsx are semicolon-free.
-      new RegExp(`^export const revalidate = ${ISR_REVALIDATE_SECONDS};?$`, 'm'),
-      `${rel} must export \`revalidate = ${ISR_REVALIDATE_SECONDS}\` as a literal`,
-    );
-  }
-});
-
-test('no gated route still exports `dynamic` — that would pin it, gate or no gate', () => {
-  for (const rel of GATED_ROUTES) {
-    assert.doesNotMatch(
-      sourceOf(rel),
-      /^export const dynamic\s*=/m,
-      `${rel} must not export \`dynamic\``,
-    );
-  }
-});
-
-test('every gated route actually calls the gate', () => {
-  for (const rel of GATED_ROUTES) {
-    assert.match(
-      sourceOf(rel),
-      /await enforceDynamicUnlessIsr\(\);?/,
-      `${rel} imports the gate but never awaits it`,
-    );
-  }
-});
-
-test('generateStaticParams is NOT gated on the env — an empty list 500s the fleet', () => {
-  // The single most dangerous edit anyone could make to this phase. An
-  // `if (gate off) return []` makes Next classify /[slug] as fully static, so
-  // every request becomes an on-demand prerender and the render gate's
-  // `connection()` throws inside it: measured, 45 DYNAMIC_SERVER_USAGE errors
-  // and HTTP 500 on every /[slug] URL with SITE_RENDER_MODE unset.
-  const slugRoute = sourceOf('../app/sr/[site]/[v]/[slug]/page.tsx');
-  const start = slugRoute.indexOf('export async function generateStaticParams');
-  assert.ok(start >= 0, '[slug] must still export generateStaticParams');
-  // The function body ends at the first closing brace in column 0.
-  const body = slugRoute.slice(start).split(/^\}$/m)[0];
-  assert.doesNotMatch(
-    body,
-    /return \[\]/,
-    'generateStaticParams must never short-circuit to an empty list',
-  );
-});
+/*
+ * Release E (hosting design 6.3, A2): the ISR gate no longer touches a page or a root route, so the
+ * four pins of the gated route list went with it. Pages render ISR under /sr/[site]/[v] in every
+ * mode (src/app/sr/** specs and the hosting-boundaries lint's path-cache check, which refuses
+ * `revalidate` or `force-static` outside /sr/), root routes render per request
+ * (src/app/rootRoutesDynamic.test.ts), and the build-time page lists are gone, so no
+ * generateStaticParams is left to short-circuit.
+ */
 
 test('renderGate passes the REAL connection to the gate', () => {
   // The one claim this suite cannot execute: `renderGate.ts` imports

@@ -134,7 +134,8 @@ test('the sentinel is never a real page and the route bails on it before any rea
   assert.equal(isDetailSentinel(DETAIL_SENTINEL, 'x'), false);
   assert.ok(DETAIL_SENTINEL.startsWith('_'), 'reserved by the underscore rule');
   const source = fs.readFileSync(new URL('../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx', import.meta.url), 'utf8').split(String.fromCharCode(13)).join('');
-  assert.match(source, /return \[\.\.\.items, \{ \.\.\.DETAIL_SENTINEL_PARAMS \}\];/, 'always appended');
+  // Release E (A2, spike T2): the route lists no page ahead (generateStaticParams answers []), so the
+  // sentinel is no longer appended; the render's bail below still holds. A8 retires this module.
   const render = source.slice(source.indexOf('export default async function DynamicItemPage'));
   const sentinel = render.indexOf('if (isDetailSentinel(slug, itemId)) {\n    await connection();\n    return notFound();');
   assert.ok(sentinel > 0, 'connection() before notFound()');
