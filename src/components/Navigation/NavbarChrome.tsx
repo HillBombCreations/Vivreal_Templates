@@ -1,6 +1,6 @@
 'use client';
 
-import { usePathname } from 'next/navigation';
+import { usePublicPathname } from '@/hooks/usePublicPathname';
 import { Navbar as RendererNavbar } from '@hillbombcreations/site-renderer';
 import type { NavbarProps } from '@hillbombcreations/site-renderer';
 import { useOptionalCart } from '@/contexts/CartContext';
@@ -17,14 +17,14 @@ import { normalizePageSlug, isPageAllowed } from '@hillbombcreations/site-render
  *
  * It is also where the ANNOUNCEMENT PAGE GATE is applied. That has to happen in
  * a client component: the server `Navbar` is mounted from the root layout and
- * takes no props, so it has no idea which route is rendering — `usePathname()`
+ * takes no props, so it has no idea which route is rendering — `usePublicPathname()`
  * here is the only thing that does. Same reason `EmailPopup` self-gates.
  */
 export default function NavbarChrome(
   props: Omit<NavbarProps, 'onCartClick' | 'cartCount'>,
 ) {
   const cartCtx = useOptionalCart();
-  const pathname = usePathname();
+  const pathname = usePublicPathname();
   const cartCount =
     cartCtx && cartCtx.cartHydrated
       ? Object.values(cartCtx.cart).reduce((sum, item) => sum + item.quantity, 0)

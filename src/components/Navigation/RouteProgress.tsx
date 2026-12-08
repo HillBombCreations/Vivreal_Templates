@@ -26,7 +26,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
+import { usePublicPathname } from '@/hooks/usePublicPathname';
 
 /** Never show the bar for a navigation that resolves faster than this — a
  *  flash on a 40ms transition reads as a glitch, not as feedback. */
@@ -36,7 +37,7 @@ const SHOW_AFTER_MS = 140;
 const CREEP_CEILING = 0.9;
 
 export default function RouteProgress() {
-  const pathname = usePathname();
+  const pathname = usePublicPathname();
   const searchParams = useSearchParams();
   const [visible, setVisible] = useState(false);
   const [progress, setProgress] = useState(0);

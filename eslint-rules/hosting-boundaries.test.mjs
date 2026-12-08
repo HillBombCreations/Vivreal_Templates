@@ -49,6 +49,20 @@ test('ALLOW page caching under /sr/ and /pk/; REFUSE revalidate or force-static 
   });
 });
 
+test('ALLOW the public-path hook and other navigation imports; REFUSE a bare usePathname anywhere else, aliased too', () => {
+  ruleTester.run('hosting-boundaries', rule, {
+    valid: [
+      { code: "import { usePathname } from 'next/navigation';", filename: at('src/hooks/usePublicPathname.ts') },
+      { code: "import { useRouter, notFound } from 'next/navigation';", filename: at('src/components/Navigation/NavbarChrome.tsx') },
+      { code: "import { usePublicPathname } from '@/hooks/usePublicPathname';", filename: at('src/components/SiteBeacon/index.tsx') },
+    ],
+    invalid: [
+      { code: "import { usePathname } from 'next/navigation';", filename: at('src/components/SiteBeacon/index.tsx'), errors: [{ messageId: 'barePathname' }] },
+      { code: "import { usePathname as p } from 'next/navigation';", filename: at('src/components/NewThing.tsx'), errors: [{ messageId: 'barePathname' }] },
+    ],
+  });
+});
+
 test('REFUSE through the real config: a new process.env.SITE_ID read under src/ fails lint; the fixed module passes', async () => {
   const eslint = new ESLint({ cwd: ROOT });
   const [bad] = await eslint.lintText('export const id = process.env.SITE_ID;\n', { filePath: at('src/lib/newReader.ts') });

@@ -9,12 +9,16 @@
  *    (and the parked page's `/pk/`): Next caches those by PATH alone, so one site's icon, robots rules
  *    or calendar would be served to every other site (design 6.3 "Root routes are never cached by
  *    path", boundary 8). Every root route is dynamic and reads through the site-keyed data cache.
+ *  - `usePathname` from `next/navigation` outside src/hooks/usePublicPathname.ts: under a rewrite a
+ *    render can see `/sr/<site>/<version>`, `/_h/<host>` or `/pk/<host>`, so a component reads the
+ *    visitor's path through that hook, which takes them off (design 6.3, review B9).
  *
  * Every report names the check, so a reader of the lint output knows which boundary it guards.
  */
 
 const SITE_ENV_NAMES = new Set(['SITE_ID', 'API_KEY', 'INTERNAL_METER_KEY', 'INTERNAL_METER_GROUP_ID']);
 const FIXED_SITE_MODULE = /[\\/]src[\\/]lib[\\/]hosting[\\/]fixedSite\.ts$/;
+const PATHNAME_HOOK = /[\\/]src[\\/]hooks[\\/]usePublicPathname\.ts$/;
 const APP_ROUTE = /[\\/]src[\\/]app[\\/]/;
 const PAGE_CACHE_ALLOWED = /[\\/]src[\\/]app[\\/](sr|pk)[\\/]/;
 
@@ -42,6 +46,8 @@ export default {
     messages: {
       siteEnv:
         "process.env.{{name}}: a site's id and keys come from the request (src/lib/site/currentSite.ts); only src/lib/hosting/fixedSite.ts reads them.",
+      barePathname:
+        "usePathname from next/navigation: a render under a rewrite sees the internal path; read the visitor's path with usePublicPathname (src/hooks/usePublicPathname.ts).",
       pathCache:
         "{{what}} outside /sr/ and /pk/: Next would cache this route by path alone and serve one site's answer to every other site; root routes stay dynamic.",
     },
@@ -50,7 +56,16 @@ export default {
     const filename = context.filename ?? context.getFilename();
     const fixedSiteModule = FIXED_SITE_MODULE.test(filename);
     const rootRoute = APP_ROUTE.test(filename) && !PAGE_CACHE_ALLOWED.test(filename);
+    const pathnameHook = PATHNAME_HOOK.test(filename);
     return {
+      ImportDeclaration(node) {
+        if (pathnameHook || node.source.value !== 'next/navigation') return;
+        for (const spec of node.specifiers) {
+          if (spec.type === 'ImportSpecifier' && (spec.imported.name ?? spec.imported.value) === 'usePathname') {
+            context.report({ node: spec, messageId: 'barePathname' });
+          }
+        }
+      },
       'ExportNamedDeclaration > VariableDeclaration > VariableDeclarator'(node) {
         if (!rootRoute || node.id.type !== 'Identifier') return;
         if (node.id.name === 'revalidate') {

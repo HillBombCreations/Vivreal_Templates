@@ -37,7 +37,7 @@ test('Navbar threads hours and timezone for the utility strip', () => {
 });
 
 test('the root layout mounts ContactButtons from the gated slice and feeds the JSON-LD the parsed hours', () => {
-  const code = source('../app/layout.tsx');
+  const code = source('../app/sr/[site]/[v]/layout.tsx');
   assert.match(code, /const contactSlice = contactButtonsSiteData\(siteData\);/);
   assert.match(code, /\{contactSlice && <ContactButtonsChrome siteData=\{contactSlice\} \/>\}/);
   assert.match(code, /hours: readSiteHours\(siteData\.businessInfo\?\.hours\),/);
@@ -46,13 +46,14 @@ test('the root layout mounts ContactButtons from the gated slice and feeds the J
 test('FP2-55: the contact bar bridge hands the renderer the current path', () => {
   const code = source('./ContactButtonsChrome.tsx');
   assert.match(code, /^'use client';/);
-  assert.match(code, /const pathname = usePathname\(\);/);
+  // Release E (hosting design 6.3): the visitor's path, through the one helper.
+  assert.match(code, /const pathname = usePublicPathname\(\);/);
   // F270 (TP-10): plus the site's base path, '' on every site but help.
   assert.match(code, /<ContactButtons siteData=\{siteData as RendererSiteData\} currentPath=\{pathname\} basePath=\{SITE_BASE_PATH\} \/>/);
 });
 
 test('FP2-27: every item-detail mount tells the header there is no masthead, and the shell threads it', () => {
-  const detail = source('../app/[slug]/[itemId]/page.tsx');
+  const detail = source('../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx');
   const mounts = detail.match(/<Navbar\b[^>]*\/>/g) ?? [];
   assert.ok(mounts.length >= 6, `found the detail mounts (${mounts.length})`);
   for (const mount of mounts) assert.equal(mount, '<Navbar hasMasthead={false} />');
@@ -78,7 +79,7 @@ test('FP2-27 ALLOW/REFUSE: with no masthead a transparent-on-hero header is soli
 // rail and bar rows of the owner-approved contrast-fleet-list.md (Unique
 // Creation Salon, Halo Blow Dry Bar, Juniper Row, Windward House) never go live.
 test('the root layout hands the site colours to the docks and the fulfillment strip', () => {
-  const code = source('../app/layout.tsx');
+  const code = source('../app/sr/[site]/[v]/layout.tsx');
   assert.ok(code.length > 500, 'layout.tsx was read');
   assert.match(code, /import \{ themePalette \} from '@hillbombcreations\/site-renderer\/contrast';/);
   assert.match(code, /<FulfillmentStrip config=\{siteData\.fulfillmentStrip\} palette=\{chromePalette\} \/>/);
