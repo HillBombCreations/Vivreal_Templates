@@ -106,6 +106,16 @@ function isProbeSegment(segment: string): boolean {
   return PROBE_SEGMENT_NAMES.has(segment) || segment.endsWith(PROBE_SEGMENT_SUFFIX);
 }
 
+function isDecodable(pathname: string): boolean {
+  try {
+    decodeURIComponent(pathname);
+    return true;
+  } catch {
+    // URIError: a malformed escape or an invalid UTF-8 sequence, never a page address.
+    return false;
+  }
+}
+
 function pathSegments(pathname: string): string[] {
   return pathname.toLowerCase().split('/').filter(Boolean);
 }
@@ -117,6 +127,9 @@ function pathSegments(pathname: string): string[] {
  * scanners vary case and no real route depends on it.
  */
 export function isNeverAPagePath(pathname: string): boolean {
+  // Release E, F927: an address that cannot be decoded (a scanner's `/%c0`) is no page; the page
+  // layer's decode would throw and answer 500, which counted as a server error.
+  if (!isDecodable(pathname)) return true;
   const segments = pathSegments(pathname);
   if (segments.length === 0) return false;
 

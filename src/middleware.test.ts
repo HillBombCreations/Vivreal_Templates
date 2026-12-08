@@ -379,3 +379,21 @@ test('TPL-F794 REFUSE: the same page with no query keeps its ISR path', async ()
   const target = new URL(response.headers.get('x-middleware-rewrite') ?? '', 'https://x.invalid');
   assert.match(target.pathname, /^\/sr\/[0-9a-f]{24}\/\d+\/search$/);
 });
+
+// Release E, F927: an address that cannot be decoded (a scanner's `/%c0`) answered 500 from the page
+// layer, which counted as a server error. It is never a page: the data-free 404, before any read.
+for (const garbled of ['/%c0', '/%C0', '/shop/%E0%A4%A', '/%ff%fe/x', '/about%']) {
+  test(`F927 REFUSE: ${garbled} answers the data-free 404, never a server error`, async () => {
+    const response = await run(garbled);
+    assert.equal(response.kind, 'response');
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get('cache-control'), 'private, no-cache, no-store, max-age=0, must-revalidate');
+    assert.deepEqual(fetchCalls, [], 'a garbled address must not read site data');
+  });
+}
+
+for (const encoded of ['/caf%C3%A9', '/shop/a%20b', '/menu%2Dspecials']) {
+  test(`F927 ALLOW: ${encoded}, a well-formed escape, still reaches its page`, async () => {
+    assert.equal(reachesRoute(await run(encoded)), true);
+  });
+}
