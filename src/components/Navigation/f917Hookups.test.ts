@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { stripComments } from '../../lib/source/stripComments.ts';
 
 /**
- * Release E, F917 hookups (the Fernlowe counselling kit, engine 1.104.0): the engine's header draws a
+ * Release E, F917 hookups (the counselling kit, engine 1.104.0): the engine's header draws a
  * second line under the business name (`brandSubline`, `brandSublineHref`) and the new-client status
  * (`availability`, resolved with `booking`), and its columns footer draws the practice facts (`facts`).
  * The site read carries all of them (`navigation.brand`, `availability`, `booking`, `footer`), but the
@@ -29,8 +29,8 @@ async function render(module: string, props: Record<string, unknown>): Promise<s
   return renderToStaticMarkup(createElement(SiteRendererProvider, null, createElement(mod.default, props)));
 }
 
-const header = (extra: Record<string, unknown>) => render('Navbar', { siteName: 'Fernlowe Practice', navItems: NAV, ...extra });
-const footer = (extra: Record<string, unknown>) => render('Footer', { siteName: 'Fernlowe Practice', navItems: NAV, ...extra });
+const header = (extra: Record<string, unknown>) => render('Navbar', { siteName: 'Sample Practice', navItems: NAV, ...extra });
+const footer = (extra: Record<string, unknown>) => render('Footer', { siteName: 'Sample Practice', navItems: NAV, ...extra });
 
 const NAVBAR = stripComments(readFileSync(new URL('./Navbar.tsx', import.meta.url), 'utf8'));
 const FOOTER = stripComments(readFileSync(new URL('../Footer/index.tsx', import.meta.url), 'utf8'));

@@ -152,7 +152,7 @@ const Navbar = async ({
       // Ansel kit (bakery template #3) — the boutique utility-header extras
       // (all boutique-only; null/absent keep every other layout byte-identical).
       brandKicker={siteData?.navigation?.brandKicker ?? null}
-      // Release E F917 hookups (engine 1.104.0, the Fernlowe kit): the lockup's second line and its
+      // Release E F917 hookups (engine 1.104.0, the counselling kit): the lockup's second line and its
       // link, and the new-client status chip and band (the engine resolves it with booking and the
       // pages). Absent or null draws the header byte-identical.
       brandSubline={siteData?.navigation?.brand?.subline ?? null}
