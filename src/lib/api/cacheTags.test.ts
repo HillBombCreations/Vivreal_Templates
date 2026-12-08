@@ -42,32 +42,6 @@ test('a blank id is dropped, never emitted as a bare prefix', () => {
 });
 
 /* ------------------------------------------------------------------ */
-/*  Contract with the webhook route                                    */
-/* ------------------------------------------------------------------ */
-
-// Owner ideas T10 moved the tag mapping out of the route, unchanged, into
-// lib/revalidateTags.ts (so a test can call it); the route calls it. Read the
-// module the tags are minted in, and pin that the route still reaches it.
-const routeSource = fs.readFileSync(new URL('../revalidateTags.ts', import.meta.url), 'utf8');
-assert.match(
-  fs.readFileSync(new URL('../../app/api/revalidate/route.ts', import.meta.url), 'utf8'),
-  /tagsForEvent\(event, body\.data, siteId\)/,
-);
-
-test('every tag this module mints is a tag /api/revalidate knows how to clear', () => {
-  for (const tag of [
-    ...collectionTags(SITE, COLLECTION),
-    ...integrationTags(SITE, 'stripe'),
-  ]) {
-    const prefix = tag.slice(0, tag.indexOf(':') + 1);
-    assert.ok(
-      routeSource.includes(`\`${prefix}\${`),
-      `/api/revalidate must clear a "${prefix}" tag, or reads tagged with it are uninvalidatable`,
-    );
-  }
-});
-
-/* ------------------------------------------------------------------ */
 /*  Wiring pins — the Phase 2 migrations                               */
 /* ------------------------------------------------------------------ */
 

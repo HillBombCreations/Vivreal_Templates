@@ -101,7 +101,3 @@ export function readShellThroughFence<T>(
   return resolution;
 }
 
-/** A `site.*` webhook reached this instance: the next FULL render probes first. Never waits (G5). */
-export function markSiteVersionProbeDue(siteId: string): void {
-  fenceFor(siteId).markProbeDue();
-}

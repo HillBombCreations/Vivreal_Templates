@@ -697,7 +697,7 @@ test('ALLOW (section 6, I6): the reader classes', () => {
     assert.equal(readerClassFor({ type: 'prerender-legacy' }, { page }), 'known', `${page} regenerating`);
     assert.equal(readerClassFor({ type: 'prerender' }, { page }), 'known', `${page} at build (the glue makes the build PLAIN)`);
   }
-  for (const page of ['/sr/[site]/[v]/page', '/sr/[site]/[v]/domains/page', '/robots.txt/route', '/icon/route', '/brand/logo/route', '/img/[slug]/[itemId]/route', '/api/revalidate/route']) {
+  for (const page of ['/sr/[site]/[v]/page', '/sr/[site]/[v]/domains/page', '/robots.txt/route', '/icon/route', '/brand/logo/route', '/img/[slug]/[itemId]/route']) {
     assert.equal(readerClassFor({ type: 'request' }, { page }), 'known', page);
   }
   assert.equal(readerClassFor(undefined, undefined), 'known', 'outside a render');
@@ -813,7 +813,7 @@ test('REFUSE: the floor still answers a versioned read by the key the server kep
   assert.deepEqual(h.gets, [`${SITE}/1${SHELL}`], 'looked up under the unversioned key');
 });
 
-test('SOURCE: one shell call site, the fence on globalThis, a stale answer marked like the floor, the webhook never waits', () => {
+test('SOURCE: one shell call site, the fence on globalThis, a stale answer marked like the floor', () => {
   const siteData = fs.readFileSync(new URL('./api/siteData/index.tsx', import.meta.url), 'utf8');
   assert.equal((siteData.match(/clientFetchCached</g) ?? []).length, 1, 'G8, I6: exactly one clientFetchCached call for the shell');
   assert.match(siteData, /readShellThroughFence<SiteDetailsResponse \| null>\(/);
@@ -831,9 +831,6 @@ test('SOURCE: one shell call site, the fence on globalThis, a stale answer marke
   assert.match(glue, /startAwakeTimeout\(ms, onExpire\)/, 'an awake-time timer, never a wall-clock one');
   assert.match(glue, /if \(!siteId \|\| isBuildPhase\(\)\) return 'plain';\s*if \(await isPreviewRender\(\)\) return 'plain';/, 'I9: build and preview are PLAIN');
   assert.match(glue, /const shared = request \? RESOLUTIONS\.get\(request\) : undefined;\s*if \(shared\) return shared/, 'I3: one resolution per request (the 500 pass reuses it)');
-  const route = fs.readFileSync(new URL('../app/api/revalidate/route.ts', import.meta.url), 'utf8');
-  assert.match(route, /if \(event\.startsWith\("site\."\)\) markSiteVersionProbeDue\(siteId\);/, 'G5: marked for this site, not awaited');
-  assert.doesNotMatch(route, /await markSiteVersionProbeDue/);
   const client = fs.readFileSync(new URL('./api/client.ts', import.meta.url), 'utf8');
   assert.match(client, /doClientFetch<unknown>\(await clientApi\(\), siteVersionPath\(siteId\), null, \{ signal \}, await currentServerToken\(\)\)/);
   // D-77: the plain read upstream has a memo key of its own as well.
