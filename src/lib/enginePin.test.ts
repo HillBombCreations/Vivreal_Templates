@@ -11,10 +11,10 @@ import path from 'node:path';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const ENGINE = '@hillbombcreations/site-renderer';
 
-/** The pinned engine: release E's 1.104.0, published from the engine's merge b733de48. */
+/** The pinned engine: release E's 1.105.0 (P-E4b), published from the engine's merge 8781d221. */
 const ENGINE_PIN = Object.freeze({
-  version: '1.104.0',
-  integrity: 'sha512-DEA4B4G/3KmH7feh+aARt2xf/ugMR16+u0HHGZW+ILzHb8OcHZgyoK4S7rQ6qVWEoqlcb9V6v4xFPrpT+DVj+w==',
+  version: '1.105.0',
+  integrity: 'sha512-yW5ucWH7GRwlk6l/am3UCS88NKVb35VvP4rrPFst8xGfgVsOzSn2cpfZ0dHcAr7OlyfwpwGaH2meAphohFENrg==',
 });
 
 type Manifest = { dependencies?: Record<string, string> };
@@ -35,7 +35,7 @@ function enginePinMismatches(pkg: Manifest, lock: Lock): string[] {
 
 const readJson = <T,>(file: string): T => JSON.parse(readFileSync(path.join(ROOT, file), 'utf8')) as T;
 
-test('ALLOW: package.json and the lockfile pin the engine exactly at the published 1.104.0', () => {
+test('ALLOW: package.json and the lockfile pin the engine exactly at the published 1.105.0', () => {
   assert.deepEqual(enginePinMismatches(readJson<Manifest>('package.json'), readJson<Lock>('package-lock.json')), []);
 });
 
@@ -45,8 +45,8 @@ test('REFUSE: a lock resolving any other version, a caret pin or another integri
   const clone = (): Lock => JSON.parse(JSON.stringify(lock)) as Lock;
 
   const otherVersion = clone();
-  otherVersion.packages[`node_modules/${ENGINE}`].version = '1.103.5';
-  assert.deepEqual(enginePinMismatches(pkg, otherVersion), ['lock resolves 1.103.5']);
+  otherVersion.packages[`node_modules/${ENGINE}`].version = '1.104.0';
+  assert.deepEqual(enginePinMismatches(pkg, otherVersion), ['lock resolves 1.104.0']);
 
   const otherIntegrity = clone();
   otherIntegrity.packages[`node_modules/${ENGINE}`].integrity = 'sha512-AAAA';
