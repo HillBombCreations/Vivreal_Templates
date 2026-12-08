@@ -238,8 +238,11 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
   // The bailing sentinel (T11): never a real address, and the reason this route
   // has no build fallback. `connection()` BEFORE `notFound()`, so its prerender
   // bails rather than writing a static 404. See src/lib/detail/staticItemParams.ts.
+  // Spike server (fix 3 after part A5): with no static params (T2) every request
+  // here is an on-demand prerender, where `connection()` answers 500; it runs
+  // only where the render may read the request (`mayReadQuery()`), else a 404.
   if (isDetailSentinel(slug, itemId)) {
-    await connection();
+    if (mayReadQuery()) await connection();
     return notFound();
   }
   const siteData = await getSiteData();
@@ -438,7 +441,9 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
     // (`readableSegment.ts`); its id address, and a readable address from
     // before a title edit, redirect there permanently.
     const resolvedShow = resolveReadableSegment(shows, itemId);
-    if (resolvedShow?.redirect) permanentRedirect(readableRedirectTarget(slug, resolvedShow.segment, (await searchParams) ?? {}));
+    // Fix 3 after part A5: the visitor's query is kept only where the render may
+    // read it; in an on-demand prerender `searchParams` answers 500 (team: same).
+    if (resolvedShow?.redirect) permanentRedirect(readableRedirectTarget(slug, resolvedShow.segment, mayReadQuery() ? ((await searchParams) ?? {}) : {}));
     const show = resolvedShow?.item ?? null;
     const showSegment = resolvedShow?.segment ?? itemId;
 
@@ -521,7 +526,7 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
     Object.assign(richTextImages, richTextImageUrls);
     // Discovery batch 3.10 item 13, as for shows above.
     const resolvedMember = resolveReadableSegment(teamMembers, itemId);
-    if (resolvedMember?.redirect) permanentRedirect(readableRedirectTarget(slug, resolvedMember.segment, (await searchParams) ?? {}));
+    if (resolvedMember?.redirect) permanentRedirect(readableRedirectTarget(slug, resolvedMember.segment, mayReadQuery() ? ((await searchParams) ?? {}) : {}));
     const member = resolvedMember?.item;
     const memberSegment = resolvedMember?.segment ?? itemId;
 

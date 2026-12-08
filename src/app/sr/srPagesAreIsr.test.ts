@@ -51,9 +51,10 @@ function isrVerdict(source: string, opts: { ownDynamicSegment: boolean }): Verdi
     if (enter < 0) why.push(`${entry[0]} never binds its site`);
     else if (firstRead >= 0 && firstRead < enter) why.push('reads site data before binding its site');
   }
-  // One allowed `connection()`: the item page's never-a-real-address sentinel, inside its own `if`.
+  // One allowed `connection()`: the item page's never-a-real-address sentinel, inside its own `if`, and only where
+  // the render may read the request (fix 3 after part A5: in an on-demand prerender it answers 500).
   const connections = [...c.matchAll(/await connection\(\)/g)].length;
-  const sentinel = /if \(isDetailSentinel\([^)]*\)\) \{\s*await connection\(\);/.test(c) ? 1 : 0;
+  const sentinel = /if \(isDetailSentinel\([^)]*\)\) \{\s*if \(mayReadQuery\(\)\) await connection\(\);/.test(c) ? 1 : 0;
   if (connections - sentinel > 0) why.push('calls connection()');
   return { isr: why.length === 0, why };
 }

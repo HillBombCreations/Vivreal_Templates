@@ -22,6 +22,8 @@ const FIXTURE_GROUP_APEX = fixtureId('c0c');
 const POSTS_A = fixtureId('a0c1');
 const POSTS_B = fixtureId('b0c1');
 const POSTS_APEX = fixtureId('c0c1');
+/** Site A's one made-up product (fix 3 after part A5: the shop and product pages read products). */
+export const FIXTURE_PRODUCT_A = fixtureId('a0e1');
 
 export const FIXTURE_HOST_A = 'spike-a.example.test';
 export const FIXTURE_HOST_B = 'spike-b.example.test';
@@ -80,6 +82,8 @@ interface FixtureSite {
   updatedAt: string;
   postsId: string;
   posts: { _id: string; objectValue: { title: string; slug: string; description: string }; publishDate: string }[];
+  /** Stripe products, as `/tenant/integrationObjects?type=stripe` answers them; a site with any gets a `shop` page. */
+  products: { _id: string; objectValue: { name: string; description: string; price: string; default_price: string } }[];
 }
 
 const SITES: Readonly<Record<string, FixtureSite>> = {
@@ -90,6 +94,9 @@ const SITES: Readonly<Record<string, FixtureSite>> = {
     posts: [
       { _id: fixtureId('a0d1'), objectValue: { title: 'First loaf at A', slug: 'first-loaf', description: 'A made-up post' }, publishDate: '2026-11-01T00:00:00.000Z' },
     ],
+    products: [
+      { _id: FIXTURE_PRODUCT_A, objectValue: { name: 'Fixture loaf at A', description: 'A made-up product', price: '$5.00', default_price: 'price_fixture_a1' } },
+    ],
   },
   [FIXTURE_SITE_B]: {
     name: 'Fixture Records B',
@@ -98,12 +105,14 @@ const SITES: Readonly<Record<string, FixtureSite>> = {
     posts: [
       { _id: fixtureId('b0d1'), objectValue: { title: 'First record at B', slug: 'first-record', description: 'A made-up post' }, publishDate: '2026-11-02T00:00:00.000Z' },
     ],
+    products: [],
   },
   [FIXTURE_SITE_APEX]: {
     name: 'Fixture Apex Cafe',
     updatedAt: '2026-12-03T12:00:00.000Z',
     postsId: POSTS_APEX,
     posts: [],
+    products: [],
   },
 };
 
@@ -126,6 +135,17 @@ function siteDetails(siteId: string, site: FixtureSite) {
         slug: 'blog', name: 'Blog', format: 'collection-list',
         detailPage: { enabled: true, itemCollectionId: site.postsId, itemKeyField: 'slug' },
       },
+      // A storefront page, the shape of QA scratch-2's /shop (a products grid bound to the payments provider): its
+      // first render and its product pages read products, the read that answered 500 in part A5.
+      ...(site.products.length > 0
+        ? [{
+            slug: 'shop', name: 'Shop', format: 'products',
+            blocks: [{
+              id: 's1', type: { kind: 'layout', dispatchId: 'products-grid' }, order: 0, enabled: true,
+              config: { bindings: [{ integrationProvider: 'stripe' }] },
+            }],
+          }]
+        : []),
     ],
     updatedAt: site.updatedAt,
   };
@@ -161,8 +181,10 @@ export function fixtureClientAnswer(path: string, apiKey: string, env: Record<st
       const items = url.searchParams.get('collectionId') === own.postsId ? own.posts : [];
       return { status: 200, data: { items, totalCount: items.length } };
     }
-    case '/tenant/integrationObjects':
-      return { status: 200, data: { items: [], totalCount: 0 } };
+    case '/tenant/integrationObjects': {
+      const items = url.searchParams.get('type') === 'stripe' ? own.products : [];
+      return { status: 200, data: { items, totalCount: items.length } };
+    }
     default:
       return notFound;
   }
