@@ -12,8 +12,10 @@
  *     item 1: the code alone did not say which file).
  *  3. SEED DATING (F698, release D, `./build-seed-dates.mjs`), unchanged.
  *  4. THE OUTPUT SIZE (TPL-FRONTDOOR-SIZE): `.next/trace` is removed, then everything under `.next`
- *     except `.next/cache` (what Amplify counts) is measured and printed. Over Amplify's
- *     230,686,720-byte cap the build STOPS before the upload, naming the largest parts. This is a
+ *     except `.next/cache` (what Amplify counts) is measured and printed. On a front-door build
+ *     (`VIVREAL_SITE_MODE=fixed`), over Amplify's 230,686,720-byte cap the build STOPS before the
+ *     upload, naming the largest parts; the shared server's package is held to Lambda's limit by
+ *     `pack-origin.sh` instead. This is a
  *     measurement of the whole output, so it needs no fitted base (F255 item 2: the old guard
  *     estimated a fixed base plus the prerendered pages, and that base went stale with the move).
  *
@@ -28,6 +30,10 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { removeSourceMaps } from './build-source-maps.mjs';
 import { dateBuildSeeds, SEED_DATING_ENV, SEED_OFF_LINE, SeedDatingRefusal, seedDatedLine, seedDatingMode } from './build-seed-dates.mjs';
+
+/** The site mode setting and its front-door value (src/lib/hosting/siteMode.ts, which this plain JS cannot import). */
+export const SITE_MODE_ENV = 'VIVREAL_SITE_MODE';
+export const FIXED_SITE_MODE = 'fixed';
 
 /** Amplify's limit on the build output, from its own error message. */
 export const AMPLIFY_OUTPUT_CAP_BYTES = 230_686_720;
@@ -160,7 +166,14 @@ export async function main(deps = {}) {
 
   try {
     log(`build trace: removed ${(deps.removeTrace ?? removeTrace)(root)} bytes`);
-    const size = judgeBuildOutput((deps.measureBuildOutput ?? measureBuildOutput)(root), deps.capBytes);
+    const measured = (deps.measureBuildOutput ?? measureBuildOutput)(root);
+    // Amplify's cap binds the two front-door builds only (the fixed mode). The shared server is not an Amplify
+    // build: its standalone package is held to Lambda's limit by scripts/pack-origin.sh (TPL-ZIP-LINKS).
+    if (env[SITE_MODE_ENV] !== FIXED_SITE_MODE) {
+      log(`build size: ${measured.bytes} bytes (.next without its cache), the shared server; its package is checked against Lambda's limit by scripts/pack-origin.sh`);
+      return 0;
+    }
+    const size = judgeBuildOutput(measured, deps.capBytes);
     if (!size.ok) {
       logError(size.line);
       return 1;

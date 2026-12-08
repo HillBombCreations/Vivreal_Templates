@@ -95,18 +95,26 @@ test('F255 item 1 REFUSE: a map sweep that fails stops the build naming the erro
   ]);
 }));
 
+const FRONT_DOOR = { VIVREAL_SEED_DATING: 'off', VIVREAL_SITE_MODE: 'fixed' };
+
 test('TPL-FRONTDOOR-SIZE ALLOW: under the cap the build passes and prints its size, the cache not counted', withRoot(async (root) => {
-  const { code, logs } = await run(root, { capBytes: 1_000 });
+  const { code, logs } = await run(root, { capBytes: 1_000, env: FRONT_DOOR });
   assert.equal(code, 0);
   // a.js (10) only: both maps and the trace are gone, and .next/cache is not counted.
   assert.ok(logs.includes("build size: 10 bytes of Amplify's 1000 (.next without its cache); largest: server 10"), logs.join('\n'));
 }));
 
 test('TPL-FRONTDOOR-SIZE REFUSE: over the cap the build STOPS before the upload, naming the largest parts', withRoot(async (root) => {
-  const { code, errors } = await run(root, { capBytes: 1_000, spawnBuild: fakeBuild(0, { 'standalone/server.js': 2_000 }) });
+  const { code, errors } = await run(root, { capBytes: 1_000, env: FRONT_DOOR, spawnBuild: fakeBuild(0, { 'standalone/server.js': 2_000 }) });
   assert.equal(code, 1);
   assert.equal(errors.length, 1);
   assert.match(errors[0], /^build size: 2010 bytes of Amplify's 1000 .*largest: standalone 2000, server 10\. STOP: over the output cap/);
+}));
+
+test('TPL-FRONTDOOR-SIZE ALLOW: the shared server (no fixed mode) is not held to Amplify\'s cap; it prints its size and passes', withRoot(async (root) => {
+  const { code, logs, errors } = await run(root, { capBytes: 1_000, spawnBuild: fakeBuild(0, { 'standalone/server.js': 2_000 }) });
+  assert.equal(code, 0, errors.join('\n'));
+  assert.ok(logs.includes("build size: 2010 bytes (.next without its cache), the shared server; its package is checked against Lambda's limit by scripts/pack-origin.sh"), logs.join('\n'));
 }));
 
 test('TPL-FRONTDOOR-SIZE: the cap is Amplify\'s, and the verdict is strict at the line', () => {
