@@ -412,7 +412,9 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
     // (`readableSegment.ts`); its id address, and a readable address from
     // before a title edit, redirect there permanently.
     const resolvedShow = resolveReadableSegment(shows, itemId);
-    if (resolvedShow?.redirect) permanentRedirect(readableRedirectTarget(slug, resolvedShow.segment, (await searchParams) ?? {}));
+    // TPL-HEADERS-GATE: the visitor's query is kept only where the render may read it; in an
+    // on-demand prerender `searchParams` answers 500 (team: same).
+    if (resolvedShow?.redirect) permanentRedirect(readableRedirectTarget(slug, resolvedShow.segment, mayReadQuery() ? ((await searchParams) ?? {}) : {}));
     const show = resolvedShow?.item ?? null;
     const showSegment = resolvedShow?.segment ?? itemId;
 
@@ -495,7 +497,7 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
     Object.assign(richTextImages, richTextImageUrls);
     // Discovery batch 3.10 item 13, as for shows above.
     const resolvedMember = resolveReadableSegment(teamMembers, itemId);
-    if (resolvedMember?.redirect) permanentRedirect(readableRedirectTarget(slug, resolvedMember.segment, (await searchParams) ?? {}));
+    if (resolvedMember?.redirect) permanentRedirect(readableRedirectTarget(slug, resolvedMember.segment, mayReadQuery() ? ((await searchParams) ?? {}) : {}));
     const member = resolvedMember?.item;
     const memberSegment = resolvedMember?.segment ?? itemId;
 

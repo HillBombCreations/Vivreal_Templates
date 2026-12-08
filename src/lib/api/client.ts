@@ -8,7 +8,8 @@ import 'server-only';
 import { cookies, draftMode, headers } from 'next/headers';
 import { unstable_cache } from 'next/cache';
 import * as Sentry from '@sentry/nextjs';
-import { BOT_VERDICT_HEADER } from '../botVerdict';
+import { readBotVerdictWith } from './botVerdictRead';
+import { mayReadQuery } from '../queryReadGate';
 import { buildFetchFailureCapture, stripQueryString, upstreamFallbackLine } from './errorCapture';
 import { ApiError, doClientFetch, isQuotaError, type ClientApiConfig } from './clientFetchCore';
 import { resolvePreviewToken } from './previewToken';
@@ -187,33 +188,16 @@ export async function isPreviewRender(): Promise<boolean> {
  * silently drop capture for a real visitor. Absent header (any caller that
  * isn't this middleware, or a not-yet-rebuilt deployment) resolves the same way.
  *
- * NOTE (ISR migration Phase 3): this is the LAST unconditional `headers()` read
- * in the render path, and it is now the thing that decides, PER CUSTOMER SITE,
- * whether a page can be cached. Its only caller is `getProducts()`, reached by
- * product detail and by any page whose Studio config binds a payments-provider
- * integration — including `/` on a site whose home carries a product block.
- *
- * The try/catch does NOT hide that from Next.
- * `throwToInterruptStaticGeneration` sets `prerenderStore.revalidate = 0`
- * BEFORE it throws (`next/dist/server/app-render/dynamic-rendering.js`), so
- * swallowing the `DynamicServerError` still leaves the page marked dynamic.
- * Measured: same commit, same env, only the site's content differs — a home
- * page without a product block builds `○ / 5m`, one with a product block builds
- * `ƒ /`, both exit 0.
- *
- * So owner decision 6 ("keep those routes dynamic") is enforced by Next itself
- * from each site's own data, which is the only place it CAN be enforced: route
- * segment config is per file, and "carries a product block" is per site.
- * Removing this `headers()` read (threading the verdict in as a parameter, or
- * dropping it on cached reads) is what would let those pages cache.
+ * TPL-HEADERS-GATE (release E; phase 0 fix 3 after part A5, F-SS-13): every page
+ * under `/sr/` renders on demand as a static prerender, where a `headers()` read
+ * answers 500 ("Page changed from static to dynamic at runtime"). So the read is
+ * gated by the same gate the query reads use (`mayReadQuery()`): outside a
+ * request render or the build's own prerender the verdict is `'0'` and
+ * `headers()` is never called, and a shop or product page caches like any
+ * other. The decision and its tests are in `./botVerdictRead.ts`.
  */
 export async function readBotVerdict(): Promise<'0' | '1'> {
-  try {
-    const h = await headers();
-    return h.get(BOT_VERDICT_HEADER) === '1' ? '1' : '0';
-  } catch {
-    return '0';
-  }
+  return readBotVerdictWith(mayReadQuery, headers);
 }
 
 /**

@@ -24,7 +24,7 @@ test('REFUSE: two sites reading the same path (an integration read names no site
   assert.notEqual(siteReadKey(A, INSTAGRAM), siteReadKey(B, INSTAGRAM));
 });
 
-test('REFUSE: site A\'s repeated failures pause A\'s read and never B\'s; ALLOW: A\'s own next read is paused', async () => {
+test('F453-TPL-1 REFUSE: site A\'s repeated failures pause A\'s read and never B\'s; ALLOW: A\'s own next read is paused', async () => {
   const memo = createFailureMemo({ now: () => 1_000 });
   let upstream = 0;
   const failing = async () => {
