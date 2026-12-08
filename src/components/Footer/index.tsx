@@ -102,6 +102,9 @@ const Footer = async () => {
       hidePoweredBy={siteData?.footer?.hidePoweredBy ?? false}
       footerColumns={siteData?.footer?.columns ?? null}
       legal={siteData?.footer?.legal ?? null}
+      // Release E F917 hookup (engine 1.104.0): the practice facts under the brand (the engine drops
+      // an entry with no value and draws an unsafe link as text). Absent draws byte-identical.
+      facts={siteData?.footer?.facts ?? null}
       footerPages={footerPages}
       // W25 review C2 (renderer 1.85.8): seed-only pages answer 404, so their
       // links go. Empty ⇒ the renderer's footer, byte-identical.

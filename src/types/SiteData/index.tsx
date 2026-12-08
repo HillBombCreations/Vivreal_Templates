@@ -6,6 +6,7 @@ import type {
   NavSwitcherConfig,
   FooterColumn,
   FooterLegal,
+  FooterFact,
   FooterBrand,
   NavbarBrand,
   CartIcon,
@@ -538,6 +539,8 @@ export interface SiteData {
     footer?: {
         columns?: FooterColumn[] | null;
         legal?: FooterLegal | null;
+        /** Release E F917: the practice facts the engine's columns footer draws (`facts`). */
+        facts?: FooterFact[] | null;
         hidePoweredBy?: boolean | null;
         /**
          * Group B — per-field inherit/override footer brand (logo + name + email
