@@ -5,12 +5,18 @@
  *  - `process.env.SITE_ID`, `API_KEY`, `INTERNAL_METER_KEY` or `INTERNAL_METER_GROUP_ID` (dot or
  *    bracket): a site's id and keys come from the request (src/lib/site/currentSite.ts). Allowed only
  *    in src/lib/hosting/fixedSite.ts, the front-door builds' one reader (design 6.3, boundary 5).
+ *  - `export const revalidate` or `export const dynamic = 'force-static'` in a route outside `/sr/`
+ *    (and the parked page's `/pk/`): Next caches those by PATH alone, so one site's icon, robots rules
+ *    or calendar would be served to every other site (design 6.3 "Root routes are never cached by
+ *    path", boundary 8). Every root route is dynamic and reads through the site-keyed data cache.
  *
  * Every report names the check, so a reader of the lint output knows which boundary it guards.
  */
 
 const SITE_ENV_NAMES = new Set(['SITE_ID', 'API_KEY', 'INTERNAL_METER_KEY', 'INTERNAL_METER_GROUP_ID']);
 const FIXED_SITE_MODULE = /[\\/]src[\\/]lib[\\/]hosting[\\/]fixedSite\.ts$/;
+const APP_ROUTE = /[\\/]src[\\/]app[\\/]/;
+const PAGE_CACHE_ALLOWED = /[\\/]src[\\/]app[\\/](sr|pk)[\\/]/;
 
 /** The property name of `obj.name` or `obj['name']`, or null. */
 function propertyName(node) {
@@ -36,12 +42,23 @@ export default {
     messages: {
       siteEnv:
         "process.env.{{name}}: a site's id and keys come from the request (src/lib/site/currentSite.ts); only src/lib/hosting/fixedSite.ts reads them.",
+      pathCache:
+        "{{what}} outside /sr/ and /pk/: Next would cache this route by path alone and serve one site's answer to every other site; root routes stay dynamic.",
     },
   },
   create(context) {
     const filename = context.filename ?? context.getFilename();
     const fixedSiteModule = FIXED_SITE_MODULE.test(filename);
+    const rootRoute = APP_ROUTE.test(filename) && !PAGE_CACHE_ALLOWED.test(filename);
     return {
+      'ExportNamedDeclaration > VariableDeclaration > VariableDeclarator'(node) {
+        if (!rootRoute || node.id.type !== 'Identifier') return;
+        if (node.id.name === 'revalidate') {
+          context.report({ node, messageId: 'pathCache', data: { what: 'export const revalidate' } });
+        } else if (node.id.name === 'dynamic' && node.init?.type === 'Literal' && node.init.value === 'force-static') {
+          context.report({ node, messageId: 'pathCache', data: { what: "export const dynamic = 'force-static'" } });
+        }
+      },
       MemberExpression(node) {
         if (fixedSiteModule || !isProcessEnv(node.object)) return;
         const name = propertyName(node);

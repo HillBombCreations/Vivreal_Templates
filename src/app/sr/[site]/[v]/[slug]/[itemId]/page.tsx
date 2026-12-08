@@ -47,7 +47,7 @@ import { JsonLd, buildDetailJsonLd, buildShowEventJsonLd, siteOrganizationId } f
 import { withDetailBreadcrumbs } from "@/lib/seo/detailBreadcrumbJsonLd";
 // `applyScope` moved behind `lookupDetailItem` with the rest of the item
 // resolution, so this file no longer calls it directly.
-import { collectRichTextImageKeys, itemSegment, resolvePattern, stableRichTextImageUrl, isReservedPageSlug } from "@hillbombcreations/site-renderer";
+import { collectRichTextImageKeys, itemSegment, resolvePattern, stableRichTextImageUrl } from "@hillbombcreations/site-renderer";
 // The renderer's own inventory helpers, imported rather than reimplemented so
 // the "Out of stock" button and the JSON-LD availability claim on the same page
 // cannot disagree. Their contract: `tracked: false` means untracked, not zero.
@@ -84,13 +84,12 @@ import { renderItemDetail, resolveItemSummary } from "@/components/DetailItemSum
 import { applyContextOverrides } from "@/lib/detail/contextOverlay";
 import { resolveDetailCanonical } from "@/lib/detail/canonical";
 import { buildRouteCanonicalMetadata } from "@/lib/seo/routeMetadata";
-import { enforceDynamicUnlessIsr } from "@/lib/renderGate";
+import { enterSiteRoute, type SiteRouteParams } from "@/lib/site/siteRoute";
 import { connection } from "next/server";
 import { pageReadsQuery } from "@/lib/pages/pageReadsQuery";
 import { mayReadQuery, shopControlsHeld } from "@/lib/queryReadGate";
 import { readLookupQuery } from "@/lib/composition/lookupQuery";
-import { DETAIL_SENTINEL_PARAMS, isDetailSentinel, listStaticItemParams } from "@/lib/detail/staticItemParams";
-import { authoredStaticSlugs, describePrerenderLimits, planPrerenderLimits, siteDataBytes } from "@/lib/pages/prerenderBudget";
+import { isDetailSentinel } from "@/lib/detail/staticItemParams";
 import { currentSiteId } from "@/lib/site/currentSite";
 
 // ISR migration Phase 3. `revalidate` MUST be a literal — Next 16 parses route
@@ -125,24 +124,9 @@ export const revalidate = 300;
 //     that guarantee goes with it.
 export const dynamicParams = true;
 
+// T2: no page is built ahead; each renders on its first request and is then cached (ISR).
 export async function generateStaticParams(): Promise<{ slug: string; itemId: string }[]> {
-  const siteData = await getSiteData();
-  // The per-site prerender budget (src/lib/pages/prerenderBudget.ts), the same
-  // plan `[slug]` computes: inner pages first, items get what is left. An item
-  // past it renders on request, as before T11.
-  const dataBytes = siteDataBytes(siteData);
-  const limits = planPrerenderLimits(dataBytes, authoredStaticSlugs(siteData.pageConfigs, isReservedPageSlug).length);
-  const items = await listStaticItemParams(siteData.pageConfigs ?? [], {
-    servesCollectionDetail: (page) => servesCollectionDetail(page),
-    isPageTurnedOff: (page) => isPageTurnedOff(page),
-    collectionIdOf: (page) => page.detailPage?.itemCollectionId || getPageCollectionId(siteData, page.name, "") || undefined,
-    // The same cached 100-row read the build's fill pass makes for the page list.
-    readItems: async (collectionId) => (await getCollectionItems(collectionId, { limit: 100 })).items,
-    segmentOf: (item, itemKeyField) => itemSegment(item, itemKeyField),
-    isReservedSlug: (slug) => isReservedPageSlug(slug),
-  }, limits.items);
-  console.log(describePrerenderLimits("[slug]/[itemId]", dataBytes, limits, items.length));
-  return [...items, { ...DETAIL_SENTINEL_PARAMS }];
+  return [];
 }
 
 // `fetchCache = "force-no-store"` was REMOVED here by B1.1
@@ -243,14 +227,13 @@ function redirectOrNotFound(siteData: SiteData, path: string): never {
 }
 
 interface Props {
-  params: Promise<{ slug: string; itemId: string }>;
+  params: Promise<SiteRouteParams & { slug: string; itemId: string }>;
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }
 
 export default async function DynamicItemPage({ params, searchParams }: Props) {
-  // ISR gate. FIRST statement: with SITE_RENDER_MODE unset nothing below this
-  // line runs during `next build`.
-  await enforceDynamicUnlessIsr();
+  // T2 (B5): the site from the params first, and no render-mode gate: this page is ISR.
+  await enterSiteRoute(params);
   const { slug, itemId } = await params;
   // The bailing sentinel (T11): never a real address, and the reason this route
   // has no build fallback. `connection()` BEFORE `notFound()`, so its prerender
@@ -1321,9 +1304,8 @@ async function findMenuItemForMeta(
 }
 
 export async function generateMetadata({ params }: Props) {
-  // Same gate as the page, for the same reason: a gate-off build must not make
-  // a `siteDetails` read that `force-dynamic` used to skip.
-  await enforceDynamicUnlessIsr();
+  // T2: the site from the params, as the page.
+  await enterSiteRoute(params);
   const { slug, itemId } = await params;
   const siteData = await getSiteData();
   // RW4-7: on a degraded read the page list is empty because nothing was

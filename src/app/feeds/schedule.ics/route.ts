@@ -26,7 +26,8 @@ import { DEFAULT_BACKOFF_MS, fetchWithReconnect } from '@/lib/api/fetchWithRecon
 import { edgeRouteIsDemo, withDemoRobotsHeader } from '@/lib/seo/demoRobotsHeader';
 
 export const runtime = 'edge';
-export const revalidate = 3600;
+// Release E (hosting design 6.3): dynamic, its site from the request (it was cached 3600 s for one site per app).
+export const dynamic = 'force-dynamic';
 
 const EMPTY_VCALENDAR = [
   'BEGIN:VCALENDAR',

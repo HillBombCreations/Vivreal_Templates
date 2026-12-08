@@ -5,6 +5,7 @@ import Footer from "@/components/Footer";
 import BookingManageClient from "@/components/Booking/BookingManageClient";
 import { getSiteData } from "@/lib/api/siteData";
 import { assertUpstreamHealthy } from "@/lib/api/siteData/degraded";
+import { enterSiteRoute, type SiteRouteParams } from "@/lib/site/siteRoute";
 
 /**
  * `/booking/manage` (owner ideas 2026-10-29, plan 3.4, T4): a customer's cancel
@@ -17,7 +18,9 @@ import { assertUpstreamHealthy } from "@/lib/api/siteData/degraded";
  */
 export const dynamic = "force-dynamic";
 
-export async function generateMetadata(): Promise<Metadata> {
+export async function generateMetadata({ params }: { params: Promise<SiteRouteParams> }): Promise<Metadata> {
+  // T2: the site from the params first. Still per request (a customer's cancel link).
+  await enterSiteRoute(params);
   await connection();
   const siteData = await getSiteData();
   const siteName = siteData?.businessInfo?.name || siteData?.name || "";
@@ -28,7 +31,9 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-export default async function BookingManagePage() {
+export default async function BookingManagePage({ params }: { params: Promise<SiteRouteParams> }) {
+  // T2: the site from the params first. Still per request (a customer's cancel link).
+  await enterSiteRoute(params);
   await connection();
   const siteData = await getSiteData();
   assertUpstreamHealthy(siteData);

@@ -10,7 +10,7 @@ import { refuseUnknownEmptiness } from "@/lib/degradedPageRefusal";
 import { resolveSitePublicBase, buildOgImageUrl } from "@/lib/og/ogImage";
 import { buildRouteCanonicalMetadata } from "@/lib/seo/routeMetadata";
 import { buildPageRobotsMetadata, buildEmptyPageMetadata } from "@/lib/seo/pageIndexing";
-import { CHECKOUT_RESULT_SLUGS, resolvePageForSlug } from "@/lib/pages/builtInPages";
+import { resolvePageForSlug } from "@/lib/pages/builtInPages";
 import { pageMetaText, readBusinessFacts } from "@/lib/seo/pageMetaText";
 import { isPageTurnedOff } from "@/lib/pages/pageEnabled";
 import { legacySubscribeCollectionId } from "@/lib/pages/subscribeCollection";
@@ -31,7 +31,7 @@ import RecordPurchaseGoal from "@/components/Checkout/RecordPurchaseGoal";
 import ConfirmedOrderGate from "@/components/Checkout/ConfirmedOrderGate";
 import { shopHrefFrom } from "@/lib/orderConfirmationGate";
 import { renderComposedPage, composedPageIsEmpty } from "@/lib/renderComposedPage";
-import { composePage, renderedHeroFor, resolvePagePalette, TitleBand, shouldRenderTitleBand, isReservedPageSlug, findShopPage } from "@hillbombcreations/site-renderer";
+import { composePage, renderedHeroFor, resolvePagePalette, TitleBand, shouldRenderTitleBand, findShopPage } from "@hillbombcreations/site-renderer";
 import { pageTreatmentStyle } from "@/lib/pageTreatment";
 import RichTextImages from "@/components/RichTextImages";
 import ListLoadFailedNotice from "@/components/ListLoadFailedNotice";
@@ -39,10 +39,6 @@ import { JsonLd } from "@/components/JsonLd";
 import { pageListingEventsJsonLd } from "@/lib/seo/listingEvents";
 import { buildPageContext } from "@/lib/api/composition/buildPageContext";
 import type { PageContextResult } from "@/lib/api/composition/buildPageContext";
-import { collectBindingTargets } from "@/lib/api/composition/bindings";
-import { getCollectionItems, getIntegrationItems } from "@/lib/api/collections";
-import { SNAPSHOT_RECORDER } from "@/lib/api/client";
-import { fillSnapshotAtBuild } from "@/lib/api/snapshot/fill";
 import { pageMustDecideEmptiness } from "@/lib/api/composition/pageEmptiness";
 import { liveProductsOverrides } from "@/components/PageTemplates/liveProductsOverrides";
 import CoordinatedScheduleComposed from "@/components/PageTemplates/CoordinatedScheduleComposed";
@@ -51,12 +47,9 @@ import { readLookupQuery } from "@/lib/composition/lookupQuery";
 import type { PageConfig, SiteData } from "@/types/SiteData";
 // S2/OD#3 — schedule view type for ?view= param validation.
 import type { ScheduleView } from "@hillbombcreations/site-renderer";
-import { enforceDynamicUnlessIsr } from "@/lib/renderGate";
-import { slugsForStaticParams } from "@/lib/pages/staticParams";
-import { authoredStaticSlugs, capSlugParams, describePrerenderLimits, planPrerenderLimits, siteDataBytes } from "@/lib/pages/prerenderBudget";
+import { enterSiteRoute, type SiteRouteParams } from "@/lib/site/siteRoute";
 import { pageReadsQuery } from "@/lib/pages/pageReadsQuery";
 import { mayReadQuery, shopControlsHeld } from "@/lib/queryReadGate";
-import { currentSiteId } from "@/lib/site/currentSite";
 
 // ISR migration Phase 3. Both values MUST be literals — Next 16 parses route
 // segment config out of this file's source and hard-fails the build on any
@@ -101,51 +94,9 @@ export const dynamicParams = true;
  * `force-dynamic` did, and every URL serves a normal dynamic 200. The gate
  * belongs in the render, and only in the render.
  */
+// T2: no page is built ahead; each renders on its first request and is then cached (ISR).
 export async function generateStaticParams(): Promise<{ slug: string }[]> {
-  const siteData = await getSiteData();
-  // The render floor's build-time fill pass (vivreal-hq
-  // docs/bugs/site-first-read-fallback/plan.md, Change 2): reads no prerender
-  // makes (nested pages, product supplemental feeds, detail context lists),
-  // through the same readers the runtime uses, plus the manifest of keys the
-  // snapshot is expected to hold. Inert unless the build wrapper is recording.
-  // It never throws and never changes this list: a failed read is retried once
-  // and then reported as uncovered, and a planner fault (a malformed page
-  // config) writes a shell-only manifest the wrapper reports as
-  // `snapshot_fill_error`, so the build still succeeds on a valid siteDetails.
-  await fillSnapshotAtBuild(siteData, {
-    siteId: await currentSiteId(),
-    recorder: SNAPSHOT_RECORDER,
-    targetsOf: collectBindingTargets,
-    getCollectionItems,
-    getIntegrationItems,
-    // Exactly what the detail route renders a nested page with: no shopper query.
-    buildNestedPageContext: (page) =>
-      buildPageContext({ siteData, page, isHome: false, productQuery: parseProductQuery({}) }),
-    log: (line) => console.log(line),
-  });
-  // The checkout result slugs are the only ones this route serves with no
-  // stored page (`resolvePageForSlug`), so they are the always-on list. They
-  // also guarantee a NON-EMPTY result on every site, which the docblock above
-  // explains is the difference between a working fleet and a 500. Privacy and
-  // terms used to be here and are not: a site with no stored policy page now
-  // answers 404 for them (owner decision 2026-10-14, no invented legal text).
-  //
-  // Review B1 (owner ideas PR 11): never a reserved name. A fixed route
-  // (`/book`, `/booking/manage`, `/api`, ...) and this list claiming the same
-  // path made the build write `/book` as an ISR page of THIS route, and the
-  // fixed `force-dynamic` route then answered 500 on it. An owner's own `book`
-  // page is served by `src/app/book/page.tsx` (it hands it to this route's
-  // render, dynamic) and `booking` by this route on request.
-  const listed = slugsForStaticParams(siteData.pageConfigs, CHECKOUT_RESULT_SLUGS)
-    .filter((slug) => !isReservedPageSlug(slug));
-  // The per-site prerender budget (src/lib/pages/prerenderBudget.ts): a page
-  // past it is not listed and renders on request, as before T10, so a site
-  // with a large record cannot push its build past Amplify's output cap.
-  const dataBytes = siteDataBytes(siteData);
-  const limits = planPrerenderLimits(dataBytes, authoredStaticSlugs(siteData.pageConfigs, isReservedPageSlug).length);
-  const slugs = capSlugParams(listed, CHECKOUT_RESULT_SLUGS, limits.slugs);
-  console.log(describePrerenderLimits("[slug]", dataBytes, limits, slugs.length));
-  return slugs.map((slug) => ({ slug }));
+  return [];
 }
 
 // Formats migrated to the unified composePage() pipeline (Plan 4). Migrated one
@@ -317,12 +268,11 @@ export default async function DynamicPage({
   params,
   searchParams,
 }: {
-  params: Promise<{ slug: string }>;
+  params: Promise<SiteRouteParams & { slug: string }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  // ISR gate. FIRST statement: with SITE_RENDER_MODE unset nothing below this
-  // line runs during `next build`.
-  await enforceDynamicUnlessIsr();
+  // T2 (B5): the site from the params first, and no render-mode gate: this page is ISR.
+  await enterSiteRoute(params);
   const { slug } = await params;
   const siteData = await getSiteData();
   // A degraded read must never 404 a page that exists. `getSiteData()` hands
@@ -916,12 +866,11 @@ export async function generateMetadata({
   params,
   searchParams,
 }: {
-  params: Promise<{ slug: string }>;
+  params: Promise<SiteRouteParams & { slug: string }>;
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  // Same gate as the page, for the same reason: a gate-off build must not make
-  // a `siteDetails` read that `force-dynamic` used to skip.
-  await enforceDynamicUnlessIsr();
+  // T2: the site from the params, as the page.
+  await enterSiteRoute(params);
   const { slug } = await params;
   const siteData = await getSiteData();
   // RW4-7: on a degraded read the page list is empty because nothing was

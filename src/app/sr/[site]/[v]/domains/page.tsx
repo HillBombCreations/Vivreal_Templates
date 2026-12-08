@@ -7,7 +7,7 @@ import DomainSearch from "@/components/DomainSearch";
 import { getSiteData } from "@/lib/api/siteData";
 import { buildRouteCanonicalMetadata } from "@/lib/seo/routeMetadata";
 import { resolveSitePublicBase } from "@/lib/og/ogImage";
-import { enforceDynamicUnlessIsr } from "@/lib/renderGate";
+import { enterSiteRoute, type SiteRouteParams } from "@/lib/site/siteRoute";
 import Link from "next/link";
 import type { PageConfig as RendererPageConfig } from "@hillbombcreations/site-renderer";
 import { JsonLd } from "@/components/JsonLd";
@@ -89,11 +89,9 @@ export const revalidate = 300;
  */
 const LIGHT_MASTHEAD = { hero: { variant: "minimal" } } as unknown as RendererPageConfig;
 
-export async function generateMetadata(): Promise<Metadata> {
-  // Same gate as the page, for the same reason `src/app/page.tsx` gives: without
-  // it a gate-off build would still run this function and make a `siteDetails`
-  // read per route that the pre-ISR `force-dynamic` skipped entirely.
-  await enforceDynamicUnlessIsr();
+export async function generateMetadata({ params }: { params: Promise<SiteRouteParams> }): Promise<Metadata> {
+  // T2: the site from the params first, and no render-mode gate: this page is ISR.
+  await enterSiteRoute(params);
   if (!servesPublicDomainSearch(await currentSiteId())) return {};
 
   const siteData = await getSiteData();
@@ -111,8 +109,8 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-export default async function DomainsPage() {
-  await enforceDynamicUnlessIsr();
+export default async function DomainsPage({ params }: { params: Promise<SiteRouteParams> }) {
+  await enterSiteRoute(params);
 
   // Fails closed. An unset or unexpected SITE_ID renders no page rather than
   // the wrong one, which on a fleet app is the only safe direction.

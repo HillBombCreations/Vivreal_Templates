@@ -31,10 +31,30 @@ test('ALLOW the fixed site module and other env reads; REFUSE a site env read an
   });
 });
 
+test('ALLOW page caching under /sr/ and /pk/; REFUSE revalidate or force-static on any other route', () => {
+  ruleTester.run('hosting-boundaries', rule, {
+    valid: [
+      { code: 'export const revalidate = 300;', filename: at('src/app/sr/[site]/[v]/page.tsx') },
+      { code: 'export const revalidate = 300;', filename: at('src/app/pk/[host]/page.tsx') },
+      { code: "export const dynamic = 'force-dynamic';", filename: at('src/app/robots.tsx') },
+      { code: 'const revalidate = 300;', filename: at('src/app/icon.tsx') },
+      { code: 'export const revalidate = 300;', filename: at('src/lib/renderMode.ts') },
+    ],
+    invalid: [
+      { code: 'export const revalidate = 300;', filename: at('src/app/icon.tsx'), errors: [{ messageId: 'pathCache' }] },
+      { code: 'export const revalidate = 3600;', filename: at('src/app/feeds/schedule.ics/route.ts'), errors: [{ messageId: 'pathCache' }] },
+      { code: "export const dynamic = 'force-static';", filename: at('src/app/robots.tsx'), errors: [{ messageId: 'pathCache' }] },
+      { code: 'export const revalidate = 300;', filename: at('src/app/srx/page.tsx'), errors: [{ messageId: 'pathCache' }] },
+    ],
+  });
+});
+
 test('REFUSE through the real config: a new process.env.SITE_ID read under src/ fails lint; the fixed module passes', async () => {
   const eslint = new ESLint({ cwd: ROOT });
   const [bad] = await eslint.lintText('export const id = process.env.SITE_ID;\n', { filePath: at('src/lib/newReader.ts') });
   assert.ok(bad.messages.some((m) => m.ruleId === 'hosting/hosting-boundaries'), 'the config loads the rule for src/');
   const [good] = await eslint.lintText('export const id = process.env.SITE_ID;\n', { filePath: at('src/lib/hosting/fixedSite.ts') });
   assert.equal(good.messages.filter((m) => m.ruleId === 'hosting/hosting-boundaries').length, 0);
+  const [icon] = await eslint.lintText('export const revalidate = 300;\n', { filePath: at('src/app/icon.tsx') });
+  assert.ok(icon.messages.some((m) => m.ruleId === 'hosting/hosting-boundaries'), 'restoring revalidate on a root route fails lint');
 });

@@ -5,6 +5,7 @@ import Navbar from "@/components/Navigation/Navbar";
 import Footer from "@/components/Footer";
 import BookingClient from "@/components/Booking/BookingClient";
 import SlugPage, { generateMetadata as slugMetadata } from "../[slug]/page";
+import { enterSiteRoute, type SiteRouteParams } from "@/lib/site/siteRoute";
 import { getSiteData } from "@/lib/api/siteData";
 import { assertUpstreamHealthy, isDegradedSiteData } from "@/lib/api/siteData/degraded";
 import {
@@ -35,29 +36,35 @@ import { resolveServiceNames } from "@/lib/booking/serviceNames";
 export const dynamic = "force-dynamic";
 
 type Props = {
+  params: Promise<SiteRouteParams>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
-const BOOK_PARAMS = Promise.resolve({ slug: BOOK_SLUG });
+// T2: the owner's own `book` page renders under this site's params.
+const bookParams = async (params: Promise<SiteRouteParams>) => ({ ...(await params), slug: BOOK_SLUG });
 
-export async function generateMetadata({ searchParams }: Props): Promise<Metadata> {
+export async function generateMetadata({ params, searchParams }: Props): Promise<Metadata> {
+  // T2: the site from the params first. Still per request (plan 3.8: booking is decided per request).
+  await enterSiteRoute(params);
   await connection();
   const siteData = await getSiteData();
   if (isDegradedSiteData(siteData)) return {};
   const decision = decideBookPage(siteData);
-  if (decision.kind === "owner-page") return slugMetadata({ params: BOOK_PARAMS, searchParams });
+  if (decision.kind === "owner-page") return slugMetadata({ params: bookParams(params), searchParams });
   const siteName = siteData?.businessInfo?.name || siteData?.name || "";
   if (decision.kind === "not-found") return { title: `Not Found | ${siteName}` };
   return { title: siteName ? `Book | ${siteName}` : "Book" };
 }
 
-export default async function BookPage({ searchParams }: Props) {
+export default async function BookPage({ params, searchParams }: Props) {
+  // T2: the site from the params first. Still per request (plan 3.8: booking is decided per request).
+  await enterSiteRoute(params);
   await connection();
   const siteData = await getSiteData();
   // A degraded read must never 404 a page that exists: 5xx, come back later.
   assertUpstreamHealthy(siteData);
   const decision = decideBookPage(siteData);
-  if (decision.kind === "owner-page") return SlugPage({ params: BOOK_PARAMS, searchParams });
+  if (decision.kind === "owner-page") return SlugPage({ params: bookParams(params), searchParams });
   if (decision.kind === "not-found") return notFound();
 
   const staff = staffChoices(siteData.booking);

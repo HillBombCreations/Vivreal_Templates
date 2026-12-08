@@ -109,12 +109,6 @@ test('the off and seed-only guards still run before the missing-page 404', () =>
   assert.ok(off < seed && seed < missing);
 });
 
-test('the prerender list is always-on only for the built-in checkout slugs, never privacy or terms', () => {
-  // Non-empty on every site is load-bearing (see staticParams.test.ts); the
-  // checkout result slugs are what keep it so now.
-  assert.match(source, /slugsForStaticParams\(siteData\.pageConfigs, CHECKOUT_RESULT_SLUGS\)/);
-});
-
 test('the off guard runs AFTER the degraded-read guard, so an upstream wobble cannot 404 a live page', () => {
   // On a degraded read `pageConfigs` is empty and every lookup misses. Missing
   // is not off (`isPageTurnedOff(undefined) === false`), but the ordering is
@@ -150,7 +144,7 @@ test('both the render and the metadata resolve pages through the built-in-aware 
   assert.equal(lookups.length, 2, 'DynamicPage and generateMetadata');
   assert.match(
     source,
-    /import \{ CHECKOUT_RESULT_SLUGS, resolvePageForSlug \} from "@\/lib\/pages\/builtInPages"/,
+    /import \{ resolvePageForSlug \} from "@\/lib\/pages\/builtInPages"/,
   );
   assert.doesNotMatch(
     source,
@@ -205,28 +199,6 @@ test('the subscribe fallback resolves its list through the tested helper', () =>
   assert.doesNotMatch(source, /collections\?\.\[0\]/, 'no inline read of the legacy mirror');
 });
 
-// ── review B1: no reserved name in the build list ─────────────────────────
-test('the build list never claims a fixed route\'s path', () => {
-  assert.match(
-    source,
-    /const listed = slugsForStaticParams\(siteData\.pageConfigs, CHECKOUT_RESULT_SLUGS\)\s*\.filter\(\(slug\) => !isReservedPageSlug\(slug\)\)/,
-    'an owner page called book would be prerendered by this route and 500 at /book',
-  );
-});
-
-// ── fix-forward 2026-10-30: the per-site prerender budget ────────────────
-test('the build list is cut to the site prerender budget, keeping the checkout slugs', () => {
-  // Without the cut, help.vivreal.io listed every inner page and its build hit
-  // Amplify's output cap (promote run 41089220307). The checkout slugs must
-  // survive it: they keep the list non-empty and the route free of a fallback.
-  assert.match(
-    source,
-    /planPrerenderLimits\(dataBytes, authoredStaticSlugs\(siteData\.pageConfigs, isReservedPageSlug\)\.length\)/,
-  );
-  assert.match(source, /const slugs = capSlugParams\(listed, CHECKOUT_RESULT_SLUGS, limits\.slugs\);/);
-  assert.match(source, /return slugs\.map\(\(slug\) => \(\{ slug \}\)\);/);
-});
-
 // ── owner ideas T7: the link page ─────────────────────────────────────────
 test('the link page is a recognised format AND takes the plain delegation', () => {
   // Without the Set entry a links page 404s (the /shop lesson). Without the
@@ -238,12 +210,12 @@ test('the link page is a recognised format AND takes the plain delegation', () =
 });
 
 test('a link tap reaches the beacon through the renderer context', () => {
-  const providers = fs.readFileSync(new URL('../../components/Providers/index.tsx', import.meta.url), 'utf8');
+  const providers = fs.readFileSync(new URL('../../../../../components/Providers/index.tsx', import.meta.url), 'utf8');
   assert.match(providers, /onLinkTap=\{recordLinkTap\}/);
   assert.match(providers, /import \{ recordGoal, recordLinkTap \} from '@\/lib\/siteEvents'/);
 });
 
 test('a contact form result reaches the beacon through the renderer context (next release 2026-11, N2)', () => {
-  const providers = fs.readFileSync(new URL('../../components/Providers/index.tsx', import.meta.url), 'utf8');
+  const providers = fs.readFileSync(new URL('../../../../../components/Providers/index.tsx', import.meta.url), 'utf8');
   assert.match(providers, /onGoal=\{recordGoal\}/);
 });

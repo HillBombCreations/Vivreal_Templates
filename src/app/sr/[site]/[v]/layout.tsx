@@ -23,7 +23,7 @@ import '@hillbombcreations/site-renderer/styles/animations.css';
 import '@hillbombcreations/site-renderer/styles/image-treatments.css';
 import { getSiteData } from '@/lib/api/siteData';
 import { resolveSitePublicBase } from '@/lib/og/ogImage';
-import { buildRootMetadata } from '@/lib/seo/rootMetadata';
+import { buildRootMetadata, withRootIconLinks } from '@/lib/seo/rootMetadata';
 import { isQuotaError } from '@/lib/api/client';
 import { resolveSiteFont } from '@/lib/fonts/siteFont';
 import { siteFontStylesheets } from '@/lib/fonts/siteFontStylesheets';
@@ -81,10 +81,12 @@ import PreviewLinkNonce from '@/components/PreviewLinkNonce';
  * module so it can actually be unit-tested by calling the real function rather
  * than replicating its logic in a test file. See rootMetadata.test.ts.
  */
-export async function generateMetadata(): Promise<Metadata> {
+export async function generateMetadata({ params }: { params: Promise<SiteRouteParams> }): Promise<Metadata> {
+  // T2: the site from the params first (every entry point binds its own; Next renders them in parallel).
+  await enterSiteRoute(params);
   try {
     const siteData = await getSiteData();
-    return buildRootMetadata(siteData);
+    return withRootIconLinks(buildRootMetadata(siteData));
   } catch {
     const envOrigin = resolveSitePublicBase(null, { surface: 'deployed' });
     return envOrigin ? { metadataBase: new URL(envOrigin) } : {};
@@ -96,9 +98,12 @@ export async function generateMetadata(): Promise<Metadata> {
 import { Suspense } from "react";
 import RouteProgress from "@/components/Navigation/RouteProgress";
 import ContactButtonsChrome from "@/components/ContactButtonsChrome";
+import { enterSiteRoute, type SiteRouteParams } from "@/lib/site/siteRoute";
 import { currentSiteId } from "@/lib/site/currentSite";
 
-const RootLayout = async ({ children }: { children: ReactNode }) => {
+const RootLayout = async ({ children, params }: { children: ReactNode; params: Promise<SiteRouteParams> }) => {
+  // T2: this HTML root layout lives under /sr/[site]/[v] (U-SS-4); the site from the params first.
+  await enterSiteRoute(params);
   // F102 (react-hooks 7, `error-boundaries`): the try guards the site read
   // ONLY, as the catch below has always said; the page is built after it, so
   // no JSX is constructed inside the try. Same output for every site.
@@ -435,6 +440,11 @@ const RootLayout = async ({ children }: { children: ReactNode }) => {
         </body>
     </html>
   );
+}
+
+// T2: no page is built ahead; each renders on its first request and is then cached (ISR).
+export async function generateStaticParams(): Promise<SiteRouteParams[]> {
+  return [];
 }
 
 export default RootLayout;
