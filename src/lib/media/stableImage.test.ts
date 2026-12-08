@@ -131,7 +131,8 @@ test('ALLOW (c): every proxied picture carries nosniff and the SVG sandbox, on t
     for (const [name, value] of Object.entries(SAFETY)) assert.equal(res.headers.get(name), value, name);
   }
   const ogRender = src('../og/ogCardRender.tsx');
-  assert.ok(ogRender.includes("return proxyImage(signedUrl, { cacheControl: OG_CACHE_CONTROL, mediaOnly: false, oversize: 'none' });"), 'the OG proxy answers through the shared proxy');
+  // Release E, F165 G1-07: the OG proxy is media-only now (g107MediaFetch.test.ts).
+  assert.ok(ogRender.includes("return proxyImage(signedUrl, { cacheControl: OG_CACHE_CONTROL, mediaOnly: true, oversize: 'none' });"), 'the OG proxy answers through the shared proxy');
 });
 
 test('REFUSE (c): the 404 answer carries no image headers (nothing was proxied)', async () => {
