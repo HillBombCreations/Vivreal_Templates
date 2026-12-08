@@ -1,0 +1,57 @@
+// TPL-ENGINE-PIN (release E): the site engine is pinned EXACTLY, in package.json, in the lockfile's root
+// entry and in the lockfile's installed entry, with the published integrity. A lock that resolves any other
+// version (a caret pin, a regenerated lock, a hand edit of one of the three places) fails here, before an
+// Amplify or origin build installs something nobody reviewed.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const ENGINE = '@hillbombcreations/site-renderer';
+
+/** The pinned engine: release E's 1.104.0, published from the engine's merge b733de48. */
+const ENGINE_PIN = Object.freeze({
+  version: '1.104.0',
+  integrity: 'sha512-DEA4B4G/3KmH7feh+aARt2xf/ugMR16+u0HHGZW+ILzHb8OcHZgyoK4S7rQ6qVWEoqlcb9V6v4xFPrpT+DVj+w==',
+});
+
+type Manifest = { dependencies?: Record<string, string> };
+type Lock = { packages: Record<string, { version?: string; integrity?: string; dependencies?: Record<string, string> }> };
+
+/** Every place the pin can drift, as one list of named mismatches (empty means pinned). */
+function enginePinMismatches(pkg: Manifest, lock: Lock): string[] {
+  const out: string[] = [];
+  const declared = pkg.dependencies?.[ENGINE];
+  if (declared !== ENGINE_PIN.version) out.push(`package.json declares ${String(declared)}`);
+  const root = lock.packages['']?.dependencies?.[ENGINE];
+  if (root !== ENGINE_PIN.version) out.push(`lock root declares ${String(root)}`);
+  const entry = lock.packages[`node_modules/${ENGINE}`];
+  if (entry?.version !== ENGINE_PIN.version) out.push(`lock resolves ${String(entry?.version)}`);
+  if (entry?.integrity !== ENGINE_PIN.integrity) out.push('lock integrity is not the published one');
+  return out;
+}
+
+const readJson = <T,>(file: string): T => JSON.parse(readFileSync(path.join(ROOT, file), 'utf8')) as T;
+
+test('ALLOW: package.json and the lockfile pin the engine exactly at the published 1.104.0', () => {
+  assert.deepEqual(enginePinMismatches(readJson<Manifest>('package.json'), readJson<Lock>('package-lock.json')), []);
+});
+
+test('REFUSE: a lock resolving any other version, a caret pin or another integrity fails the pin', () => {
+  const pkg = readJson<Manifest>('package.json');
+  const lock = readJson<Lock>('package-lock.json');
+  const clone = (): Lock => JSON.parse(JSON.stringify(lock)) as Lock;
+
+  const otherVersion = clone();
+  otherVersion.packages[`node_modules/${ENGINE}`].version = '1.103.5';
+  assert.deepEqual(enginePinMismatches(pkg, otherVersion), ['lock resolves 1.103.5']);
+
+  const otherIntegrity = clone();
+  otherIntegrity.packages[`node_modules/${ENGINE}`].integrity = 'sha512-AAAA';
+  assert.deepEqual(enginePinMismatches(pkg, otherIntegrity), ['lock integrity is not the published one']);
+
+  const caret = { dependencies: { ...pkg.dependencies, [ENGINE]: `^${ENGINE_PIN.version}` } };
+  assert.deepEqual(enginePinMismatches(caret, lock), [`package.json declares ^${ENGINE_PIN.version}`]);
+});
