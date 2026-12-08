@@ -59,8 +59,8 @@ export async function bindSiteFromParams(params: { site?: unknown; v?: unknown }
   return site;
 }
 
-/** The site this render or request serves, or null when there is none. */
-export async function currentSite(): Promise<CurrentSite | null> {
+/** The site this render or request serves, read from its binding or the request headers. */
+async function readCurrentSite(): Promise<CurrentSite | null> {
   const key = requestKey(await loadWorkStorage());
   const bound = key ? BOUND.get(key) : undefined;
   if (bound) return bound;
@@ -94,6 +94,11 @@ export function boundSiteIdForTags(): string {
   return (key && BOUND.get(key)?.siteId) || '';
 }
 
+/** The site this render or request serves, or null when there is none. */
+export async function currentSite(): Promise<CurrentSite | null> {
+  return siteSource.currentSite();
+}
+
 /** The site id, or '' when there is none (the value an unset process-wide SITE_ID used to give). */
 export async function currentSiteId(): Promise<string> {
   return (await currentSite())?.siteId ?? '';
@@ -112,10 +117,21 @@ async function credentialsForSite(siteId: string): Promise<SiteCredentials | nul
   return getSiteResolver().credentialsFor(siteId);
 }
 
+/**
+ * The two reads every helper here goes through. A unit spec gives the code under test a site by
+ * swapping them with node:test's `mock.method(siteSource, ...)` (src/testSupport/giveSite.ts), the
+ * same path a request takes from here on; no process value stands in for a site. Sealed: nothing
+ * adds a read beside these two.
+ */
+export const siteSource = Object.seal({
+  currentSite: readCurrentSite,
+  credentialsFor: credentialsForSite,
+});
+
 /** The current site's keys, or null when there is no site or none are held for it. */
 export async function currentSiteCredentials(): Promise<SiteCredentials | null> {
-  const site = await currentSite();
-  return site ? credentialsForSite(site.siteId) : null;
+  const site = await siteSource.currentSite();
+  return site ? siteSource.credentialsFor(site.siteId) : null;
 }
 
 /** The current site's API key, or '' when there is none. */
@@ -129,9 +145,9 @@ export async function currentApiKey(): Promise<string> {
  * the meter key never travels.
  */
 export async function currentEdgeSite(): Promise<EdgeSite | null> {
-  const site = await currentSite();
+  const site = await siteSource.currentSite();
   if (!site) return null;
-  const creds = await credentialsForSite(site.siteId);
+  const creds = await siteSource.credentialsFor(site.siteId);
   if (!creds) return null;
   const { meterConfigFor } = await import('../api/internalTokenCore.ts');
   return { siteId: site.siteId, apiKey: creds.apiKey, meter: meterConfigFor(creds) };
@@ -139,8 +155,8 @@ export async function currentEdgeSite(): Promise<EdgeSite | null> {
 
 /** Site id and API key together, for a route that sends both upstream. */
 export async function currentSiteAndKey(): Promise<{ siteId: string; apiKey: string }> {
-  const site = await currentSite();
+  const site = await siteSource.currentSite();
   if (!site) return { siteId: '', apiKey: '' };
-  const creds = await credentialsForSite(site.siteId);
+  const creds = await siteSource.credentialsFor(site.siteId);
   return { siteId: site.siteId, apiKey: creds?.apiKey ?? '' };
 }

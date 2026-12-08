@@ -63,7 +63,7 @@ test('the local mode rule is the renderer\'s bookingModeOf, value for value', ()
 
 test('ALLOW (T14): booking off serves the owner\'s own book page through the [slug] render', () => {
   assert.deepEqual(decideBookPage({ pageConfigs: [ABOUT, OWNER_BOOK] }), { kind: 'owner-page' });
-  const source = fs.readFileSync(new URL('../../app/book/page.tsx', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../../app/sr/[site]/[v]/book/page.tsx', import.meta.url), 'utf8');
   assert.match(source, /if \(decision\.kind === "owner-page"\) return SlugPage\(\{ params: BOOK_PARAMS, searchParams \}\);/);
   assert.match(source, /if \(decision\.kind === "owner-page"\) return slugMetadata\(\{ params: BOOK_PARAMS, searchParams \}\);/);
   assert.match(source, /import SlugPage, \{ generateMetadata as slugMetadata \} from "\.\.\/\[slug\]\/page";/);
@@ -217,7 +217,7 @@ test('ALLOW (N3): service names Client sent come first; REFUSE: a blank name is 
 });
 
 test('/book reads the shop zone and closed days from the subset and names from Client first', () => {
-  const source = fs.readFileSync(new URL('../../app/book/page.tsx', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../../app/sr/[site]/[v]/book/page.tsx', import.meta.url), 'utf8');
   assert.match(source, /const timeZone = siteData\.booking\?\.timeZone \?\? siteData\.timezone;/);
   assert.match(source, /timeZone=\{timeZone\}/, 'the picker takes the same zone');
   assert.match(source, /days=\{bookingDays\(new Date\(\), timeZone, siteData\.booking\?\.closedWeekdays\)\}/);

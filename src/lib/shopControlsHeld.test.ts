@@ -11,7 +11,7 @@ import * as decision from "./queryReadDecision.ts";
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
 const OVERRIDES = read("../components/PageTemplates/liveProductsOverrides.tsx");
 const RENDER = read("./renderComposedPage.tsx");
-const ROUTES = ["../app/[slug]/page.tsx", "../app/[slug]/[itemId]/page.tsx"].map((p) => [p, read(p)] as const);
+const ROUTES = ["../app/sr/[site]/[v]/[slug]/page.tsx", "../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx"].map((p) => [p, read(p)] as const);
 
 test("T-1 ALLOW: held exactly when the page reads the query and this render may not", () => {
   assert.equal(typeof decision.shopControlsHeld, "function", "shopControlsHeld is exported");

@@ -44,7 +44,7 @@ const stripComments = (src: string): string =>
   src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
 const read = (rel: string): string => stripComments(readFileSync(new URL(rel, import.meta.url), 'utf8'));
 
-const ROUTE = read('../../app/[slug]/[itemId]/page.tsx');
+const ROUTE = read('../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx');
 const MONOLITH = read('./ProductsPageComposed/index.tsx');
 const COORDINATED = read('./CoordinatedProductsComposed/index.tsx');
 

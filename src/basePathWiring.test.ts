@@ -14,7 +14,12 @@ import { register } from 'node:module';
 
 process.env.VIVREAL_SITE_BASE_PATH = '/help';
 process.env.API_KEY = 'test-api-key';
-process.env.SITE_ID = 'test-site-id';
+// Release E (hosting design 6.3): the shared server finds its site by host, behind the edge secret,
+// which src/lib/hosting/gate.test.ts covers. These specs drive the rest of the real middleware, the
+// same code after the gate, through the fixed mode the two front-door builds run (one site, from
+// these values; an invented id built so no literal id sits in the source).
+process.env.VIVREAL_SITE_MODE = 'fixed';
+process.env.SITE_ID = 'a1'.repeat(12);
 
 register(new URL('./testSupport/middlewareLoader.mjs', import.meta.url).href);
 
@@ -34,7 +39,11 @@ let fetchCalls: string[] = [];
 /** A healthy edge map: two live pages and authored redirects, as a migrated site carries them. */
 function useHealthyMap() {
   globalThis.fetch = (async (input: string | URL | Request) => {
-    fetchCalls.push(String(input instanceof Request ? input.url : input));
+    const url = String(input instanceof Request ? input.url : input);
+    // The fixed mode's version read (src/lib/hosting/fixedVersion.ts) is not a site data read; a
+    // failed one serves version 0, so it answers 404 here and is not counted.
+    if (url.includes('/tenant/siteVersion?')) return new Response('{}', { status: 404 });
+    fetchCalls.push(url);
     return new Response(
       JSON.stringify({
         success: true,
@@ -57,7 +66,11 @@ function useHealthyMap() {
 /** Records every request and answers 200 `{}`. */
 function useRecordingFetch() {
   globalThis.fetch = (async (input: string | URL | Request) => {
-    fetchCalls.push(String(input instanceof Request ? input.url : input));
+    const url = String(input instanceof Request ? input.url : input);
+    // The fixed mode's version read (src/lib/hosting/fixedVersion.ts) is not a site data read; a
+    // failed one serves version 0, so it answers 404 here and is not counted.
+    if (url.includes('/tenant/siteVersion?')) return new Response('{}', { status: 404 });
+    fetchCalls.push(url);
     return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch; // only the call shape the callers use
 }
@@ -68,7 +81,7 @@ beforeEach(() => {
 });
 
 interface StubResponse {
-  kind: 'response' | 'next' | 'redirect';
+  kind: 'response' | 'next' | 'rewrite' | 'redirect';
   status: number;
   headers: Headers;
 }

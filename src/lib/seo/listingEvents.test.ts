@@ -272,8 +272,8 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
 
 test('SOURCE: each composed render site gives eventRows the exact input it gives composePage', () => {
   const sites: Array<[string, RegExp, RegExp]> = [
-    [path.join('app', 'page.tsx'), /composePage\(composeInput\)/, /pageListingEventsJsonLd\(siteData, composeInput, "\/"\)/],
-    [path.join('app', '[slug]', 'page.tsx'), /composePage\(composeInput\)/, /pageListingEventsJsonLd\(siteData, composeInput, `\/\$\{composedPage\.slug \?\? ""\}`\)/],
+    [path.join('app', 'sr', '[site]', '[v]', 'page.tsx'), /composePage\(composeInput\)/, /pageListingEventsJsonLd\(siteData, composeInput, "\/"\)/],
+    [path.join('app', 'sr', '[site]', '[v]', '[slug]', 'page.tsx'), /composePage\(composeInput\)/, /pageListingEventsJsonLd\(siteData, composeInput, `\/\$\{composedPage\.slug \?\? ""\}`\)/],
     [path.join('lib', 'renderComposedPage.tsx'), /composePage\(composeInput\)/, /pageListingEventsJsonLd\(siteData, composeInput, `\/\$\{composedPage\.slug \?\? ''\}`\)/],
   ];
   for (const [file, composed, marked] of sites) {
@@ -294,7 +294,7 @@ test('SOURCE: the show detail arm and the listing builder are the only Event bui
   const files = sourceFiles(SRC);
   assert.ok(files.length > 200, `positive control: read ${files.length} source files`);
   const builderCalls = files.flatMap((f) => (fs.readFileSync(f, 'utf8').match(/(?<!function )buildShowEventJsonLd\(/g) ?? []).map(() => path.relative(SRC, f)));
-  assert.deepEqual(builderCalls.sort(), [path.join('app', '[slug]', '[itemId]', 'page.tsx'), path.join('components', 'JsonLd', 'eventSchema.ts')].sort());
+  assert.deepEqual(builderCalls.sort(), [path.join('app', 'sr', '[site]', '[v]', '[slug]', '[itemId]', 'page.tsx'), path.join('components', 'JsonLd', 'eventSchema.ts')].sort());
   const listingCallers = files.filter((f) => /buildListingEventsJsonLd\(/.test(fs.readFileSync(f, 'utf8')) && !f.endsWith('eventSchema.ts')).map((f) => path.relative(SRC, f));
   assert.deepEqual(listingCallers, [path.join('lib', 'seo', 'listingEvents.ts')]);
 });

@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readLookupQuery } from "./lookupQuery.ts";
 
-const ROUTE = readFileSync(new URL("../../app/[slug]/[itemId]/page.tsx", import.meta.url), "utf8")
+const ROUTE = readFileSync(new URL("../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx", import.meta.url), "utf8")
   .replace(/\/\*[\s\S]*?\*\//g, "")
   .replace(/(^|[^:])\/\/[^\n]*/g, "$1");
 

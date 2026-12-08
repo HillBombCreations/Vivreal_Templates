@@ -123,7 +123,7 @@ test('isSelfRedirectLoop: an absolute-URL target pointing at the same path IS a 
 // isSameOriginRedirectTarget's own decision-table tests moved to
 // `redirects.test.ts` (docs/bugs/templates-soft-404-and-301-status, Change A)
 // when the predicate relocated to `@/lib/redirects` — it is now shared by
-// `middleware.ts` AND `src/app/[slug]/[itemId]/page.tsx`'s
+// `middleware.ts` AND `src/app/sr/[site]/[v]/[slug]/[itemId]/page.tsx`'s
 // `redirectOrNotFound()`, not an edge-only concern.
 
 test('getEdgeSiteMap: empty/absent redirect map ⇒ no redirect resolvable (redirects is [])', async () => {

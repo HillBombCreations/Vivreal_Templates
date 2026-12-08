@@ -90,7 +90,7 @@ test('ALLOW (live fixture): every Comedy Collective show and team member from th
 });
 
 // The route cannot load here (JSX), so its wiring is pinned in source.
-const route = readFileSync(new URL('../../app/[slug]/[itemId]/page.tsx', import.meta.url), 'utf8');
+const route = readFileSync(new URL('../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx', import.meta.url), 'utf8');
 const siteData = readFileSync(new URL('../api/siteData/index.tsx', import.meta.url), 'utf8');
 
 test('SOURCE PIN: both arms redirect an id address permanently, and the sitemap lists readable addresses', () => {

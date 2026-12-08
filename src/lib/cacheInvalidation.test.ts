@@ -147,7 +147,7 @@ test('the two profiles are genuinely different at the manifest level', async () 
 /**
  * Wiring pin: the behaviour above is only reached if the route actually passes
  * the tested profile. `route.ts` imports `next/server` so `node --test` cannot
- * load it (same tradeoff as src/app/[slug]/page.test.ts).
+ * load it (same tradeoff as src/app/sr/[site]/[v]/[slug]/page.test.ts).
  */
 const routeSource = fs.readFileSync(
   new URL('../app/api/revalidate/route.ts', import.meta.url),

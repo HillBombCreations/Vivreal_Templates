@@ -116,7 +116,7 @@ test("the input's item getters are sync reads of prefetched maps (buildPageConte
 /* ── the wiring ────────────────────────────────────────────────────────────── */
 
 test('the home route computes the hero through the Mood gate and passes it by conditional spread', () => {
-  const home = code(read('../../app/page.tsx'));
+  const home = code(read('../../app/sr/[site]/[v]/page.tsx'));
   assert.match(home, /const renderedHero = darkRenderedHero\(siteData\.chrome, input, renderedHeroFor\);/);
   assert.match(home, /<Navbar\s+page=\{homePageConfig as unknown as RendererPageConfig\}\s+\{\.\.\.\(renderedHero \? \{ renderedHero \} : \{\}\)\}\s+\/>/);
   // REFUSE: no direct call that would bypass the gate, and no attribute form that sends `renderedHero: null`.
@@ -359,7 +359,7 @@ test("COLLECTION_READING_HERO_VARIANTS is exact: the renderer's answer moves wit
 });
 
 test('the [slug] route awaits the input above the boundary only behind the gate, and reads once', () => {
-  const slug = code(read('../../app/[slug]/page.tsx'));
+  const slug = code(read('../../app/sr/[site]/[v]/[slug]/page.tsx'));
   assert.match(
     slug,
     /const heroContext: PageContextResult \| undefined = needsHeroInputAbove\(siteData\.chrome, composedPage\)\s*\?\s*await buildPageContext\(\{ siteData, page: composedPage, isHome: false, productQuery \}\)\s*:\s*undefined;/,

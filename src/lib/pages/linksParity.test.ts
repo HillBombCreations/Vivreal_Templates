@@ -37,6 +37,8 @@ const links: Links = await import("@hillbombcreations/site-renderer/links").then
 );
 
 const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "app");
+/** A site's pages live under /sr/[site]/[v] (release E, hosting design 6.3) and are served at the root, so they are walked as root addresses. */
+const SITE_PAGES = path.join(APP, "sr", "[site]", "[v]");
 
 /** Machine routes, never a menu link's destination, each with its reason. */
 const MACHINE: Readonly<Record<string, string>> = Object.freeze({
@@ -57,7 +59,7 @@ function servedAddresses(dir: string, prefix = ""): string[] {
   const out: string[] = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.isDirectory()) {
-      if (prefix === "" && Object.hasOwn(MACHINE, entry.name)) continue;
+      if (prefix === "" && (Object.hasOwn(MACHINE, entry.name) || entry.name === "sr")) continue;
       out.push(...servedAddresses(path.join(dir, entry.name), `${prefix}/${entry.name}`));
     } else if (!MACHINE_FILES.has(entry.name) && ROUTE_FILE.test(entry.name)) {
       if (entry.name === "robots.tsx") out.push(`${prefix}/robots.txt`);
@@ -72,7 +74,7 @@ function unexplained(addresses: readonly string[], fixed: readonly string[]): st
 }
 
 test("T-765-4 ALLOW: every served address is a page route or one of the engine's FIXED_ROUTES", () => {
-  const served = servedAddresses(APP);
+  const served = [...servedAddresses(APP), ...servedAddresses(SITE_PAGES)];
   assert.ok(served.includes("/book") && served.includes("/sitemap.xml"), "control: the walk sees known routes");
   assert.deepEqual(unexplained(served, links.FIXED_ROUTES), []);
   assert.equal(links.FIXED_ROUTES.length, 8);

@@ -19,7 +19,7 @@ const triggerSrc = fs.readFileSync(
 const trigger = stripComments(triggerSrc);
 
 const pageSrc = fs.readFileSync(
-  new URL("../../app/[slug]/page.tsx", import.meta.url),
+  new URL("../../app/sr/[site]/[v]/[slug]/page.tsx", import.meta.url),
   "utf8",
 );
 const page = stripComments(pageSrc);

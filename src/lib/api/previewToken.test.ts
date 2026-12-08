@@ -299,7 +299,7 @@ test('the enable URL is site-relative and carries a sanitised target', () => {
  * `client.ts` imports `server-only` and `middleware.ts` imports `next/server`,
  * so `node --test` cannot load either. These pin only that each still reaches
  * the behaviour proven above — same tradeoff, for the same reason, as
- * src/app/[slug]/page.test.ts. Matched on names, never on formatting.
+ * src/app/sr/[site]/[v]/[slug]/page.test.ts. Matched on names, never on formatting.
  */
 const clientSource = fs.readFileSync(new URL('./client.ts', import.meta.url), 'utf8');
 const middlewareSource = fs.readFileSync(

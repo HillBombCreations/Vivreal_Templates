@@ -26,7 +26,7 @@ test('ALLOW (W25-6ca): a site with the three contact button keys emits the three
 });
 
 test('REFUSE (W25-6ca): a site without them emits none, byte-identical to the output before 1.85.3 but for the 1.103.3 derived border', () => {
-  // The literal is what the pre-change function (d2a2b71, src/app/layout.tsx) returned for SITE.
+  // The literal is what the pre-change function (d2a2b71, src/app/sr/[site]/[v]/layout.tsx) returned for SITE.
   // BRAND-FALLBACK (renderer 1.103.3, design/brand-fallback/design.md): SITE stores no border, so it
   // now gains the engine's derived --border (its main colour at 25%; themeParity.test.ts group (v)
   // pins the rule); every other property is the old literal, value for value.

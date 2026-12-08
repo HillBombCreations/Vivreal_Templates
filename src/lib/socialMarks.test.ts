@@ -59,7 +59,7 @@ test("F649 REFUSE: a site with no social links preloads nothing; the layout wrap
   const { siteSocialPlatforms } = (await import(PLATFORMS.href)) as typeof import("./socialMarkPlatforms.ts");
   assert.deepEqual(siteSocialPlatforms({}), []);
   assert.deepEqual(siteSocialPlatforms(null), []);
-  const layout = readFileSync(new URL("../app/layout.tsx", import.meta.url), "utf8");
+  const layout = readFileSync(new URL("../app/sr/[site]/[v]/layout.tsx", import.meta.url), "utf8");
   assert.match(layout, /<SocialMarksReady platforms=\{siteSocialPlatforms\(siteData\)\}>/);
   const wrapper = readFileSync(new URL("../components/SocialMarksReady/index.tsx", import.meta.url), "utf8")
     .replace(/\/\*[\s\S]*?\*\//g, "")

@@ -50,7 +50,7 @@ test('REFUSE: a token that is not `<24 hex>.<43 base64url>` is never sent', () =
 });
 
 test('REFUSE: the cancel page is never indexed and sends no referrer', () => {
-  const page = fs.readFileSync(new URL('../../app/booking/manage/page.tsx', import.meta.url), 'utf8');
+  const page = fs.readFileSync(new URL('../../app/sr/[site]/[v]/booking/manage/page.tsx', import.meta.url), 'utf8');
   assert.match(page, /robots: \{ index: false, follow: false \}/);
   assert.match(page, /referrer: "no-referrer"/);
   assert.match(page, /export const dynamic = "force-dynamic";/);

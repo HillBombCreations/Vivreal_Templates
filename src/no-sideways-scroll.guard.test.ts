@@ -61,7 +61,7 @@ function sidewaysScrollers(source: string): number {
 
 /** The counts left after TPL-1: 1 in 1 file. Lower a number when a scroller goes; never raise one. */
 const FROZEN: Readonly<Record<string, number>> = Object.freeze({
-  "src/app/domains/page.tsx": 1,
+  "src/app/sr/[site]/[v]/domains/page.tsx": 1,
 });
 
 function readTree(): Map<string, string> {
@@ -130,7 +130,7 @@ test("ALLOW: a vertical scroller (bare overflow: auto, overflowY) is not counted
 });
 
 test("ratchet: a file under its frozen number fails until the number is lowered", () => {
-  const file = "src/app/domains/page.tsx";
+  const file = "src/app/sr/[site]/[v]/domains/page.tsx";
   assert.ok(TREE.has(file), "control: the listed file was read");
   const moved = new Map(TREE).set(file, "export default function DomainsPage() { return null; }\n");
   assert.deepEqual(violations(moved, FROZEN), [`${file}: 0, under its frozen 1; lower the number in this change`]);

@@ -90,7 +90,7 @@ test('the routes and the layout reach the guard', () => {
   assert.match(disable, /\(await draftMode\(\)\)\.disable\(\);/);
   assert.match(disable, /jar\.delete\(PREVIEW_TOKEN_COOKIE\);\s*jar\.delete\(PREVIEW_MARKER_COOKIE\);/);
   assert.match(disable, /resolvePreviewRedirectTarget\(/, 'same-origin targets only');
-  const layout = fs.readFileSync(new URL('../app/layout.tsx', import.meta.url), 'utf8');
+  const layout = fs.readFileSync(new URL('../app/sr/[site]/[v]/layout.tsx', import.meta.url), 'utf8');
   assert.match(layout, /\{isDraft && <meta name=\{DRAFT_META_NAME\} content="1" \/>\}/);
   assert.match(layout, /<script dangerouslySetInnerHTML=\{\{ __html: PREVIEW_BACKSTOP_SCRIPT \}\} \/>/);
   assert.match(layout, /\{isDraft && <PreviewLinkNonce \/>\}/);

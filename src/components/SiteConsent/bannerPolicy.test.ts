@@ -87,7 +87,7 @@ test('REFUSE: a customer site that stores a policy page keeps its own path, unch
 });
 
 test('the layout gives the banner the resolved fallback and the email popup the stored page only', () => {
-  const layout = fs.readFileSync(new URL('../../app/layout.tsx', import.meta.url), 'utf8');
+  const layout = fs.readFileSync(new URL('../../app/sr/[site]/[v]/layout.tsx', import.meta.url), 'utf8');
   assert.match(
     layout,
     /<SiteConsent\b[^>]*?privacyHref=\{resolveBannerPrivacyHref\(privacyHref, vivrealOwnSite\)\}[^>]*?\/>/,

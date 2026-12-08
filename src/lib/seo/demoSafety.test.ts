@@ -91,7 +91,7 @@ test('a non-"demo" env value does not trigger the gate', () => {
 //
 //   - the robots demo gate        (was src/app/robots.tsx:30)
 //   - the sitemap demo gate       (was src/lib/api/siteData/index.tsx:355)
-//   - the layout noindex          (was src/app/layout.tsx:58)
+//   - the layout noindex          (was src/app/sr/[site]/[v]/layout.tsx:58)
 //
 // A gate with no behavioural test is a gate that will be refactored away by
 // someone who has never heard of it. Each gate now lives in a plain, JSX-free

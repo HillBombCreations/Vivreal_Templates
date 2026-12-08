@@ -207,7 +207,7 @@ async function underRequest<T>(fn: () => Promise<T>): Promise<{ error?: unknown 
  * Run `fn` inside an arbitrary work unit store type. Used for the two build-time
  * scopes where `connection()` is ILLEGAL and throws a plain `Error` rather than
  * a `DynamicServerError`: `generate-static-params` (E1125) and `unstable-cache`
- * (E840). `src/app/[slug]/page.tsx`'s `generateStaticParams()` calls
+ * (E840). `src/app/sr/[site]/[v]/[slug]/page.tsx`'s `generateStaticParams()` calls
  * `getSiteData()`, so the first of those is on the real fleet build path the
  * moment the upstream is down during a build.
  */
@@ -408,7 +408,7 @@ test('CONTROL: connection() DOES throw inside generateStaticParams and unstable_
 });
 
 test('the bail does NOT fail a build that runs during an upstream outage', async () => {
-  // `src/app/[slug]/page.tsx` calls `getSiteData()` from `generateStaticParams`.
+  // `src/app/sr/[site]/[v]/[slug]/page.tsx` calls `getSiteData()` from `generateStaticParams`.
   // With the upstream down at build time that reaches the fallback branch, and a
   // re-throwing implementation would hard-fail `next build` for every site in
   // the fleet — in exactly the conditions this fix exists to survive. Nothing is
@@ -431,9 +431,9 @@ test('the bail does NOT fail a build that runs during an upstream outage', async
  * a save. Pinned below and in `cacheInvalidation.fence.test.ts`.
  */
 const GATED_ROUTES = [
-  '../app/page.tsx',
-  '../app/[slug]/page.tsx',
-  '../app/[slug]/[itemId]/page.tsx',
+  '../app/sr/[site]/[v]/page.tsx',
+  '../app/sr/[site]/[v]/[slug]/page.tsx',
+  '../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx',
   '../app/robots.tsx',
   '../app/icon.tsx',
   '../app/apple-icon.tsx',
@@ -486,7 +486,7 @@ test('generateStaticParams is NOT gated on the env — an empty list 500s the fl
   // every request becomes an on-demand prerender and the render gate's
   // `connection()` throws inside it: measured, 45 DYNAMIC_SERVER_USAGE errors
   // and HTTP 500 on every /[slug] URL with SITE_RENDER_MODE unset.
-  const slugRoute = sourceOf('../app/[slug]/page.tsx');
+  const slugRoute = sourceOf('../app/sr/[site]/[v]/[slug]/page.tsx');
   const start = slugRoute.indexOf('export async function generateStaticParams');
   assert.ok(start >= 0, '[slug] must still export generateStaticParams');
   // The function body ends at the first closing brace in column 0.

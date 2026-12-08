@@ -222,13 +222,13 @@ test('REFUSE (fails open, rendered): when the check throws, the result is [] and
 const read = (rel: string): string => fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
 
 test('REFUSE: the [slug] route 404s a seed-only page in the un-suspended parent, before any render or streaming', () => {
-  const page = read('../../app/[slug]/page.tsx');
+  const page = read('../../app/sr/[site]/[v]/[slug]/page.tsx');
   const guard = page.indexOf('isSeedOnlySlug(await getSeedOnlyPaths(), pageConfig.slug)) return notFound();');
   assert.ok(guard > 0, 'the guard is in the route');
   assert.ok(guard < page.indexOf('return renderComposedPage('), 'before renderComposedPage');
   assert.ok(guard < page.indexOf('<ComposedFormatBody'), 'before the composed arm renders');
   assert.ok(page.indexOf('assertUpstreamHealthy(siteData);') < guard, 'after the degraded-read refusal');
-  const item = read('../../app/[slug]/[itemId]/page.tsx');
+  const item = read('../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx');
   assert.ok(item.includes('if (isSeedOnlySlug(await getSeedOnlyPaths(), nestedPage.slug)) return notFound();'), 'the nested page arm too');
 });
 

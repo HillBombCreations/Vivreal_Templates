@@ -16,9 +16,9 @@ import { stripComments } from "../source/stripComments.ts";
  * data BEFORE any branch that can title the page "Not Found".
  */
 const ROUTES = [
-  "../../app/[slug]/page.tsx",
-  "../../app/[slug]/[itemId]/page.tsx",
-  "../../app/[...segments]/page.tsx",
+  "../../app/sr/[site]/[v]/[slug]/page.tsx",
+  "../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx",
+  "../../app/sr/[site]/[v]/[...segments]/page.tsx",
 ];
 
 const GUARD = "if (isDegradedSiteData(siteData)) return {};";

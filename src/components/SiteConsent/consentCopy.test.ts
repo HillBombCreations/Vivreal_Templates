@@ -257,7 +257,7 @@ test('the component renders null before anything else unless gated, and takes it
 });
 
 test('the layout renders no head GA tag on the Vivreal site, and hands GA to the consent controller', () => {
-  const layout = fs.readFileSync(new URL('../../app/layout.tsx', import.meta.url), 'utf8');
+  const layout = fs.readFileSync(new URL('../../app/sr/[site]/[v]/layout.tsx', import.meta.url), 'utf8');
   // Owner ideas T6: still never on the Vivreal site (`!vivrealOwnSite` first,
   // and `customerTags` is null there), now also not on a customer site that
   // asks its visitors first about GA.

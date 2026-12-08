@@ -92,7 +92,7 @@ test('ALLOW: /domains has Open Graph and Twitter tags with the /og/domains card'
   assert.equal(share.openGraph.url, 'https://vivreal.io/domains');
   assert.equal(share.openGraph.siteName, 'Vivreal');
   assert.equal(share.twitter.card, 'summary_large_image');
-  const page = readFileSync(new URL('../../app/domains/page.tsx', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../../app/sr/[site]/[v]/domains/page.tsx', import.meta.url), 'utf8');
   assert.ok(page.includes('...domainsShareMetadata('), 'the page spreads it into its metadata');
 });
 
@@ -109,7 +109,7 @@ test('ALLOW: /domains lists its own date in the sitemap; REFUSE: never the clock
 // 3.10 item 14 and 3.6: the show route
 // ---------------------------------------------------------------------------
 
-const detailRoute = readFileSync(new URL('../../app/[slug]/[itemId]/page.tsx', import.meta.url), 'utf8');
+const detailRoute = readFileSync(new URL('../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx', import.meta.url), 'utf8');
 
 test('ALLOW: a show page’s share card is the show’s own (/og/<slug>/<itemId>); REFUSE: not the section card', () => {
   const start = detailRoute.indexOf('if (pageConfig.format === "shows") {', detailRoute.indexOf('export async function generateMetadata'));

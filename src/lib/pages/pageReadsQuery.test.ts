@@ -45,7 +45,7 @@ test('REFUSE: checkout result slugs, lookup, schedule, products and legacy block
 });
 
 test('REFUSE: the route never awaits searchParams except behind pageReadsQuery', () => {
-  const source = fs.readFileSync(new URL('../../app/[slug]/page.tsx', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../../app/sr/[site]/[v]/[slug]/page.tsx', import.meta.url), 'utf8');
   const reads = source.match(/await searchParams/g) ?? [];
   // Review B2: each read is also behind mayReadQuery (src/lib/queryReadGate.ts).
   const gated = source.match(/pageReadsQuery\((composedPage|pageConfig)\) && mayReadQuery\(\) \? \(\(await searchParams\) \?\? \{\}\) : \{\}/g) ?? [];

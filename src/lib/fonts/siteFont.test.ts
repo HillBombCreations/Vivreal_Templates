@@ -208,7 +208,7 @@ test('Phase 0.7: the adapter hands the declared weights to the shared resolver',
 });
 
 test('Phase 0.7: the root layout passes siteData.fontWeights to both font calls', () => {
-  const layout = fs.readFileSync(new URL('../../app/layout.tsx', import.meta.url), 'utf8');
+  const layout = fs.readFileSync(new URL('../../app/sr/[site]/[v]/layout.tsx', import.meta.url), 'utf8');
   assert.ok(layout.includes('resolveSiteFont('), 'read the real layout');
   assert.match(layout, /resolveSiteFont\(siteData\.fontFamily, siteData\.fontWeights\)/);
   assert.match(layout, /resolveSiteFont\(\(siteData as \{ fontFamilyBody\?: string \| null \}\)\.fontFamilyBody, siteData\.fontWeights\)/);

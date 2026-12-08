@@ -162,7 +162,7 @@ test('an unsuccessful envelope throws, carrying the upstream message', async () 
 test('a 402 throws an ApiError that isQuotaError recognises', async () => {
   captureFetch({ success: false, data: null, error: 'quota' }, 402);
 
-  // The frozen/quota-exceeded page (app/layout.tsx) renders off exactly this
+  // The frozen/quota-exceeded page (app/sr/[site]/[v]/layout.tsx) renders off exactly this
   // discrimination, and clientFetchCached re-throws on it so the state is
   // never cached.
   await assert.rejects(

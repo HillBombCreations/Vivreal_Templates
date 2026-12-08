@@ -36,7 +36,7 @@ test('the Next internals the gate reads still exist (a Next bump that moves them
 });
 
 test('REFUSE: every searchParams read in both routes is behind pageReadsQuery AND mayReadQuery', () => {
-  for (const rel of ['../app/[slug]/page.tsx', '../app/[slug]/[itemId]/page.tsx']) {
+  for (const rel of ['../app/sr/[site]/[v]/[slug]/page.tsx', '../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx']) {
     const src = fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
     const gated = src.match(/pageReadsQuery\((composedPage|pageConfig|nestedPage)\) && mayReadQuery\(\) \? \(\(await searchParams\) \?\? \{\}\) : \{\}/g) ?? [];
     const plain = (src.match(/await searchParams/g) ?? []).length;

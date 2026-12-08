@@ -12,7 +12,7 @@ import { decideDetailItemMiss, type DetailItemRead } from './itemMiss.ts';
  * The sibling of `../api/composition/degradedCollectionRead.test.ts`, on the
  * route that was left out of that change, and worse in the way that counts.
  *
- * Every read behind `app/[slug]/[itemId]/page.tsx` resolves to an empty list
+ * Every read behind `app/sr/[site]/[v]/[slug]/[itemId]/page.tsx` resolves to an empty list
  * when VR_Client_API wobbles, because the fetch helpers swallow the error and
  * return the caller's fallback. Every arm of that route then asks "is the item
  * in this list?", misses, and answers `redirectOrNotFound()`.
@@ -246,7 +246,7 @@ const source = (relative: string): string =>
 
 /** The body of `export default async function DynamicItemPage`, alone. */
 function detailRouteComponent(): string {
-  const whole = source('../../app/[slug]/[itemId]/page.tsx');
+  const whole = source('../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx');
   const start = whole.indexOf('export default async function DynamicItemPage');
   assert.ok(start > 0, 'sanity: the detail route component was not found, this pin read nothing');
   const end = whole.indexOf('\nfunction resolveMenuDetailCollections');
