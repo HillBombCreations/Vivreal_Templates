@@ -2,7 +2,6 @@ import 'server-only';
 import { workAsyncStorage } from 'next/dist/server/app-render/work-async-storage.external';
 import { workUnitAsyncStorage } from 'next/dist/server/app-render/work-unit-async-storage.external';
 import { fetchSiteVersion, isPreviewRender } from '@/lib/api/client';
-import { RECORD_DIR_ENV } from '@/lib/api/snapshot/constants';
 import { startAwakeStopwatch, startAwakeTimeout } from '@/lib/awakeTimeout';
 import {
   createSiteVersionFence,
@@ -52,9 +51,9 @@ function fenceFor(siteId: string): SiteVersionFence {
   return fence;
 }
 
-/** Inside `next build` (or the snapshot wrapper's build): PLAIN, as `client.ts`'s floor decides. */
+/** Inside `next build`: PLAIN, as `client.ts`'s floor decides. */
 function isBuildPhase(): boolean {
-  return process.env.NEXT_PHASE === 'phase-production-build' || !!process.env[RECORD_DIR_ENV];
+  return process.env.NEXT_PHASE === 'phase-production-build';
 }
 
 /** This render's reader class (design section 6). */

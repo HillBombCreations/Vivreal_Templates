@@ -8,38 +8,34 @@
  *
  * The order, and why:
  *  1. A preview read (draft mode, per-session token) goes its own way, before
- *     anything here: never cached, never recorded, never floored.
- *  2. A FORCED floor (the temporary QA branch only, `./floor.ts` `isForced`)
- *     answers every eligible read from the snapshot without going upstream.
- *     This is the release gate's positive control (plan 5.6).
- *  3. Otherwise the live read runs through the failure memo. On success the
- *     value is recorded for the build's snapshot (inert outside the build),
- *     here, outside the `unstable_cache` closure, so a build-time cache hit is
- *     recorded as well.
- *  4. On failure the caller's handler runs first (it re-throws a 402 and sends
+ *     anything here: never cached, never kept, never floored.
+ *  2. Otherwise the live read runs through the failure memo. A successful
+ *     upstream read keeps its value on the floor inside `read` itself
+ *     (`../client.ts`), so a data cache hit writes nothing.
+ *  3. On failure the caller's handler runs first (it re-throws a 402 and sends
  *     the capture: a live-read failure stays a real signal), then the floor is
- *     asked for this exact path. A hit is returned and logged as
- *     `site.snapshot.floor`; a miss falls through to today's fallback and its
- *     log lines. The memo short-circuit and a failed join ask the floor too.
+ *     asked for this exact path of this site and version. A hit is returned
+ *     and logged as `site.floor.answer`; a miss falls through to today's
+ *     fallback and its log lines. The memo short-circuit and a failed join ask
+ *     the floor too.
  */
 import type { FailureMemo, MemoFloorReason } from '../failureMemo.ts';
 import { readWithFailureMemo } from '../failureMemo.ts';
-import type { FloorReason, SnapshotFloor } from './floor.ts';
-import type { SnapshotRecorder } from './recorder.ts';
+import type { FloorReason, SiteFloor } from './siteFloor.ts';
 
 export interface FloorSeamDeps {
   readonly memo: FailureMemo;
-  readonly floor: SnapshotFloor;
-  readonly recorder: SnapshotRecorder;
+  /** This site and version's floor, or null when the server has no floor store. */
+  readonly floor: SiteFloor | null;
   readonly now: () => number;
 }
 
 export interface FloorSeamRead<T> {
   readonly path: string;
   /**
-   * The key the build's snapshot holds this read under, when the live path
-   * carries more than it (the shell read's `&v=<updatedAt>`, F41). The floor
-   * and the recorder use it; the live read uses `path`. Absent, it is `path`.
+   * The key the floor holds this read under, when the live path carries more
+   * than it (the shell read's `&v=<updatedAt>`, F41). The floor uses it; the
+   * live read uses `path`. Absent, it is `path`.
    */
   readonly floorPath?: string;
   readonly fallback: T;
@@ -58,35 +54,24 @@ export interface FloorSeamRead<T> {
 export async function readCachedWithFloor<T>(deps: FloorSeamDeps, req: FloorSeamRead<T>): Promise<T> {
   if (req.preview) return req.preview();
 
-  deps.floor.notePresence();
   const floorPath = req.floorPath ?? req.path;
-
-  const answerFromFloor = (reason: FloorReason, elapsedMs: number | null): T | undefined => {
-    if (req.floorOptOut) return undefined;
-    const found = deps.floor.lookup<T>(floorPath);
-    if (!found.hit) return undefined;
+  const answerFromFloor = async (reason: FloorReason, elapsedMs: number | null): Promise<T | undefined> => {
+    if (req.floorOptOut || !deps.floor) return undefined;
+    const found = await deps.floor.lookup<T>(floorPath);
+    if (found === undefined) return undefined;
     deps.floor.noteAnswer(floorPath, { reason, elapsedMs });
-    return found.value;
+    return found;
   };
-
-  if (!req.floorOptOut && deps.floor.isForced()) {
-    const forced = answerFromFloor('forced', null);
-    if (forced !== undefined) return forced;
-  }
 
   const startedAt = deps.now();
   return readWithFailureMemo<T>(
     deps.memo,
     req.path,
-    async () => {
-      const value = await req.read();
-      if (!req.floorOptOut) deps.recorder.record(floorPath, value);
-      return value;
-    },
+    req.read,
     req.fallback,
-    (err) => {
+    async (err) => {
       req.onFailure(err);
-      const floor = answerFromFloor('own_read', deps.now() - startedAt);
+      const floor = await answerFromFloor('own_read', deps.now() - startedAt);
       if (floor !== undefined) return floor;
       req.onFallback(err);
       return req.fallback;

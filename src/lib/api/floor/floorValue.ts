@@ -1,12 +1,11 @@
 /**
- * Provenance of a floor answer: "this value came from the build-time snapshot,
- * not from a live read".
+ * Provenance of a floor answer: "this value came from the site's floor copy
+ * (`./siteFloor.ts`), not from a live read".
  *
  * WHY REFERENCE IDENTITY. Same reasoning as `../degradedRead.ts`: a floor
- * answer is byte-for-byte what a live read of the same path returned at build
- * time, so nothing in the VALUE can tell the two apart. What can is where the
- * object came from. The floor hands out a fresh clone per call and marks that
- * clone here, so `isFloorValue` is true of exactly the objects the floor
+ * answer is byte-for-byte what an earlier live read of the same path returned, so nothing in the VALUE can tell the two apart. What can is where the
+ * object came from. The floor hands out a fresh object per call and marks that
+ * object here, so `isFloorValue` is true of exactly the objects the floor
  * produced (and the site data built from one, see `getSiteData`), and never of
  * anything a live read returned.
  *

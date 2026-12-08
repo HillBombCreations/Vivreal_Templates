@@ -31,7 +31,7 @@ import { isDemoSite } from '../seo/demoSafety.ts';
 import { resolveSiteOrigin, resolveSitePublicBase } from '../og/siteOrigin.ts';
 import { readIndexNowKey } from './keyFile.ts';
 import { DegradedUpstreamError } from '../api/siteData/degraded.ts';
-import { isFloorValue } from '../api/snapshot/floorValue.ts';
+import { isFloorValue } from '../api/floor/floorValue.ts';
 
 /** How far `ts` may be from the clock, either way. */
 export const SNAPSHOT_MAX_SKEW_MS = 5 * 60 * 1000;

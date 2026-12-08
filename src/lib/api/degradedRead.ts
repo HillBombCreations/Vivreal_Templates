@@ -76,7 +76,7 @@
  * `./composition/degradedCollectionRead.test.ts` rather than argued for in prose.
  */
 
-import { isFloorValue } from './snapshot/floorValue.ts';
+import { isFloorValue } from './floor/floorValue.ts';
 
 /** A read's value, plus whether it actually happened. */
 export interface ReadOutcome<T> {
@@ -89,10 +89,10 @@ export interface ReadOutcome<T> {
    */
   readonly degraded: boolean;
   /**
-   * True when the live read failed and `value` is the BUILD-TIME snapshot of
-   * this read (`./snapshot/floor.ts`). Such a read is not degraded: it renders
-   * and caches like any other. But it is build-time data, so a page or item
-   * created after the build is absent from it, and a caller about to conclude
+   * True when the live read failed and `value` is the site's floor copy of
+   * this read (`./floor/siteFloor.ts`). Such a read is not degraded: it renders
+   * and caches like any other. But it is an earlier read's data, so a page or
+   * item created since is absent from it, and a caller about to conclude
    * that something does NOT exist must refuse rather than 404 when this is set
    * (plan section 5.5, "Negative claims are never made from the floor").
    */

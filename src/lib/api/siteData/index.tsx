@@ -12,8 +12,8 @@ import { cache } from 'react';
 import { ApiError, clientFetchCached, floorAnswerFor, SITE_CACHE_TTL_SECONDS } from '@/lib/api/client';
 import { siteDetailsPath } from '@/lib/api/readPaths';
 import { readShellThroughFence } from './siteVersionFence';
-import { hasSiteDetailsValues, resolveSiteDetailsRaw } from '@/lib/api/snapshot/resolve';
-import { isFloorValue, markFloorValue } from '@/lib/api/snapshot/floorValue';
+import { hasSiteDetailsValues, resolveSiteDetailsRaw } from '@/lib/api/floor/resolve';
+import { isFloorValue, markFloorValue } from '@/lib/api/floor/floorValue';
 import { createCaptureThrottle } from '@/lib/api/captureThrottle';
 import {
   ORIGIN_REFUSAL_MESSAGE,
@@ -221,14 +221,14 @@ async function readSiteDetails(): Promise<{ raw: SiteDetailsResponse | null; fro
         return { value, refused };
       },
       plain: (signal) => read(path, signal, { uncached: true }),
-      floor: () => floorAnswerFor<SiteDetailsResponse>(path, 'own_read') ?? null,
+      floor: async () => (await floorAnswerFor<SiteDetailsResponse>(path, 'own_read')) ?? null,
     },
     path,
     (value) => value !== null && value !== undefined && !isFloorValue(value)
   );
   const floor =
     live !== null && live !== undefined && !hasSiteDetailsValues(live)
-      ? floorAnswerFor<SiteDetailsResponse>(path, 'values_missing')
+      ? await floorAnswerFor<SiteDetailsResponse>(path, 'values_missing')
       : undefined;
   const { raw, source } = resolveSiteDetailsRaw(live, floor);
   return { raw, fromFloor: source === 'floor' || (source === 'live' && isFloorValue(live)) || stale };
@@ -610,7 +610,7 @@ export const getSiteMap = async (): Promise<MetadataRoute.Sitemap> => {
   // empty sitemap drawn from a read that failed, and the site may have gone
   // live since the build. Refuse, so crawlers keep the sitemap they have.
   if (isDemoSite(siteData)) {
-    if (fromFloor) refuseDegradedClaim('sitemap.xml', 'the lifecycle is the build-time snapshot (the live read failed)');
+    if (fromFloor) refuseDegradedClaim('sitemap.xml', 'the lifecycle is the floor copy (the live read failed)');
     return [];
   }
 
@@ -697,7 +697,7 @@ export const getSiteMap = async (): Promise<MetadataRoute.Sitemap> => {
   // Never a floor-sourced EMPTY list (plan 5.5): same reasoning as the demo
   // refusal above, for a site whose build-time page list was empty.
   if (fromFloor && entries.length === 0) {
-    refuseDegradedClaim('sitemap.xml', 'the page list is the build-time snapshot (the live read failed)');
+    refuseDegradedClaim('sitemap.xml', 'the page list is the floor copy (the live read failed)');
   }
   const itemCount = Object.values(detailItemsByPage).reduce((n, list) => n + list.length, 0);
   logSitemapBuilt({ siteId: await currentSiteId(), urls: entries.length, items: itemCount, ms: Date.now() - startedAt });

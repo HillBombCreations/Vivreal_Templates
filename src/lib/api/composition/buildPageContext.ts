@@ -19,7 +19,7 @@ import { getShowsRead } from '@/lib/api/shows';
 import { getTeamMembersRead } from '@/lib/api/team';
 import { readableSegments } from '@/lib/detail/readableSegment';
 import { applyReadableLinks, readableLinkCollections, type ReadablePage } from '@/lib/detail/readableListLinks';
-import { PAGE_LIST_LIMIT, readCollectionPageList, usesProductBridge } from '@/lib/api/snapshot/fill';
+import { PAGE_LIST_LIMIT, readCollectionPageList, usesProductBridge } from '@/lib/api/floor/pageList';
 import { toRendererSiteData } from './rendererSiteData';
 import { SITE_BASE_PATH } from '@/lib/sitePath';
 import { isDemoSite } from '@/lib/seo/demoSafety';
@@ -134,7 +134,7 @@ export async function buildPageContext(args: BuildArgs): Promise<PageContextResu
       // to PAGE_LIST_MAX_ITEMS, not one window of 100 (the help site's 101st
       // article was on no page). A list of 100 or fewer is still exactly one
       // read under the same key; the build's fill pass floors every page with
-      // the same reader (../snapshot/fill.ts).
+      // the same reader (../floor/pageList.ts).
       collectionIds.map(async (id) => {
         const read = await readCollectionPageList(id, getCollectionItems, (line) => console.warn(line));
         return { key: id, ...read };
@@ -146,7 +146,7 @@ export async function buildPageContext(args: BuildArgs): Promise<PageContextResu
         // gallery / variant resolution survives and the server-side
         // filter/sort/search (controlled query) applies. Other integrations
         // use the plain fetch. The same predicate tells the build's fill pass
-        // which reads to expect in the snapshot (../snapshot/fill.ts).
+        // which reads to expect in the snapshot (../floor/pageList.ts).
         if (usesProductBridge(type, page.format)) {
           const read = await getProductsAsContentItems({
             integrationType: type,

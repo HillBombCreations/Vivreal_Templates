@@ -1,5 +1,5 @@
 /**
- * Which read paths the build-time snapshot may hold, and answer for.
+ * Which read paths the floor (`./siteFloor.ts`) may hold, and answer for.
  * vivreal-hq docs/bugs/site-first-read-fallback/plan.md, section 5.2.
  *
  * ALLOWLIST, NOT A DENYLIST. A path is eligible only when its route is one of

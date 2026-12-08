@@ -279,8 +279,8 @@ export interface ShellReads<T> {
    * timeout, a memo short-circuit, a 5xx or a network error (R1).
    */
   readonly fresh: (signal: AbortSignal) => Promise<{ value: T; refused: boolean }>;
-  /** The build floor for this path when no read answered at all, else the fallback. */
-  readonly floor: () => T;
+  /** The site's floor for this path when no read answered at all, else the fallback. */
+  readonly floor: () => T | Promise<T>;
 }
 
 /** What one resolution serves, and whether it may be older than the stored site. */
@@ -524,7 +524,7 @@ export function createSiteVersionFence(deps: SiteVersionFenceDeps): SiteVersionF
           answeredBy = best.step;
           servedU = best.u;
         } else {
-          value = nonLive !== undefined && nonLive !== null ? nonLive : reads.floor();
+          value = nonLive !== undefined && nonLive !== null ? nonLive : await reads.floor();
           answeredBy = 'floor';
           servedU = undefined;
         }

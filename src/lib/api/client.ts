@@ -27,17 +27,9 @@ async function requestViewerHeaders(): Promise<Record<string, string>> {
 }
 import { createFailureMemo } from './failureMemo';
 import { createCaptureThrottle } from './captureThrottle';
-import { RECORD_DIR_ENV } from './snapshot/constants';
-import { createSnapshotFloor, type SnapshotFloor } from './snapshot/floor';
-import { createSnapshotRecorder } from './snapshot/recorder';
-import { readCachedWithFloor } from './snapshot/seam';
-import {
-  hashSnapshotPath,
-  readSnapshotFile,
-  readSnapshotHead,
-  snapshotFilePath,
-  statSnapshotFile,
-} from './snapshot/snapshotFile';
+import { readCachedWithFloor } from './floor/seam';
+import { createSiteFloor, type SiteFloor } from './floor/siteFloor';
+import { getFloorStore } from '../hosting/floorStore';
 import { parseSiteCacheTtlSeconds } from '../siteCacheTtl';
 import { siteVersionPath, versionedPath } from '../cacheInvalidation';
 import { currentApiKey, currentSite, currentSiteId } from '../site/currentSite';
@@ -73,78 +65,52 @@ async function clientApi(): Promise<ClientApiConfig> {
 }
 
 /**
- * The shared server serves many sites from one process and has no build-time snapshot
- * (hosting design 6.3; the per-site floor store replaces it), so the floor and the recorder below hold no site and stay inert. The site a
- * Sentry tag names is the current one, read per call (`currentSiteId`); never part of a
- * fingerprint - see ./errorCapture.
- */
-const NO_PROCESS_SITE = '';
-
-/**
- * One Sentry event per process per 5 minutes for each floor signal and path,
- * the same window as the fetch failure captures. The structured log lines
- * (`site.snapshot.floor`, `.miss`, `.missing`) still print every time; this
- * only keeps a long outage answered from the floor from costing an event per
- * page view. The fingerprint carries no tenant, so one Issue spans the fleet.
+ * One Sentry event per process per 5 minutes for each floor answer's path,
+ * the same window as the fetch failure captures. The `site.floor.answer` log
+ * line still prints every time; this only keeps a long outage answered from
+ * the floor from costing an event per page view. The fingerprint carries no
+ * tenant, so one Issue spans the fleet.
  */
 const FLOOR_SIGNAL_CAPTURES = createCaptureThrottle();
 
-/**
- * The build-time site snapshot this deployment answers from when a live read
- * and the data cache both produce nothing. Module scope: loaded once per
- * instance, lazily, on the first read that needs it. See ./snapshot/floor.ts.
- */
-export const SNAPSHOT_FLOOR: SnapshotFloor = createSnapshotFloor({
-  siteId: NO_PROCESS_SITE,
-  filePath: snapshotFilePath,
-  readFile: readSnapshotFile,
-  statFile: statSnapshotFile,
-  readHead: readSnapshotHead,
-  // Inside `next build` there is no snapshot yet (the wrapper writes it after
-  // the build exits), so the floor stays out of every build-time render.
-  isBuild: () => process.env.NEXT_PHASE === 'phase-production-build' || !!process.env[RECORD_DIR_ENV],
-  now: Date.now,
-  log: (line) => console.log(line),
-  logError: (line) => console.error(line),
-  hashPath: hashSnapshotPath,
-  report: (signal, fields) => {
-    const gate = FLOOR_SIGNAL_CAPTURES.take(`${signal}:${String(fields.path ?? '')}`);
-    if (!gate.capture) return;
-    const message =
-      signal === 'floor'
-        ? 'site.snapshot.floor: a page answered from the build-time snapshot'
-        : signal === 'miss'
-          ? 'site.snapshot.miss: an eligible read has no snapshot entry'
-          : 'site.snapshot.missing: this deployment has no usable snapshot';
-    Sentry.captureMessage(message, {
-      level: signal === 'missing' ? 'error' : 'warning',
-      fingerprint: [`site.snapshot.${signal}`],
-      tags: { siteId: NO_PROCESS_SITE || 'unknown', snapshotSignal: signal },
-      extra: { ...fields, suppressedSinceLastCapture: gate.suppressed },
-    });
-  },
-});
+function reportFloorAnswer(fields: Record<string, unknown>): void {
+  const gate = FLOOR_SIGNAL_CAPTURES.take(`floor:${String(fields.path ?? '')}`);
+  if (!gate.capture) return;
+  Sentry.captureMessage('site.floor.answer: a page answered from the floor store', {
+    level: 'warning',
+    fingerprint: ['site.floor.answer'],
+    tags: { siteId: String(fields.siteId ?? 'unknown') },
+    extra: { ...fields, suppressedSinceLastCapture: gate.suppressed },
+  });
+}
 
 /**
- * Build-only: records every successful eligible read for the snapshot. Inert
- * unless the build wrapper set the record directory. See ./snapshot/recorder.ts.
+ * The floor of one site at one version (./floor/siteFloor.ts), or null when this server has no
+ * floor store (no bucket named, a build, a front-door build) or the read has no site.
  */
-export const SNAPSHOT_RECORDER = createSnapshotRecorder({ siteId: NO_PROCESS_SITE });
+function siteFloorFor(siteId: string, version: string): SiteFloor | null {
+  const store = getFloorStore();
+  if (!store || !siteId || !version) return null;
+  return createSiteFloor({ store, siteId, version, now: Date.now, log: (line) => console.log(line), report: reportFloorAnswer });
+}
 
 /**
- * The floor answer for `path` with the given reason, logged as
- * `site.snapshot.floor`, or undefined when the snapshot has none. For a caller
+ * The floor answer for `path` of the current site with the given reason, logged as
+ * `site.floor.answer`, or undefined when the floor has none. For a caller
  * that decides on a value the seam already returned (a siteDetails read that
  * "succeeded" with no `values`, research 2.3), or (`own_read`) for a shell
  * resolution whose every read hit its deadline, so no seam answered at all
  * (RW-4, the site version fence). A read the seam answered is never asked
  * again: the seam answers those itself.
  */
-export function floorAnswerFor<T>(path: string, reason: 'values_missing' | 'own_read'): T | undefined {
-  const found = SNAPSHOT_FLOOR.lookup<T>(path);
-  if (!found.hit) return undefined;
-  SNAPSHOT_FLOOR.noteAnswer(path, { reason, elapsedMs: null });
-  return found.value;
+export async function floorAnswerFor<T>(path: string, reason: 'values_missing' | 'own_read'): Promise<T | undefined> {
+  const site = await currentSite();
+  const floor = siteFloorFor(site?.siteId ?? '', site?.version ?? '');
+  if (!floor) return undefined;
+  const found = await floor.lookup<T>(path);
+  if (found === undefined) return undefined;
+  floor.noteAnswer(path, { reason, elapsedMs: null });
+  return found;
 }
 
 /**
@@ -156,8 +122,8 @@ export function floorAnswerFor<T>(path: string, reason: 'values_missing' | 'own_
  * (P0C): page images now arrive as stable `client.vivreal.io/media` links that
  * sign fresh per request, and the only signed URLs left in a payload are
  * inline rich-text images, signed for 24 h (`VR_Client_API`
- * `richTextImageUrls.js`). The build-time floor prunes those it serves when
- * they are within 15 minutes of expiry (./snapshot/richTextExpiry.ts).
+ * `richTextImageUrls.js`). The floor prunes those it serves when they are
+ * within 15 minutes of expiry (./floor/richTextExpiry.ts).
  *
  * With on-demand `revalidateTag` invalidation wired (see /api/revalidate), a
  * longer TTL is only a backstop for missed webhooks + scheduled publish-date
@@ -392,18 +358,28 @@ export async function clientFetchCached<T>(
   // site's server token as well). The preview path below never mints.
   const renderRead = async (readPath: string) =>
     doClientFetch<T>(api, readPath, null, init, await internalTokenFor(meter));
+  // The floor store (design 6.3): every successful upstream read is kept on this site and
+  // version's floor under the read's floor path, inside the data cache's callback, so a data cache
+  // hit writes nothing. A read that opts out of the floor is neither kept nor floored.
+  const floor = opts?.floor === false ? null : siteFloorFor(siteId, version);
+  const floorPath = opts?.floorPath ?? path;
+  const readAndKeep = async (readPath: string): Promise<T> => {
+    const value = await renderRead(readPath);
+    await floor?.keep(floorPath, value);
+    return value;
+  };
   const cached = unstable_cache(
     // Plan 7.2: a content read carries the site version, so the Client API's own cache never answers
     // a new version with an old copy (./siteCacheKey.ts contentReadPath).
-    async () => renderRead(contentReadPath(path, version)),
+    async () => readAndKeep(contentReadPath(path, version)),
     // T6: keyed by site and version, never by the path alone (./siteCacheKey.ts).
     dataCacheKey(siteId, version, path),
     { revalidate: revalidateSeconds, ...(tags && tags.length ? { tags } : {}) }
   );
-  const fresh = () => renderRead(versionedPath(path, new Date().toISOString()));
+  const fresh = () => readAndKeep(versionedPath(path, new Date().toISOString()));
   // D-77: `path` itself, past the data cache (the shell's plain read after a
   // Client refused `v`); it neither reads nor writes the cached entry.
-  const uncached = () => renderRead(path);
+  const uncached = () => readAndKeep(path);
 
   // V2: a read whose failures have REPEATED in the last 5 s answers without
   // going upstream again, so an outage costs one call per page request rather
@@ -413,14 +389,13 @@ export async function clientFetchCached<T>(
   // per reader. See ./failureMemo.ts.
   //
   // The render floor (vivreal-hq docs/bugs/site-first-read-fallback): when the
-  // live read and the data cache both produce nothing, the answer is the
-  // build-time snapshot of this exact path, and the fallback only when there is
-  // none. See ./snapshot/seam.ts for the order.
+  // live read and the data cache both produce nothing, the answer is this
+  // site's floor copy of this exact path, and the fallback only when there is
+  // none. See ./floor/seam.ts for the order.
   return readCachedWithFloor<T>(
     {
       memo: FAILED_READS,
-      floor: SNAPSHOT_FLOOR,
-      recorder: SNAPSHOT_RECORDER,
+      floor,
       now: Date.now,
     },
     {
@@ -429,7 +404,7 @@ export async function clientFetchCached<T>(
       // T6: the failure memo and the in-flight join are keyed by site, so one site's failing read
       // never pauses or joins another's.
       path: siteReadKey(siteId, opts?.fresh ? `${path}#fresh` : opts?.uncached ? `${path}#plain` : path),
-      floorPath: opts?.floorPath ?? path,
+      floorPath,
       fallback,
       floorOptOut: opts?.floor === false,
       // Never cache preview traffic, and never answer it from the floor.

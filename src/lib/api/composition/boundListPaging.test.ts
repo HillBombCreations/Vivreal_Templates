@@ -1,14 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { register as registerLoader } from 'node:module';
 
 /**
  * SW-13 (hotfix 2026-11-13, vivreal-hq hotfix plan T-1, F257): a page reads
  * every page of a bound collection through `readAllPages`, 100 a read, up to
- * `PAGE_LIST_MAX_ITEMS` (1,000), and the build-time floor stores every page.
+ * `PAGE_LIST_MAX_ITEMS` (1,000).
  *
  * Before this, the page context and its floor read one window of 100. Live on
  * 2026-11-13 (research-hotfix-r1-r4.md, R-2): the help site's article list
@@ -19,9 +16,7 @@ import { register as registerLoader } from 'node:module';
  *
  * Everything here is REAL except the Client API read itself
  * (`./testSupport/pageContextLoader.mjs`): `buildPageContext`, the binding
- * collector, `getCollectionItems`, `readAllPages`, the fill pass, the seam
- * that records a build's reads, the recorder (writing to a temp directory)
- * and the build wrapper's own merge (`scripts/build-with-snapshot.mjs`). The
+ * collector, `getCollectionItems`, `readAllPages` and the seam. The
  * fake Client API answers what `doClientFetch` hands back after unwrapping
  * VR_Client_API's `{ success, data }` envelope (`clientFetchCore.ts`): the
  * `{ items, totalCount, richTextImageUrls }` page of the exact request path
@@ -40,9 +35,7 @@ const { configureClientStub } = await import('./testSupport/clientStub.mjs');
 const { buildPageContext } = await import('./buildPageContext.ts');
 const { collectBindingTargets } = await import('./bindings.ts');
 const { getCollectionItems, getIntegrationItems } = await import('../collections/index.ts');
-const fill = await import('../snapshot/fill.ts');
-const { createSnapshotRecorder } = await import('../snapshot/recorder.ts');
-const { readRecords, mergeManifests } = await import('../../../../scripts/build-with-snapshot.mjs');
+const fill = await import('../floor/pageList.ts');
 
 const SITE = '6aa1b1a896bf3f53d9beeaea';
 /** "Help Articles", bound on the help site's hub pages and `/all-articles`. */
@@ -152,59 +145,6 @@ async function pageContextFor(page: typeof ALL_ARTICLES) {
   return buildPageContext({ siteData: { pageConfigs: [page] } as never, page, isHome: false });
 }
 
-function tempDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'bound-list-floor-'));
-}
-
-/**
- * One build's fill pass over the help site's two page shapes, recorded by
- * the real recorder, then merged by the wrapper's own `readRecords` and
- * `mergeManifests`. `uncovered` is the wrapper's count
- * (`build-with-snapshot.mjs:407-410`), list keys only (no shell read here).
- */
-async function floorFor(rows: Record<string, number>, opts: { failAt?: number[] } = {}) {
-  const dir = tempDir();
-  const lines: string[] = [];
-  const upstream = clientApi(rows, opts);
-  const recorder = createSnapshotRecorder({ dir, siteId: SITE });
-  configureClientStub({ api: upstream.api, recorder });
-  const siteData = { pageConfigs: [ALL_ARTICLES, FACEBOOK_ARTICLE], homePageConfig: null } as never;
-  try {
-    await fill.fillSnapshotAtBuild(siteData, {
-      siteId: SITE,
-      recorder,
-      targetsOf: collectBindingTargets,
-      getCollectionItems,
-      getIntegrationItems,
-      buildNestedPageContext: (page) => buildPageContext({ siteData, page, isHome: false }),
-      log: (line) => lines.push(line),
-      sleep: async () => {},
-    });
-    const { entries, manifests } = readRecords(dir);
-    const manifest = mergeManifests(manifests, SITE);
-    const uncovered = manifest.expectedKeys.filter((k: string) => !entries.has(k));
-    for (const k of manifest.failedKeys) if (!entries.has(k) && !uncovered.includes(k)) uncovered.push(k);
-    return {
-      entries: entries as Map<string, { items: unknown[] }>,
-      uncovered: uncovered.filter((k: string) => k.startsWith('/tenant/collectionObjects')),
-      failedKeys: manifest.failedKeys as string[],
-      lines,
-      requests: upstream.requests,
-    };
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-/** Rows the floor holds for `id`, over every page key it recorded. */
-function flooredRows(entries: Map<string, { items: unknown[] }>, id: string): number {
-  let rows = 0;
-  for (const [key, value] of entries) {
-    if (new URLSearchParams(key.split('?')[1]).get('collectionId') === id) rows += value.items.length;
-  }
-  return rows;
-}
-
 test('ALLOW (red at d4d67593): the help list\'s 101 rows all reach the page context, in two reads', async () => {
   const upstream = clientApi({ [ARTICLES]: 101 });
   configureClientStub({ api: upstream.api });
@@ -225,27 +165,6 @@ test('ALLOW: a list of 100 or fewer is exactly ONE Client read, under the key it
     assert.deepEqual(upstream.requests, [oneReadKey(ARTICLES)], `${total} rows: one read, no extra cost`);
     assert.equal(context.input.data.getItems(ARTICLES).length, total);
   }
-});
-
-test('ALLOW (red at d4d67593): the floor stores every page, in the help list\'s shape, with nothing uncovered', async () => {
-  const floor = await floorFor({ [ARTICLES]: 101, [ARTICLE_SECTIONS]: 602 });
-  assert.equal(floor.entries.get(oneReadKey(ARTICLES))?.items.length, 100, 'the first page, under the key it always had');
-  assert.equal(floor.entries.get(pageKey(ARTICLES, 100))?.items.length, 1, 'the second page');
-  assert.equal(flooredRows(floor.entries, ARTICLES), 101);
-  // The nested article's contents list: seven pages, 602 rows.
-  assert.equal(flooredRows(floor.entries, ARTICLE_SECTIONS), 602);
-  assert.ok(floor.entries.has(pageKey(ARTICLE_SECTIONS, 600)));
-  assert.deepEqual(floor.uncovered, []);
-  assert.deepEqual(floor.failedKeys, []);
-});
-
-test('REFUSE (red at d4d67593): a second page that fails at build is a counted hole, never a silent one', async () => {
-  const floor = await floorFor({ [ARTICLES]: 101, [ARTICLE_SECTIONS]: 60 }, { failAt: [100] });
-  assert.ok(!floor.entries.has(pageKey(ARTICLES, 100)), 'the failed page is not in the floor');
-  assert.ok(floor.failedKeys.includes(pageKey(ARTICLES, 100)), 'the wrapper is told which page failed');
-  assert.deepEqual(floor.uncovered, [pageKey(ARTICLES, 100)], 'and counts it uncovered, so the rollout gate sees it');
-  const summary = JSON.parse(floor.lines.find((l) => l.includes('"site.snapshot.fill"')) ?? '{}');
-  assert.ok(summary.failed >= 1, 'the fill line reports the failed read');
 });
 
 test('REFUSE (red at d4d67593): 1,001 rows read 1,000 in ten reads, answer truncated: true and log list.truncated', async (t) => {

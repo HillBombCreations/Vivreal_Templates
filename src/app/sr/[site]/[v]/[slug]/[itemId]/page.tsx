@@ -85,11 +85,9 @@ import { applyContextOverrides } from "@/lib/detail/contextOverlay";
 import { resolveDetailCanonical } from "@/lib/detail/canonical";
 import { buildRouteCanonicalMetadata } from "@/lib/seo/routeMetadata";
 import { enterSiteRoute, type SiteRouteParams } from "@/lib/site/siteRoute";
-import { connection } from "next/server";
 import { pageReadsQuery } from "@/lib/pages/pageReadsQuery";
 import { mayReadQuery, shopControlsHeld } from "@/lib/queryReadGate";
 import { readLookupQuery } from "@/lib/composition/lookupQuery";
-import { isDetailSentinel } from "@/lib/detail/staticItemParams";
 import { currentSiteId } from "@/lib/site/currentSite";
 
 // ISR migration Phase 3. `revalidate` MUST be a literal — Next 16 parses route
@@ -101,27 +99,9 @@ import { currentSiteId } from "@/lib/site/currentSite";
 export const revalidate = 300;
 
 // `dynamicParams = true` (Next's default, stated because it is load-bearing):
-// an item not in the list below still renders, DYNAMIC and UNCACHED (200,
-// `no-store`), until the next fleet build lists it.
-//
-// HISTORY, rewritten for Next 16.4.1 (owner ideas 2026-10-29, plan 3.8, T11).
-// This route used to have no `generateStaticParams`, and that alone made it
-// fully dynamic whatever `revalidate` says ("Otherwise, the route will be
-// dynamically rendered"): every item page was sent `no-store`, measured up to
-// 3.25 s. It now lists each collection-detail item at the address a visitor
-// sees, plus a sentinel pair whose render bails (`connection()`, then
-// `notFound()`), see `src/lib/detail/staticItemParams.ts`:
-//   - listed items prerender with `revalidate = 300`, the home page's model,
-//     and a Save purges them by data tag on the receiving instance (D43);
-//   - the sentinel means the list is never empty (an EMPTY list makes Next
-//     classify the route static and, gate off, every URL answers 500, see the
-//     `[slug]` docblock) and the route always has a bailing path, so the build
-//     writes NO `dynamicRoutes` fallback for it. That is what keeps the
-//     request-time reads below safe for unlisted addresses: the show and team
-//     id redirects (`searchParams`) and product items (`headers()` in
-//     `lib/api/client.ts`) render plain dynamic, never a 500 "changed from
-//     static to dynamic at runtime" (research 1.11). Remove the sentinel and
-//     that guarantee goes with it.
+// release E (design 6.3) builds no item ahead, so the build-time item list and
+// its bailing sentinel went with the move; every item renders on its first
+// request and is then cached (ISR, `generateStaticParams` below returns []).
 export const dynamicParams = true;
 
 // T2: no page is built ahead; each renders on its first request and is then cached (ISR).
@@ -235,13 +215,6 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
   // T2 (B5): the site from the params first, and no render-mode gate: this page is ISR.
   await enterSiteRoute(params);
   const { slug, itemId } = await params;
-  // The bailing sentinel (T11): never a real address, and the reason this route
-  // has no build fallback. `connection()` BEFORE `notFound()`, so its prerender
-  // bails rather than writing a static 404. See src/lib/detail/staticItemParams.ts.
-  if (isDetailSentinel(slug, itemId)) {
-    await connection();
-    return notFound();
-  }
   const siteData = await getSiteData();
   // Same fallback the products list and the old client wrapper applied.
   const siteLogo = siteData?.logo?.currentFile?.source || "/logo.png";

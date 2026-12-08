@@ -62,7 +62,10 @@ test('ALLOW: clientFetchCached mints inside its data-cache closure, once, with t
     cached,
     /const renderRead = async \(readPath: string\) =>\s*doClientFetch<T>\(api, readPath, null, init, await internalTokenFor\(meter\)\);/,
   );
-  assert.match(cached, /unstable_cache\(\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*async \(\) => renderRead\(contentReadPath\(path, version\)\),/);
+  // Release E (A8): the closure keeps a successful read on the floor through `readAndKeep`, which
+  // calls `renderRead` once.
+  assert.match(cached, /const readAndKeep = async \(readPath: string\): Promise<T> => \{\s*const value = await renderRead\(readPath\);/);
+  assert.match(cached, /unstable_cache\(\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*async \(\) => readAndKeep\(contentReadPath\(path, version\)\),/);
   assert.equal((client.match(/internalTokenFor\(/g) ?? []).length, 1, 'one call site in client.ts');
   assert.match(client, /import \{ internalTokenFor \} from '\.\/internalToken';/);
 });
