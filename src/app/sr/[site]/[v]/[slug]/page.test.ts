@@ -36,6 +36,18 @@ test('recipes is a recognised page format', () => {
   assert.match(source, /^\s*"recipes",$/m, 'the recipes library page must be routable');
 });
 
+test('TPL-F51 ALLOW: a specialty page is a recognised format (engine F51)', () => {
+  assert.match(source, /^\s*"specialty",$/m, 'a specialty page must be routable');
+});
+
+test('TPL-F51 REFUSE: an unknown format is still not a recognised route (it 404s)', () => {
+  const set = source.slice(source.indexOf('const COMPOSE_FORMATS = new Set<string>(['), source.indexOf(']);', source.indexOf('const COMPOSE_FORMATS')));
+  const formats = [...set.matchAll(/^\s*"([a-z-]+)",$/gm)].map((m) => m[1]);
+  assert.ok(formats.includes('specialty') && formats.length > 10, 'the scan reads the set (control)');
+  for (const unknown of ['unknown-format', 'specialties', 'subscribers']) assert.equal(formats.includes(unknown), false, unknown);
+  assert.match(source, /return format !== undefined && COMPOSE_FORMATS\.has\(format\);/);
+});
+
 test('the search results page must be routable AND must receive the query', () => {
   // Two halves of one change. Route recognition alone serves the page's
   // collection UNFILTERED at every URL — a search that always returns

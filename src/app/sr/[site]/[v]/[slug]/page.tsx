@@ -157,6 +157,10 @@ const COMPOSE_FORMATS = new Set<string>([
   // location-hub → the per-location hub page type (taproom net-new). Emits the
   // same blocks as `standard` (renderer parity contract); same delegation path.
   "location-hub",
+  // TPL-F51 (release E, engine F51, row 248): the specialty page type the engine composes since
+  // 1.104.0 (its defaultBlocks and relatedPages carry `specialty`). Without this entry a specialty
+  // page is not a recognised route and 404s live while Studio draws it.
+  "specialty",
   // craft → the savoir-faire/heritage story page type (Poilâne kit net-new).
   // Emits the same blocks as `standard` (renderer parity contract); same path.
   "craft",
