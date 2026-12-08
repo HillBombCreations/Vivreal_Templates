@@ -108,7 +108,8 @@ test('ALLOW: 30 days on the shop\'s clock, with no gap or repeat across the 2026
 function fixedTopLevelAddresses(entries: readonly string[]): string[] {
   const APP_FILES = /^(page|layout|error|global-error|not-found|loading|template|default)\.tsx?$/;
   return entries.flatMap((name) => {
-    if (name.startsWith('[') || name.startsWith('(') || name.startsWith('_')) return [];
+    // `~q` (TPL-F794, A13): the per-request twin the gate rewrites a query-bearing page into, never a page name (no slug holds `~`).
+    if (name.startsWith('[') || name.startsWith('(') || name.startsWith('_') || name.startsWith('~')) return [];
     if (APP_FILES.test(name) || /\.test\.ts$/.test(name)) return [];
     if (name === 'robots.tsx' || name === 'robots.ts') return ['robots.txt'];
     if (/^(icon|apple-icon)\.tsx?$/.test(name)) return [name.replace(/\.tsx?$/, '')];
