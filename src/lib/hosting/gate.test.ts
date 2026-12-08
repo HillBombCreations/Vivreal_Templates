@@ -144,10 +144,10 @@ test('a site answer: the picture routes keep their sandbox on the viewer path, p
 test('the rewrite: a page under /sr/<site>/<version>, a root route at its own path; the root segments match the app directory', () => {
   const site = { siteId: SITE, version: '5' };
   const isPublic = () => false;
-  assert.equal(siteRewritePath(site, '/', isPublic), `/sr/${SITE}/5`);
-  assert.equal(siteRewritePath(site, '/menu/item', isPublic), `/sr/${SITE}/5/menu/item`);
-  assert.equal(siteRewritePath(site, '/robots.txt', isPublic), '/robots.txt');
-  assert.equal(siteRewritePath(site, '/api/contact', isPublic), '/api/contact');
+  assert.equal(siteRewritePath(site, '/', isPublic, ''), `/sr/${SITE}/5`);
+  assert.equal(siteRewritePath(site, '/menu/item', isPublic, ''), `/sr/${SITE}/5/menu/item`);
+  assert.equal(siteRewritePath(site, '/robots.txt', isPublic, ''), '/robots.txt');
+  assert.equal(siteRewritePath(site, '/api/contact', isPublic, ''), '/api/contact');
   const appRoots = readdirSync(path.join(SRC, 'app'), { withFileTypes: true })
     .map((e) => (e.isDirectory() ? e.name : e.name.replace(/\.(tsx|ts)$/, '')))
     .filter((n) => !['sr', 'pk', 'layout', 'not-found', 'error', 'global-error', 'globals.css'].includes(n) && !n.endsWith('.test'))
@@ -179,4 +179,25 @@ test('TPL-MW-RUNTIME: the middleware runs on nodejs (the render realm); edge fai
   const m = mw.match(/export const config = \{ runtime: '([a-z]+)' \}/);
   assert.ok(m, 'the middleware declares its runtime');
   assert.equal(m[1], 'nodejs');
+});
+
+test('TPL-F794 ALLOW: a [slug] or [slug]/[itemId] page that carries a query renders under its per-request twin', () => {
+  const site = { siteId: SITE, version: '5' };
+  const isPublic = () => false;
+  assert.equal(siteRewritePath(site, '/search', isPublic, '?q=bread'), `/sr/${SITE}/5/~q/search`);
+  assert.equal(siteRewritePath(site, '/shop', isPublic, '?sort=price&_rsc=1a2b'), `/sr/${SITE}/5/~q/shop`);
+  assert.equal(siteRewritePath(site, '/help/search', isPublic, '?q=bread'), `/sr/${SITE}/5/~q/help/search`);
+});
+
+test('TPL-F794 REFUSE: no query (or only the router key), the home page, a named page, a deeper path and a root route keep their own path', () => {
+  const site = { siteId: SITE, version: '5' };
+  const isPublic = () => false;
+  assert.equal(siteRewritePath(site, '/search', isPublic, ''), `/sr/${SITE}/5/search`);
+  assert.equal(siteRewritePath(site, '/search', isPublic, '?'), `/sr/${SITE}/5/search`);
+  assert.equal(siteRewritePath(site, '/search', isPublic, '?_rsc=1a2b'), `/sr/${SITE}/5/search`);
+  assert.equal(siteRewritePath(site, '/', isPublic, '?q=bread'), `/sr/${SITE}/5`);
+  assert.equal(siteRewritePath(site, '/book', isPublic, '?service=cut'), `/sr/${SITE}/5/book`);
+  assert.equal(siteRewritePath(site, '/booking/manage', isPublic, '?token=t'), `/sr/${SITE}/5/booking/manage`);
+  assert.equal(siteRewritePath(site, '/a/b/c', isPublic, '?q=bread'), `/sr/${SITE}/5/a/b/c`);
+  assert.equal(siteRewritePath(site, '/robots.txt', isPublic, '?q=bread'), '/robots.txt');
 });

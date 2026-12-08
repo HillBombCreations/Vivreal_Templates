@@ -137,10 +137,39 @@ export function isRootPath(viewerPath: string, isPublicFile: (pathname: string) 
   return ROOT_ROUTE_SEGMENTS.has(first) || INDEXNOW_KEY_FILE.test(viewerPath) || isPublicFile(viewerPath);
 }
 
-/** The path a site's request is served from: a root route at the root, a page under `/sr/<site>/<version>`. */
-export function siteRewritePath(site: { siteId: string; version: string }, viewerPath: string, isPublicFile: (pathname: string) => boolean): string {
+/**
+ * The per-request twin of the `[slug]` and `[slug]/[itemId]` pages (TPL-F794). Those pages are ISR,
+ * and Next answers 500 for an ISR render that reads the address query ("Page changed from static to
+ * dynamic at runtime", `next/dist/build/templates/app-page-runtime.js`), so a request that carries a
+ * query is rendered by the twin, which is `force-dynamic` and reads it: a search, a shop's filters
+ * and a schedule view hold on every render, a new site version included. `~` is outside the page
+ * slug alphabet, so no page's address is ever taken for the twin.
+ */
+export const QUERY_TWIN_SEGMENT = '~q';
+
+/** Page segments beside `[slug]` under `/sr/<site>/<version>`, each its own route (never twinned). */
+const NAMED_PAGE_SEGMENTS: ReadonlySet<string> = new Set(['book', 'booking', 'domains']);
+
+function takesQueryTwin(viewerPath: string, search: string): boolean {
+  if (!publicSearch(new URL(`http://gate.invalid${search}`)).replace(/^\?/, '')) return false;
+  const segments = viewerPath.split('/').filter(Boolean);
+  return segments.length >= 1 && segments.length <= 2 && !NAMED_PAGE_SEGMENTS.has(segments[0]);
+}
+
+/**
+ * The path a site's request is served from: a root route at the root, a page under
+ * `/sr/<site>/<version>`, and a `[slug]` or `[slug]/[itemId]` page that carries a query under that
+ * page's per-request twin (`QUERY_TWIN_SEGMENT`).
+ */
+export function siteRewritePath(
+  site: { siteId: string; version: string },
+  viewerPath: string,
+  isPublicFile: (pathname: string) => boolean,
+  search: string,
+): string {
   if (isRootPath(viewerPath, isPublicFile)) return viewerPath;
-  return `/sr/${site.siteId}/${site.version}${viewerPath === '/' ? '' : viewerPath}`;
+  const twin = takesQueryTwin(viewerPath, search) ? `/${QUERY_TWIN_SEGMENT}` : '';
+  return `/sr/${site.siteId}/${site.version}${twin}${viewerPath === '/' ? '' : viewerPath}`;
 }
 
 /** True for a picture route (`/img/*`, `/brand/logo`, `/og/*`, next.config's IMAGE_ROUTE_SOURCES). */

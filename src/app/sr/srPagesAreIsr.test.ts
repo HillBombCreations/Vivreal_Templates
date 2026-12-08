@@ -91,6 +91,15 @@ for (const rel of ['book/page.tsx', 'booking/manage/page.tsx']) {
   });
 }
 
+for (const [twin, page] of [['~q/[slug]/page.tsx', '[slug]/page'], ['~q/[slug]/[itemId]/page.tsx', '[slug]/[itemId]/page']]) {
+  test(`TPL-F794 ALLOW: /sr/[site]/[v]/${twin} is the per-request twin of ${page}.tsx: force-dynamic, its entry points re-exported`, () => {
+    const c = code(read(twin));
+    assert.match(c, /export const dynamic = "force-dynamic";/);
+    assert.match(c, new RegExp(`export \\{ default, generateMetadata \\} from "@/app/sr/\\[site\\]/\\[v\\]/${page.replace(/[[\]]/g, (ch) => `\\${ch}`)}";`));
+    assert.equal(isrVerdict(read(twin), { ownDynamicSegment: false }).isr, false, 'REFUSE: the twin is never an ISR page');
+  });
+}
+
 test('REFUSE: the same check refuses the base shape (gate first), force-dynamic, a missing static params and a read before the bind', () => {
   const gated = 'export const revalidate = 300;\nexport default async function P({ params }) {\n  await enforceDynamicUnlessIsr();\n  await enterSiteRoute(params);\n}';
   assert.deepEqual(isrVerdict(gated, { ownDynamicSegment: false }).why, ['calls the render-mode gate']);

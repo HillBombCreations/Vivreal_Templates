@@ -17,11 +17,14 @@ test('ALLOW: each internal prefix comes off, leaving the visitor path', () => {
   assert.equal(publicPathname('/_h/bakery-a.example.test'), '/');
   assert.equal(publicPathname('/_h/bakery-a.example.test/menu'), '/menu');
   assert.equal(publicPathname('/pk/parked.example.test'), '/');
+  // TPL-F794: the per-request twin of a page that carries a query.
+  assert.equal(publicPathname(`/sr/${SITE}/1764583200000/~q/search`), '/search');
+  assert.equal(publicPathname(`/sr/${SITE}/1764583200000/~q/help/search`), '/help/search');
   assert.equal(publicPathname(null), null);
 });
 
 test('REFUSE: a visitor path that only looks like one is left whole', () => {
-  for (const p of ['/', '/about', '/srx/a', '/sr/not-a-site/1/about', `/sr/${SITE}/v1/about`, `/about/sr/${SITE}/1`, '/pkg/x', '/_hx/y']) {
+  for (const p of ['/', '/about', '/srx/a', '/sr/not-a-site/1/about', `/sr/${SITE}/v1/about`, `/about/sr/${SITE}/1`, '/pkg/x', '/_hx/y', '/~qx/a', '/about/~q/x']) {
     assert.equal(publicPathname(p), p, p);
   }
 });

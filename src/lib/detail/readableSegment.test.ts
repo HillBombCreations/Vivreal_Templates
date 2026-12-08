@@ -93,9 +93,11 @@ test('ALLOW (live fixture): every Comedy Collective show and team member from th
 const route = readFileSync(new URL('../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx', import.meta.url), 'utf8');
 const siteData = readFileSync(new URL('../api/siteData/index.tsx', import.meta.url), 'utf8');
 
+// The query read is gated (A10, TPL-HEADERS-GATE): an ISR render never reads it; a request with a query
+// reaches the page's per-request twin (TPL-F794), which does, so the redirect keeps it there.
 test('SOURCE PIN: both arms redirect an id address permanently, and the sitemap lists readable addresses', () => {
-  assert.ok(route.includes('if (resolvedShow?.redirect) permanentRedirect(readableRedirectTarget(slug, resolvedShow.segment, (await searchParams) ?? {}));'));
-  assert.ok(route.includes('if (resolvedMember?.redirect) permanentRedirect(readableRedirectTarget(slug, resolvedMember.segment, (await searchParams) ?? {}));'));
+  assert.ok(route.includes('if (resolvedShow?.redirect) permanentRedirect(readableRedirectTarget(slug, resolvedShow.segment, mayReadQuery() ? ((await searchParams) ?? {}) : {}));'));
+  assert.ok(route.includes('if (resolvedMember?.redirect) permanentRedirect(readableRedirectTarget(slug, resolvedMember.segment, mayReadQuery() ? ((await searchParams) ?? {}) : {}));'));
   assert.ok(siteData.includes('segment: showSegments.get(show.id) ?? show.id'));
   assert.ok(siteData.includes('segment: memberSegments.get(member.id) ?? member.id'));
 });

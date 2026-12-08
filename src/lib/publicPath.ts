@@ -10,6 +10,8 @@
 const INTERNAL_PREFIXES: readonly RegExp[] = [
   /^\/_h\/[^/]+(?=\/|$)/,
   /^\/sr\/[0-9a-f]{24}\/\d{1,16}(?=\/|$)/i,
+  // The per-request twin of a page that carries a query (TPL-F794, gate.ts QUERY_TWIN_SEGMENT).
+  /^\/~q(?=\/|$)/,
   /^\/pk\/[^/]+(?=\/|$)/,
 ];
 

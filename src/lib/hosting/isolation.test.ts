@@ -92,7 +92,7 @@ test('boundary 2 ALLOW: the same path on two hosts renders two different sites',
   const a = await gate({ pathname: `/_h/${HOST_A}/about` });
   const b = await gate({ pathname: `/_h/${HOST_B}/about` });
   assert.ok(a.kind === 'site' && b.kind === 'site');
-  const rewrite = (d: GateDecision) => (d.kind === 'site' ? siteRewritePath(d.site, d.viewerPath, () => false) : '');
+  const rewrite = (d: GateDecision) => (d.kind === 'site' ? siteRewritePath(d.site, d.viewerPath, () => false, '') : '');
   assert.notEqual(rewrite(a), rewrite(b));
   assert.ok(rewrite(a).includes(SITE_A) && rewrite(b).includes(SITE_B));
 });
@@ -122,9 +122,9 @@ test('boundary 3 REFUSE: a direct request (no edge secret) answers 403 no-store;
 });
 
 test('boundary 4 ALLOW and REFUSE: two sites with the same slug get two page cache paths; the site id is in each', () => {
-  const a = siteRewritePath({ siteId: SITE_A, version: '1' }, '/menu', () => false);
-  const b = siteRewritePath({ siteId: SITE_B, version: '1' }, '/menu', () => false);
-  assert.equal(a, siteRewritePath({ siteId: SITE_A, version: '1' }, '/menu', () => false));
+  const a = siteRewritePath({ siteId: SITE_A, version: '1' }, '/menu', () => false, '');
+  const b = siteRewritePath({ siteId: SITE_B, version: '1' }, '/menu', () => false, '');
+  assert.equal(a, siteRewritePath({ siteId: SITE_A, version: '1' }, '/menu', () => false, ''));
   assert.notEqual(a, b);
   assert.ok(a.startsWith(`/sr/${SITE_A}/`) && b.startsWith(`/sr/${SITE_B}/`));
 });

@@ -49,7 +49,7 @@ import type { PageConfig, SiteData } from "@/types/SiteData";
 import type { ScheduleView } from "@hillbombcreations/site-renderer";
 import { enterSiteRoute, type SiteRouteParams } from "@/lib/site/siteRoute";
 import { pageReadsQuery } from "@/lib/pages/pageReadsQuery";
-import { mayReadQuery, shopControlsHeld } from "@/lib/queryReadGate";
+import { mayReadQuery } from "@/lib/queryReadGate";
 
 // ISR migration Phase 3. Both values MUST be literals — Next 16 parses route
 // segment config out of this file's source and hard-fails the build on any
@@ -541,17 +541,16 @@ export default async function DynamicPage({
         // storefront, lookup or schedule gets the empty query and caches
         // like the home page. See src/lib/pages/pageReadsQuery.ts.
         const sp = pageReadsQuery(composedPage) && mayReadQuery() ? ((await searchParams) ?? {}) : {};
-        const holdShopControls = shopControlsHeld(pageReadsQuery(composedPage), mayReadQuery());
         // F323: the shop takes the same parsed query the items are read by.
         const productQuery = parseProductQuery(sp);
         return renderComposedPage({
           siteData,
           composedPage,
-          components: liveProductsOverrides(productQuery, { holdShopControls }),
+          // TPL-F794: never held. A request with a query is rendered per request by this page's
+          // twin (src/lib/hosting/gate.ts QUERY_TWIN_SEGMENT), so an ISR render's empty query is the truth.
+          components: liveProductsOverrides(productQuery, { holdShopControls: false }),
           productQuery,
           lookupQuery: readLookupQuery(sp, composedPage),
-          // F648 (2.3): the same hold reaches a search page's field and chips.
-          holdShopControls,
         });
       }
     }
@@ -565,7 +564,6 @@ export default async function DynamicPage({
     // when `pageReadsQuery` says the page can use it; the checkout result
     // slugs always do, which keeps this route free of a build fallback.
     const sp = pageReadsQuery(composedPage) && mayReadQuery() ? ((await searchParams) ?? {}) : {};
-    const holdShopControls = shopControlsHeld(pageReadsQuery(composedPage), mayReadQuery());
     const productQuery = parseProductQuery(sp);
 
     // Components override: the live storefront wrappers (BOTH products
@@ -579,7 +577,7 @@ export default async function DynamicPage({
     // `any`: CompositionComponentOverrides in the installed renderer can lag
     // working-tree keys during bumps.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let components: any = { ...liveProductsOverrides(productQuery, { holdShopControls }) };
+    let components: any = { ...liveProductsOverrides(productQuery, { holdShopControls: false }) };
 
     // S2/OD#3 — schedule active view from `?view=` searchParam.
     // Validated against the three legal values (agenda|month|map); any other

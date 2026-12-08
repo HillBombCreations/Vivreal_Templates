@@ -87,7 +87,7 @@ import { resolveDetailCanonical } from "@/lib/detail/canonical";
 import { buildRouteCanonicalMetadata } from "@/lib/seo/routeMetadata";
 import { enterSiteRoute, type SiteRouteParams } from "@/lib/site/siteRoute";
 import { pageReadsQuery } from "@/lib/pages/pageReadsQuery";
-import { mayReadQuery, shopControlsHeld } from "@/lib/queryReadGate";
+import { mayReadQuery } from "@/lib/queryReadGate";
 import { readLookupQuery } from "@/lib/composition/lookupQuery";
 import { currentSiteId } from "@/lib/site/currentSite";
 
@@ -284,19 +284,17 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
     // without the overrides its grid renders the bare (CartAdapter-less) arm.
     // Owner ideas T10/T11: read only when the nested page can use it.
     const sp = pageReadsQuery(nestedPage) && mayReadQuery() ? ((await searchParams) ?? {}) : {};
-    const holdShopControls = shopControlsHeld(pageReadsQuery(nestedPage), mayReadQuery());
     // F323: the shop takes the same parsed query the items are read by.
     const productQuery = parseProductQuery(sp);
     return renderComposedPage({
       siteData,
       composedPage: nestedPage,
-      components: liveProductsOverrides(productQuery, { holdShopControls }),
+      // TPL-F794: never held; a request with a query is rendered by this page's per-request twin.
+      components: liveProductsOverrides(productQuery, { holdShopControls: false }),
       productQuery,
       // F793: a search page nested under another page searches as a top-level one
-      // does (its own ask-again links keep its parent/child address), and holds
-      // its field and chips in the update window (F648). Undefined on every other format.
+      // does (its own ask-again links keep its parent/child address). Undefined on every other format.
       lookupQuery: readLookupQuery(sp, nestedPage),
-      holdShopControls,
     });
   }
 

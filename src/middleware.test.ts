@@ -349,3 +349,18 @@ test('REFUSE (demo, cold map): a non-document path never waits for the map, so m
   assert.equal(response.headers.get('x-robots-tag'), null);
   assert.ok(fetchCalls.some((url) => url.includes('/tenant/siteDetails')), 'the peek armed a background refresh');
 });
+
+test('TPL-F794 ALLOW: a page request that carries a query is rewritten to its per-request twin, query kept', async () => {
+  const response = await run('/search?q=bread');
+  assert.equal(response.kind, 'rewrite');
+  const target = new URL(response.headers.get('x-middleware-rewrite') ?? '', 'https://x.invalid');
+  assert.match(target.pathname, /^\/sr\/[0-9a-f]{24}\/\d+\/~q\/search$/);
+  assert.equal(target.searchParams.get('q'), 'bread');
+});
+
+test('TPL-F794 REFUSE: the same page with no query keeps its ISR path', async () => {
+  const response = await run('/search');
+  assert.equal(response.kind, 'rewrite');
+  const target = new URL(response.headers.get('x-middleware-rewrite') ?? '', 'https://x.invalid');
+  assert.match(target.pathname, /^\/sr\/[0-9a-f]{24}\/\d+\/search$/);
+});
