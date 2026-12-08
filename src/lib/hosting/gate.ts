@@ -93,7 +93,16 @@ export interface GateDeps {
   /** True for a file of `public/` at exactly this path. */
   isPublicFile: (pathname: string) => boolean;
   resolve: (host: string) => Promise<Resolution>;
+  /** One log line per answer that names it (`UNKNOWN_HOST_EVENT`); the origin stack counts it. */
+  log: (line: string) => void;
 }
+
+/**
+ * The line an unknown host's 404 writes, the origin stack's metric filter source (alarm
+ * `vivreal-sites-unknown-host-spike`, plan 9.3 row 3). It names no host: a scanner's made-up names
+ * are not worth a log byte each, and the count is the signal.
+ */
+export const UNKNOWN_HOST_EVENT = 'site.host.unknown';
 
 export type GateDecision =
   /** No check and no site: serve it as built. */
@@ -263,6 +272,7 @@ export async function decideGate(req: GateRequest, deps: GateDeps): Promise<Gate
   const resolution = await deps.resolve(host);
   switch (resolution.kind) {
     case 'unknown':
+      deps.log(JSON.stringify({ event: UNKNOWN_HOST_EVENT }));
       return refusal(404, { ...base, [ROBOTS_HEADER]: NOINDEX });
     case 'unavailable':
       return refusal(503, base, { 'retry-after': '30' });

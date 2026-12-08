@@ -63,6 +63,7 @@ function server() {
     checkEdgeSecret: async (presented: string | null): Promise<EdgeCheck> => (presented === SECRET ? 'ok' : 'mismatch'),
     isPublicFile: () => false,
     resolve: (host: string) => resolver.resolve(host),
+    log: () => {},
   };
   return (req: Partial<GateRequest> & { pathname: string }): Promise<GateDecision> =>
     decideGate({ method: 'GET', search: '', edgeHeader: SECRET, ...req }, deps);

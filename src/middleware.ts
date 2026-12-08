@@ -130,6 +130,7 @@ export async function middleware(request: NextRequest) {
           checkEdgeSecret,
           isPublicFile,
           resolve: (host) => getSiteResolver().resolve(host),
+          log: (line) => console.log(line),
         })
 
   switch (decision.kind) {

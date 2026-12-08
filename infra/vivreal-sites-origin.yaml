@@ -1,0 +1,485 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  vivreal-sites origin: the shared site server every customer site is served from (release E, hosting design 6.3 and
+  6.5). One function in two slots (blue and green aliases), the live alias behind the sites distribution, the render
+  floor bucket, the release artifact bucket, the two front-door compute roles and alarms 9.3 row 3 and row 12 (A4).
+  Deployed by Templates' own release role (GAP 0 (c)) from .github/workflows/promote-stable.yml, never by hand.
+
+# Contracts (plan 7.2, FINAL):
+# - The origin is the function only (DROP-AMPLIFY-ORIGIN): each function URL has auth type NONE and there is no
+#   origin access control (signed access refuses a browser form post without the body's hash, S4-POST). The
+#   middleware's edge secret check (x-vivreal-edge) is the gate; a request without it answers 403 no-store.
+# - LiveSlot is the slot the live alias points at. Every deploy passes it with UsePreviousValue=true, so only a
+#   parameter-only update (the flip, or the flip back) moves the fleet. The idle slot is built by changing ITS
+#   artifact key and code hash alone; the function's own code is always the idle slot's, so a build never touches
+#   the live version. A replaced version is retained, so the flip back needs no build.
+# - Resource names: function and roles vivreal-sites-*, buckets vr-sites-* (9.1's deploy-role prefixes).
+# - Every resource and secret name that is not this stack's own comes in as a parameter with no default (F-TPL-1):
+#   the release workflow reads them from the repository's variables.
+
+Parameters:
+  LiveSlot:
+    Type: String
+    AllowedValues: [blue, green]
+    Description: The slot the live alias (the sites distribution's origin) points at. Changed only by the flip.
+  BlueArtifactKey:
+    Type: String
+    Default: ''
+    AllowedPattern: '^(|artifact/[0-9a-f]{40}\.zip)$'
+    Description: The blue slot's zip in the artifact bucket, artifact/<commit>.zip. Empty only before the first build.
+  GreenArtifactKey:
+    Type: String
+    Default: ''
+    AllowedPattern: '^(|artifact/[0-9a-f]{40}\.zip)$'
+    Description: The green slot's zip in the artifact bucket, artifact/<commit>.zip. Empty only before the first build.
+  BlueCodeSha256:
+    Type: String
+    Default: ''
+    AllowedPattern: '^(|[A-Za-z0-9+/]{43}=)$'
+    Description: Base64 SHA-256 of the blue zip. A new value publishes a new blue version.
+  GreenCodeSha256:
+    Type: String
+    Default: ''
+    AllowedPattern: '^(|[A-Za-z0-9+/]{43}=)$'
+    Description: Base64 SHA-256 of the green zip. A new value publishes a new green version.
+  EdgeSecretId:
+    Type: String
+    AllowedPattern: '^[A-Za-z0-9/_+=.@-]{1,512}$'
+    Description: Name of the edge secret (the x-vivreal-edge value). Read by the server; never printed.
+  FleetCredentialSecretId:
+    Type: String
+    AllowedPattern: '^[A-Za-z0-9/_+=.@-]{1,512}$'
+    Description: Name of the fleet credential the server sends to the resolver route. Read by the server; never printed.
+  ParkedQueueName:
+    Type: String
+    AllowedPattern: '^[A-Za-z0-9_-]{1,80}$'
+    Description: The parked signup queue's name (the parked mode's signup handler sends to it).
+  LimiterTableName:
+    Type: String
+    AllowedPattern: '^[A-Za-z0-9_.-]{3,255}$'
+    Description: The public limiter table's name (the parked signup handler counts in it).
+  AlarmTopicArn:
+    Type: String
+    AllowedPattern: '^arn:aws:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$'
+    Description: The shared alarm topic. Required, so no alarm here is created wired to nothing.
+  ServerMemorySize:
+    Type: Number
+    Default: 1024
+    MinValue: 512
+    MaxValue: 3008
+    Description: The server function's memory in MB (S4 measured at 1,024 MB, max memory used 409 MB).
+
+Rules:
+  # Both slots need an artifact key and its code hash, or neither slot has one (the first deploy: buckets only).
+  BlueSlotComplete:
+    RuleCondition: !Not [!Equals [!Ref BlueArtifactKey, '']]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref BlueCodeSha256, '']]
+        AssertDescription: the blue slot needs its code hash with its artifact key
+      - Assert: !Not [!Equals [!Ref GreenArtifactKey, '']]
+        AssertDescription: both slots need an artifact key, or neither
+  GreenSlotComplete:
+    RuleCondition: !Not [!Equals [!Ref GreenArtifactKey, '']]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref GreenCodeSha256, '']]
+        AssertDescription: the green slot needs its code hash with its artifact key
+      - Assert: !Not [!Equals [!Ref BlueArtifactKey, '']]
+        AssertDescription: both slots need an artifact key, or neither
+  NoSlotNoHash:
+    RuleCondition: !Equals [!Ref BlueArtifactKey, '']
+    Assertions:
+      - Assert: !Equals [!Ref BlueCodeSha256, '']
+        AssertDescription: a code hash needs its artifact key
+      - Assert: !Equals [!Ref GreenCodeSha256, '']
+        AssertDescription: a code hash needs its artifact key
+
+Conditions:
+  ServerOn: !Not [!Equals [!Ref BlueArtifactKey, '']]
+  LiveIsBlue: !Equals [!Ref LiveSlot, blue]
+
+Resources:
+  # The release workflow uploads artifact/<commit>.zip here before the slot's update. Private, encrypted.
+  ArtifactBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub 'vr-sites-artifact-${AWS::AccountId}'
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  # The render floor store (F453): <siteId>/<version>/<path>, the last good copy a page answers from when a read fails.
+  FloorBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub 'vr-sites-floor-${AWS::AccountId}'
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  ServerLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: /aws/lambda/vivreal-sites-server
+      RetentionInDays: 30
+
+  # Each grant on its one resource: no wildcard resource, no list, no delete.
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: vivreal-sites-server-role
+      Description: The shared site server function. Its log group, its two secrets, the floor bucket and the parked signup grants.
+      PermissionsBoundary: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Vivreal-Deploy-Workload-Boundary'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: vivreal-sites-server
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub '${ServerLogGroup.Arn}'
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${EdgeSecretId}-??????'
+                  - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${FleetCredentialSecretId}-??????'
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource: !Sub '${FloorBucket.Arn}/*'
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !Sub 'arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${ParkedQueueName}'
+              - Effect: Allow
+                Action: dynamodb:UpdateItem
+                Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${LimiterTableName}'
+
+  # The zip from the release commit, run by the AWS Lambda Web Adapter (layer pinned) through run.sh, which starts the
+  # handler wrapper (scripts/lambda/serve.cjs) over Next's standalone server. Every setting is a NAME, never a value.
+  # TPL-SIZING: ReservedConcurrentExecutions 100. S4 at 1,024 MB: p50 729 ms, 0.28 GB-s a request; one browser's cold
+  # load of the busiest stored page throttled at 10 (6 answers 429), so a cold load is about 16 parallel requests and
+  # 100 holds about six at once, beside the warm traffic. R-ATLAS-HEADROOM: account limit 1,000, unreserved 491 after
+  # LAMBDA-LIMITS, so 391 after this; the account's 14-day peak was 47. The server opens no database connection (it
+  # reads through the Client API), so Atlas is not the bound. F-TPL-7: only a page query a page may read renders per
+  # request; tracking tags alone answer from the cached page.
+  ServerFunction:
+    Type: AWS::Lambda::Function
+    Condition: ServerOn
+    Metadata:
+      cfn-lint:
+        config:
+          # ServerOn needs both keys (the rules above), so neither S3Key arm is empty here; the linter cannot see it.
+          ignore_checks: [W1030]
+    Properties:
+      FunctionName: vivreal-sites-server
+      Description: The shared site server (Vivreal_Templates), Lambda Web Adapter. Slots are the blue and green aliases.
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      Handler: run.sh
+      MemorySize: !Ref ServerMemorySize
+      Timeout: 30
+      ReservedConcurrentExecutions: 100
+      Role: !GetAtt ServerRole.Arn
+      Layers:
+        - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:753240598075:layer:LambdaAdapterLayerArm64:30'
+      Code:
+        S3Bucket: !Ref ArtifactBucket
+        S3Key: !If [LiveIsBlue, !Ref GreenArtifactKey, !Ref BlueArtifactKey]
+      LoggingConfig:
+        LogGroup: !Ref ServerLogGroup
+      Environment:
+        Variables:
+          AWS_LAMBDA_EXEC_WRAPPER: /opt/bootstrap
+          AWS_LWA_INVOKE_MODE: response_stream
+          AWS_LWA_PORT: '8080'
+          AWS_LWA_READINESS_CHECK_PROTOCOL: tcp
+          PORT: '8080'
+          VIVREAL_EDGE_SECRET_ID: !Ref EdgeSecretId
+          VIVREAL_FLEET_CREDENTIAL_SECRET_ID: !Ref FleetCredentialSecretId
+          VIVREAL_FLOOR_BUCKET: !Ref FloorBucket
+          VIVREAL_PARKED_LIMITER_TABLE: !Ref LimiterTableName
+          VIVREAL_PARKED_QUEUE_URL: !Sub 'https://sqs.${AWS::Region}.amazonaws.com/${AWS::AccountId}/${ParkedQueueName}'
+
+  # A version publishes the function's code as it stands, so each slot's version is replaced only when that slot's
+  # code hash changes, right after the function took that slot's zip. Retained when replaced: the flip back needs it.
+  BlueVersion:
+    Type: AWS::Lambda::Version
+    Condition: ServerOn
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      FunctionName: !Ref ServerFunction
+      CodeSha256: !Ref BlueCodeSha256
+      Description: blue slot
+
+  GreenVersion:
+    Type: AWS::Lambda::Version
+    Condition: ServerOn
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      FunctionName: !Ref ServerFunction
+      CodeSha256: !Ref GreenCodeSha256
+      Description: green slot
+
+  BlueAlias:
+    Type: AWS::Lambda::Alias
+    Condition: ServerOn
+    Properties:
+      FunctionName: !Ref ServerFunction
+      Name: blue
+      FunctionVersion: !GetAtt BlueVersion.Version
+
+  GreenAlias:
+    Type: AWS::Lambda::Alias
+    Condition: ServerOn
+    Properties:
+      FunctionName: !Ref ServerFunction
+      Name: green
+      FunctionVersion: !GetAtt GreenVersion.Version
+
+  # The sites distribution's origin. Its URL never changes; LiveSlot moves the version under it (design 6.5).
+  LiveAlias:
+    Type: AWS::Lambda::Alias
+    Condition: ServerOn
+    Properties:
+      FunctionName: !Ref ServerFunction
+      Name: live
+      FunctionVersion: !If [LiveIsBlue, !GetAtt BlueVersion.Version, !GetAtt GreenVersion.Version]
+
+  LiveUrl:
+    Type: AWS::Lambda::Url
+    Condition: ServerOn
+    DependsOn: LiveAlias
+    Properties:
+      TargetFunctionArn: !Ref ServerFunction
+      Qualifier: live
+      AuthType: NONE
+      InvokeMode: RESPONSE_STREAM
+
+  # The release workflow's full-fleet diff reads each slot directly, with the edge secret and the host path.
+  BlueUrl:
+    Type: AWS::Lambda::Url
+    Condition: ServerOn
+    DependsOn: BlueAlias
+    Properties:
+      TargetFunctionArn: !Ref ServerFunction
+      Qualifier: blue
+      AuthType: NONE
+      InvokeMode: RESPONSE_STREAM
+
+  GreenUrl:
+    Type: AWS::Lambda::Url
+    Condition: ServerOn
+    DependsOn: GreenAlias
+    Properties:
+      TargetFunctionArn: !Ref ServerFunction
+      Qualifier: green
+      AuthType: NONE
+      InvokeMode: RESPONSE_STREAM
+
+  # Auth type NONE needs the public pair (InvokeFunctionUrl with FunctionUrlAuthType NONE, and InvokeFunction only
+  # through the URL) on each alias; the edge secret and the reserved concurrency carry the rest.
+  LiveUrlPermission:
+    Type: AWS::Lambda::Permission
+    Condition: ServerOn
+    Properties:
+      FunctionName: !Ref LiveAlias
+      Action: lambda:InvokeFunctionUrl
+      Principal: '*'
+      FunctionUrlAuthType: NONE
+
+  LiveInvokePermission:
+    Type: AWS::Lambda::Permission
+    Condition: ServerOn
+    Properties:
+      FunctionName: !Ref LiveAlias
+      Action: lambda:InvokeFunction
+      Principal: '*'
+      InvokedViaFunctionUrl: true
+
+  BlueUrlPermission:
+    Type: AWS::Lambda::Permission
+    Condition: ServerOn
+    Properties:
+      FunctionName: !Ref BlueAlias
+      Action: lambda:InvokeFunctionUrl
+      Principal: '*'
+      FunctionUrlAuthType: NONE
+
+  BlueInvokePermission:
+    Type: AWS::Lambda::Permission
+    Condition: ServerOn
+    Properties:
+      FunctionName: !Ref BlueAlias
+      Action: lambda:InvokeFunction
+      Principal: '*'
+      InvokedViaFunctionUrl: true
+
+  GreenUrlPermission:
+    Type: AWS::Lambda::Permission
+    Condition: ServerOn
+    Properties:
+      FunctionName: !Ref GreenAlias
+      Action: lambda:InvokeFunctionUrl
+      Principal: '*'
+      FunctionUrlAuthType: NONE
+
+  GreenInvokePermission:
+    Type: AWS::Lambda::Permission
+    Condition: ServerOn
+    Properties:
+      FunctionName: !Ref GreenAlias
+      Action: lambda:InvokeFunction
+      Principal: '*'
+      InvokedViaFunctionUrl: true
+
+  # The two front-door builds (the marketing site and the help centre, their own Amplify apps) run under their own
+  # compute roles, attached by the one-shot O-E-FRONTDOOR (P-E18). A fixed-site build reads no AWS resource, so
+  # neither role holds a grant; each exists so the app runs under its own identity.
+  FrontDoorMarketingRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: vivreal-sites-frontdoor-marketing-role
+      Description: The marketing site's Amplify compute role (fixed site mode). No grants.
+      PermissionsBoundary: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Vivreal-Deploy-Workload-Boundary'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: amplify.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
+  FrontDoorHelpRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: vivreal-sites-frontdoor-help-role
+      Description: The help centre's Amplify compute role (fixed site mode). No grants.
+      PermissionsBoundary: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Vivreal-Deploy-Workload-Boundary'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: amplify.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
+  # Plan 9.3 row 3: the gate writes {"event":"site.host.unknown"} for each unknown host's 404 (gate.ts
+  # UNKNOWN_HOST_EVENT). Created with actions OFF: with the *.vivreal.io record every scanner's made-up name reaches
+  # the server, so the threshold is set from a 7-day read after the window, then the actions flip on (PR-E-21).
+  UnknownHostMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref ServerLogGroup
+      FilterPattern: '{ $.event = "site.host.unknown" }'
+      MetricTransformations:
+        - MetricNamespace: Vivreal/Sites
+          MetricName: UnknownHost
+          MetricValue: '1'
+
+  UnknownHostAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: vivreal-sites-unknown-host-spike
+      AlarmDescription: Unknown-host answers from the shared site server spiked. Actions stay off until the 7-day read sets the threshold (PR-E-21).
+      Namespace: Vivreal/Sites
+      MetricName: UnknownHost
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 3
+      Threshold: 1000
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      ActionsEnabled: false
+      AlarmActions: [!Ref AlarmTopicArn]
+
+  # Plan 9.3 row 12 (A4): the origin's concurrency at 80% of its reserved 100. No data until traffic, and a breach
+  # then is a real throttle risk on a live site, so actions are on at creation.
+  ServerConcurrencyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: ServerOn
+    Properties:
+      AlarmName: vivreal-sites-server-concurrency-high
+      AlarmDescription: The shared site server is near its reserved concurrency; visitors' requests will be throttled past it.
+      Namespace: AWS/Lambda
+      MetricName: ConcurrentExecutions
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ServerFunction
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 2
+      Threshold: 80
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      ActionsEnabled: true
+      AlarmActions: [!Ref AlarmTopicArn]
+      OKActions: [!Ref AlarmTopicArn]
+
+Outputs:
+  LiveUrl:
+    Condition: ServerOn
+    Description: The live alias's function URL, the sites distribution's origin.
+    Value: !GetAtt LiveUrl.FunctionUrl
+  BlueUrl:
+    Condition: ServerOn
+    Description: The blue slot's function URL (the full-fleet diff reads it).
+    Value: !GetAtt BlueUrl.FunctionUrl
+  GreenUrl:
+    Condition: ServerOn
+    Description: The green slot's function URL (the full-fleet diff reads it).
+    Value: !GetAtt GreenUrl.FunctionUrl
+  ArtifactBucket:
+    Description: Where the release workflow uploads artifact/<commit>.zip.
+    Value: !Ref ArtifactBucket
+  FloorBucket:
+    Description: The render floor store.
+    Value: !Ref FloorBucket
+  FrontDoorMarketingRoleArn:
+    Description: Attached to the marketing app by O-E-FRONTDOOR.
+    Value: !GetAtt FrontDoorMarketingRole.Arn
+  FrontDoorHelpRoleArn:
+    Description: Attached to the help app by O-E-FRONTDOOR.
+    Value: !GetAtt FrontDoorHelpRole.Arn

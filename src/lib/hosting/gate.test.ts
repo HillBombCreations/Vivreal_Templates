@@ -14,6 +14,7 @@ import {
   type EdgeCheck,
   type GateDecision,
   type GateRequest,
+  UNKNOWN_HOST_EVENT,
 } from './gate.ts';
 import type { Resolution } from './resolverCore.ts';
 
@@ -35,6 +36,7 @@ const siteResolution = (host: string): Resolution => ({
 
 function gate(table: Record<string, Resolution> = {}, edge: 'ok-if-match' | 'unavailable' = 'ok-if-match') {
   const resolved: string[] = [];
+  const logged: string[] = [];
   const deps = {
     checkEdgeSecret: async (presented: string | null): Promise<EdgeCheck> =>
       edge === 'unavailable' ? 'unavailable' : presented === SECRET ? 'ok' : 'mismatch',
@@ -43,10 +45,13 @@ function gate(table: Record<string, Resolution> = {}, edge: 'ok-if-match' | 'una
       resolved.push(host);
       return table[host] ?? { kind: 'unknown', host };
     },
+    log: (line: string) => {
+      logged.push(line);
+    },
   };
   const run = (req: Partial<GateRequest> & { pathname: string }): Promise<GateDecision> =>
     decideGate({ method: 'GET', search: '', edgeHeader: SECRET, ...req }, deps);
-  return { run, resolved };
+  return { run, resolved, logged };
 }
 
 const status = (d: GateDecision) => (d.kind === 'answer' ? d.status : d.kind);
@@ -229,4 +234,24 @@ test('F-TPL-7 ALLOW: a key a page reads (search, sort, view, a facet, the lookup
   ]) {
     assert.equal(siteRewritePath(site, '/shop', isPublic, search), `/sr/${SITE}/5/~q/shop`, search);
   }
+});
+
+test('alarm row 3 ALLOW: an unknown host writes one site.host.unknown line, naming no host', async () => {
+  const g = gate();
+  const d = await g.run({ pathname: '/_h/made-up.example.test/' });
+  assert.ok(d.kind === 'answer' && d.status === 404);
+  assert.deepEqual(g.logged, [JSON.stringify({ event: UNKNOWN_HOST_EVENT })]);
+  assert.equal(UNKNOWN_HOST_EVENT, 'site.host.unknown');
+  assert.ok(!g.logged[0].includes('made-up'));
+});
+
+test('alarm row 3 REFUSE: a known site, a parked host, a redirect and an unavailable host write no unknown-host line', async () => {
+  const g = gate({
+    'site.example.test': siteResolution('site.example.test'),
+    'parked.example.test': { kind: 'parked', host: 'parked.example.test', canonicalHost: 'parked.example.test', groupID: 'b0b'.padStart(24, '0'), businessName: 'Example', accent: null },
+    'old.example.test': { kind: 'redirect', host: 'old.example.test', location: 'https://site.example.test' },
+    'down.example.test': { kind: 'unavailable', host: 'down.example.test', reason: 'resolver-unreadable' },
+  });
+  for (const h of ['site', 'parked', 'old', 'down']) await g.run({ pathname: `/_h/${h}.example.test/` });
+  assert.deepEqual(g.logged, []);
 });
