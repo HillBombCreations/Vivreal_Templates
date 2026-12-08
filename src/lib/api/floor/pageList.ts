@@ -10,7 +10,7 @@
  */
 import { createHash } from 'node:crypto';
 import { isPaymentsProvider } from '../../payments.ts';
-import { readAllPages } from '../readAllPages.ts';
+import { readAllListPages } from '../readAllPages.ts';
 import { collectionObjectsPath, type ListReadOpts } from '../readPaths.ts';
 
 /** The page-list read size every composed page uses (`buildPageContext`). */
@@ -86,17 +86,8 @@ export async function readCollectionPageList<T>(
   readPage: (collectionId: string, opts: ListReadOpts) => Promise<BoundListPage<T>>,
   log: (line: string) => void,
 ): Promise<BoundListPage<T> & { readonly truncated: boolean }> {
-  const richTextImageUrls: Record<string, string> = {};
-  let sourceCount = 0;
-  let fromFloor = false;
-  const all = await readAllPages<T>(
-    async (skip, limit) => {
-      const page = await readPage(collectionId, pageListReadOpts(skip, limit));
-      Object.assign(richTextImageUrls, page.richTextImageUrls);
-      sourceCount += page.sourceCount;
-      fromFloor ||= page.fromFloor;
-      return { items: page.items, totalCount: page.totalCount, degraded: page.degraded };
-    },
+  const all = await readAllListPages<T>(
+    (skip, limit) => readPage(collectionId, pageListReadOpts(skip, limit)),
     { pageSize: PAGE_LIST_LIMIT, maxItems: PAGE_LIST_MAX_ITEMS },
   );
   if (all.truncated) {
@@ -112,14 +103,6 @@ export async function readCollectionPageList<T>(
       }),
     );
   }
-  return {
-    items: all.items,
-    totalCount: all.totalCount,
-    sourceCount,
-    degraded: all.degraded,
-    fromFloor,
-    richTextImageUrls,
-    truncated: all.truncated,
-  };
+  return all;
 }
 

@@ -13,7 +13,7 @@ import { readOrDegrade } from '../degradedRead';
 import { readRichTextImageUrls } from '../richTextImageUrls';
 import { toContentItem } from './mapItem';
 import { currentSiteId } from '../../site/currentSite';
-import { readAllPages } from '../readAllPages';
+import { readAllListPages } from '../readAllPages';
 import { collectionObjectsPath, integrationObjectsPath, type ListReadOpts } from '../readPaths';
 import { isSocialPostPlatform, toSocialPostItems } from './socialPost';
 import { canonicalIntegrationType } from './socialBand';
@@ -183,25 +183,7 @@ export async function getAllCollectionItems(
   collectionId: string,
   read: CollectionFloor
 ): Promise<FetchResult & { truncated: boolean }> {
-  const richTextImageUrls: Record<string, string> = {};
-  let sourceCount = 0;
-  let fromFloor = false;
-  const all = await readAllPages<ContentItem>(async (skip, limit) => {
-    const page = await getCollectionItems(collectionId, { limit, skip }, read);
-    Object.assign(richTextImageUrls, page.richTextImageUrls);
-    sourceCount += page.sourceCount;
-    fromFloor ||= page.fromFloor;
-    return { items: page.items, totalCount: page.totalCount, degraded: page.degraded };
-  });
-  return {
-    items: all.items,
-    totalCount: all.totalCount,
-    sourceCount,
-    degraded: all.degraded,
-    fromFloor,
-    richTextImageUrls,
-    truncated: all.truncated,
-  };
+  return readAllListPages<ContentItem>((skip, limit) => getCollectionItems(collectionId, { limit, skip }, read));
 }
 
 /**

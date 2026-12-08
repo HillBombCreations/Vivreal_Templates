@@ -66,6 +66,21 @@ test('build-idle: arm64 runner, the pack (start proof inside) before the upload,
   assert.doesNotMatch(S.get('Build the shared server at the commit'), /VIVREAL_SITE_MODE/);
 });
 
+// F286r item 4: with no release named at build, the SDK falls back to AWS_COMMIT_ID at runtime, which the origin
+// function does not carry. The build names the commit (next.config.ts sentryReleaseName takes AWS_COMMIT_ID only
+// when it is 40 hex, else `git rev-parse HEAD` of the full checkout), so every event of the shared server is filed
+// under the commit the slot serves.
+test('F286r (4) ALLOW: the shared server build names its release from the commit, on a full checkout', () => {
+  assert.match(S.get('Build the shared server at the commit'), /\n {10}AWS_COMMIT_ID: \$\{\{ github\.sha \}\}\n/);
+  assert.match(WORKFLOW, /fetch-depth: 0/);
+});
+
+test('F286r (4) REFUSE: no other value, and never a branch or a word, is passed as the release', () => {
+  const build = S.get('Build the shared server at the commit');
+  assert.equal([...build.matchAll(/AWS_COMMIT_ID:/g)].length, 1);
+  assert.doesNotMatch(build, /SENTRY_RELEASE|AWS_COMMIT_ID: (?!\$\{\{ github\.sha \}\})/);
+});
+
 test('release-frontdoors: stable moves only after the autobuild read, which refuses an empty read', () => {
   const names = [...S.keys()];
   const read = 'Refuse unless every old site app has autobuild off on stable';
