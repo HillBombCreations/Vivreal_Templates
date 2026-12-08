@@ -2,9 +2,8 @@
 // test on the real mechanism, gathered in one file. Where a boundary's full proof lives in a module's own
 // spec, the last test here names that spec and the test, so a removed proof fails this file too. Every id,
 // host and key is invented.
-import { test, mock } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,8 +12,6 @@ import { decideFixedGate, decideGate, siteRewritePath, type EdgeCheck, type Gate
 import { dataCacheKey, siteReadKey } from '../api/siteCacheKey.ts';
 import { floorKey } from '../api/floor/siteFloor.ts';
 import { PREVIEW_TOKEN_COOKIE, resolvePreviewToken } from '../api/previewToken.ts';
-import { currentApiKey, siteSource } from '../site/currentSite.ts';
-import type { CurrentSite } from '../site/siteContextCore.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const SITE_A = 'a1'.repeat(12);
@@ -146,27 +143,8 @@ test("boundary 5 REFUSE: two groups' sites reading the same Instagram path never
   assert.ok(a && b && a !== b && a.startsWith(`${SITE_A}/`) && b.startsWith(`${SITE_B}/`));
 });
 
-test("boundary 6 ALLOW and REFUSE: two renders interleaved on one server each send only their own site's key", async (t) => {
-  const request = new AsyncLocalStorage<CurrentSite>();
-  const keys: Record<string, string> = { [SITE_A]: KEY_A, [SITE_B]: KEY_B };
-  t.mock.method(siteSource, 'currentSite', async () => request.getStore() ?? null);
-  t.mock.method(siteSource, 'credentialsFor', async (siteId: string) =>
-    keys[siteId] ? { groupID: siteId === SITE_A ? GROUP_A : GROUP_B, apiKey: keys[siteId], internalMeterKey: null } : null,
-  );
-  const render = (siteId: string, delays: number[]) =>
-    request.run({ siteId, version: '1', host: null }, async () => {
-      const sent: string[] = [];
-      for (const ms of delays) {
-        await new Promise((r) => setTimeout(r, ms));
-        sent.push(await currentApiKey());
-      }
-      return sent;
-    });
-  const [a, b] = await Promise.all([render(SITE_A, [5, 0, 5]), render(SITE_B, [0, 5, 0])]);
-  assert.deepEqual(a, [KEY_A, KEY_A, KEY_A]);
-  assert.deepEqual(b, [KEY_B, KEY_B, KEY_B]);
-  mock.restoreAll();
-});
+// Boundary 6 (a render for B never sends A's key) runs on the real per-request binding, which needs Next's work
+// store loaded under a resolve hook, so it lives in its own spec (its own process): the row for 6 below names it.
 
 /** A token of Secure's wire shape (`base64url(groupID:expires_ms).hex`); the signature is made up. */
 const tokenFor = (groupID: string) => `${Buffer.from(`${groupID}:1765000000000`, 'utf8').toString('base64url')}.${'c'.repeat(64)}`;
@@ -197,7 +175,7 @@ test('boundaries 1 to 8: each module spec that carries the rest of a boundary st
     [5, 'src/lib/api/siteCacheKey.test.ts', 'REFUSE: a read of site B never joins site A'],
     [5, 'src/lib/edgeSiteMapSites.test.ts', 'REFUSE: site B frozen never freezes site A'],
     [5, 'eslint-rules/hosting-boundaries.test.mjs', 'REFUSE through the real config: a new process.env.SITE_ID read'],
-    [6, 'src/lib/hosting/viewerToken.test.ts', 'test('],
+    [6, 'src/lib/site/currentSite.binding.test.ts', "boundary 6 ALLOW and REFUSE: two renders interleaved on one server each send only their own site's key, through the real binding"],
     [8, 'src/app/rootRoutesDynamic.test.ts', 'now say force-dynamic'],
     [8, 'eslint-rules/hosting-boundaries.test.mjs', 'REFUSE revalidate or force-static on any other route'],
   ];
