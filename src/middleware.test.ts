@@ -358,6 +358,21 @@ test('TPL-F794 ALLOW: a page request that carries a query is rewritten to its pe
   assert.equal(target.searchParams.get('q'), 'bread');
 });
 
+test('F-TPL-7 REFUSE: a link carrying only tracking tags never reaches the per-request twin; it is rewritten to the cached ISR page, query kept', async () => {
+  const response = await run('/about?utm_source=ig&fbclid=x');
+  assert.equal(response.kind, 'rewrite');
+  const target = new URL(response.headers.get('x-middleware-rewrite') ?? '', 'https://x.invalid');
+  assert.match(target.pathname, /^\/sr\/[0-9a-f]{24}\/\d+\/about$/);
+  assert.equal(target.searchParams.get('utm_source'), 'ig');
+});
+
+test('F-TPL-7 ALLOW: a search beside a tracking tag still reaches the per-request twin', async () => {
+  const response = await run('/search?utm_source=ig&q=bread');
+  assert.equal(response.kind, 'rewrite');
+  const target = new URL(response.headers.get('x-middleware-rewrite') ?? '', 'https://x.invalid');
+  assert.match(target.pathname, /^\/sr\/[0-9a-f]{24}\/\d+\/~q\/search$/);
+});
+
 test('TPL-F794 REFUSE: the same page with no query keeps its ISR path', async () => {
   const response = await run('/search');
   assert.equal(response.kind, 'rewrite');

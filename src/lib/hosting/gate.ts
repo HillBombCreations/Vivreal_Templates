@@ -150,16 +150,48 @@ export const QUERY_TWIN_SEGMENT = '~q';
 /** Page segments beside `[slug]` under `/sr/<site>/<version>`, each its own route (never twinned). */
 const NAMED_PAGE_SEGMENTS: ReadonlySet<string> = new Set(['book', 'booking', 'domains']);
 
+/**
+ * Ad and social tracking tags (F-TPL-7, TPL-TRACKING-PARAMS-CACHED). No page reads them, so a link that
+ * carries only these is served the cached ISR page: an ad or a shared post must not send every
+ * visitor to a per-request render. Matched without case.
+ */
+const TRACKING_QUERY_KEYS: ReadonlySet<string> = new Set([
+  'gclid', 'gclsrc', 'gbraid', 'wbraid', 'dclid', 'fbclid', 'msclkid', 'mc_cid', 'mc_eid', 'ref',
+  'igshid', 'igsh', 'ttclid', 'twclid', 'li_fat_id', 'yclid', 'srsltid', '_gl',
+]);
+const TRACKING_QUERY_PREFIX = 'utm_';
+
+function isTrackingQueryKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  return lower.startsWith(TRACKING_QUERY_PREFIX) || TRACKING_QUERY_KEYS.has(lower);
+}
+
+/**
+ * True when the query holds a key a page may read. The pages read `search`, `sort`, `view`, every
+ * `f_<facet>` and the lookup page's search key, which the page itself names (`lookupParamOf`, any
+ * authored word, `q` by default), so the gate cannot list the read keys: every key that is not a
+ * tracking tag counts. Erring that way costs a render; the other way would answer a search with the
+ * whole unfiltered list.
+ */
+function carriesPageQuery(search: string): boolean {
+  const query = new URLSearchParams(publicSearch(new URL(`http://gate.invalid${search}`)));
+  for (const key of query.keys()) {
+    if (!isTrackingQueryKey(key)) return true;
+  }
+  return false;
+}
+
 function takesQueryTwin(viewerPath: string, search: string): boolean {
-  if (!publicSearch(new URL(`http://gate.invalid${search}`)).replace(/^\?/, '')) return false;
+  if (!carriesPageQuery(search)) return false;
   const segments = viewerPath.split('/').filter(Boolean);
   return segments.length >= 1 && segments.length <= 2 && !NAMED_PAGE_SEGMENTS.has(segments[0]);
 }
 
 /**
  * The path a site's request is served from: a root route at the root, a page under
- * `/sr/<site>/<version>`, and a `[slug]` or `[slug]/[itemId]` page that carries a query under that
- * page's per-request twin (`QUERY_TWIN_SEGMENT`).
+ * `/sr/<site>/<version>`, and a `[slug]` or `[slug]/[itemId]` page whose query holds a key a page may
+ * read under that page's per-request twin (`QUERY_TWIN_SEGMENT`); tracking tags alone stay on the
+ * cached page (F-TPL-7).
  */
 export function siteRewritePath(
   site: { siteId: string; version: string },

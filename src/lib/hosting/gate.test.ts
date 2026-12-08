@@ -201,3 +201,32 @@ test('TPL-F794 REFUSE: no query (or only the router key), the home page, a named
   assert.equal(siteRewritePath(site, '/a/b/c', isPublic, '?q=bread'), `/sr/${SITE}/5/a/b/c`);
   assert.equal(siteRewritePath(site, '/robots.txt', isPublic, '?q=bread'), '/robots.txt');
 });
+
+test('F-TPL-7 REFUSE: a request carrying only ad and social tracking tags never reaches the per-request twin; it keeps the cached ISR path', () => {
+  const site = { siteId: SITE, version: '5' };
+  const isPublic = () => false;
+  for (const search of [
+    '?utm_source=ig',
+    '?utm_source=ig&utm_medium=social&utm_campaign=spring&utm_term=bread&utm_content=reel',
+    '?UTM_Source=ig',
+    '?gclid=x1&gbraid=x2&wbraid=x3&dclid=x4&gclsrc=aw.ds',
+    '?fbclid=x&msclkid=y&mc_cid=z&mc_eid=w&ref=friend',
+    '?igshid=a&igsh=b&ttclid=c&twclid=d&li_fat_id=e&yclid=f&srsltid=g&_gl=h',
+    '?utm_source=ig&_rsc=1a2b',
+  ]) {
+    assert.equal(siteRewritePath(site, '/about', isPublic, search), `/sr/${SITE}/5/about`, search);
+    assert.equal(siteRewritePath(site, '/menu/soup', isPublic, search), `/sr/${SITE}/5/menu/soup`, search);
+  }
+});
+
+test('F-TPL-7 ALLOW: a key a page reads (search, sort, view, a facet, the lookup key, an authored lookup key) still renders per request, tracking tags beside it or not', () => {
+  const site = { siteId: SITE, version: '5' };
+  const isPublic = () => false;
+  for (const search of [
+    '?q=bread', '?search=rye', '?sort=price', '?view=month', '?f_size=large', '?find=bread',
+    '?utm_source=ig&q=bread', '?f_size=large&gclid=x', '?fbclid=y&sort=price',
+    '?utmsource=ig', '?referrer=x',
+  ]) {
+    assert.equal(siteRewritePath(site, '/shop', isPublic, search), `/sr/${SITE}/5/~q/shop`, search);
+  }
+});

@@ -546,8 +546,9 @@ export default async function DynamicPage({
         return renderComposedPage({
           siteData,
           composedPage,
-          // TPL-F794: never held. A request with a query is rendered per request by this page's
-          // twin (src/lib/hosting/gate.ts QUERY_TWIN_SEGMENT), so an ISR render's empty query is the truth.
+          // TPL-F794: never held. A request with a key a page may read is rendered per request by this
+          // page's twin (src/lib/hosting/gate.ts QUERY_TWIN_SEGMENT; tracking tags alone are not, F-TPL-7),
+          // so an ISR render's empty query is the truth.
           components: liveProductsOverrides(productQuery, { holdShopControls: false }),
           productQuery,
           lookupQuery: readLookupQuery(sp, composedPage),
