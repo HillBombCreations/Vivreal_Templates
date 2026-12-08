@@ -19,7 +19,8 @@
  * Fixed mode (the two front-door builds): no host is ever read from the path and no resolver is called;
  * a viewer path under an internal prefix answers 404, anything else is the one fixed site.
  *
- * Every shared answer carries `x-vivreal-served-by: shared` (plan 7.2). A site answer carries that site's
+ * Every shared answer carries `x-vivreal-served-by: shared` (plan 7.2), and every page answer of a site
+ * its `SITE_MARKER_HEADER` (SITE-MARKER-HEADER). A site answer carries that site's
  * script policy (the resolver's `scriptPolicy`), and a picture route its sandbox, set on the viewer
  * path, because next.config's own picture rule matches the path as it reached the server.
  */
@@ -33,6 +34,14 @@ export const EDGE_HEADER = 'x-vivreal-edge';
 export const SERVED_BY_HEADER = 'x-vivreal-served-by';
 export const SERVED_BY = 'shared';
 export const ROBOTS_HEADER = 'x-robots-tag';
+/**
+ * SITE-MARKER-HEADER (release E, hq's "Site marker contract"): every page answer of a site on the shared
+ * server names that site, from the gate's own resolution of this request's host, never from anything
+ * the page draws. hq's canary and cross-tenant probe read it with `x-vivreal-served-by: shared`. Root
+ * routes (APIs, pictures, feeds, the sitemap) and files carry none. The same name as the request header
+ * the middleware stamps for root routes (`SITE_ID_HEADER`); this is the RESPONSE header.
+ */
+export const SITE_MARKER_HEADER = 'x-vivreal-site-id';
 export const NOINDEX = 'noindex, nofollow';
 /** Set by the middleware on a parked host's `POST /api/subscribe` (every incoming copy deleted): its canonical host. */
 export const PARKED_HOST_HEADER = 'x-vivreal-parked-host';
@@ -295,12 +304,13 @@ export async function decideGate(req: GateRequest, deps: GateDeps): Promise<Gate
     case 'site': {
       const slash = trailingSlashRedirect(viewerPath, req.search, base);
       if (slash) return slash;
+      const marker: AnswerHeaders = isRootPath(viewerPath, deps.isPublicFile) ? {} : { [SITE_MARKER_HEADER]: resolution.siteId };
       return {
         kind: 'site',
         site: { siteId: resolution.siteId, version: resolution.version, host },
         resolution,
         viewerPath,
-        headers: siteHeaders(viewerPath, base),
+        headers: { ...siteHeaders(viewerPath, base), ...marker },
       };
     }
   }
