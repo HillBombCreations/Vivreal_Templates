@@ -49,6 +49,10 @@ export default function NavbarChrome(
     <RendererNavbar
       {...props}
       announcement={announcement}
+      // Release E, F937: the engine marks the menu link for this path (aria-current
+      // and a visible mark). The visitor's path, never the shared server's /sr/ one,
+      // which marks nothing.
+      currentPath={pathname}
       onCartClick={onCartClick}
       cartCount={cartCount}
     />
