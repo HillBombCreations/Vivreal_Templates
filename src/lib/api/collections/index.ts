@@ -11,13 +11,13 @@ import { collectionTags, integrationTags } from '../cacheTags';
 import { readOrDegrade } from '../degradedRead';
 import { readRichTextImageUrls } from '../richTextImageUrls';
 import { toContentItem } from './mapItem';
+import { currentSiteId } from '../../site/currentSite';
 import { readAllPages } from '../readAllPages';
 import { collectionObjectsPath, integrationObjectsPath, type ListReadOpts } from '../readPaths';
 import { isSocialPostPlatform, toSocialPostItems } from './socialPost';
 import { canonicalIntegrationType } from './socialBand';
 import type { ContentItem } from '@/types/ContentItem';
 
-const SITE_ID = process.env.SITE_ID || '';
 
 /* ------------------------------------------------------------------ */
 /*  Shared types                                                       */
@@ -140,6 +140,8 @@ export async function getCollectionItems(
 ): Promise<FetchResult> {
   // The path comes from the one builder the build's fill pass also uses, so
   // the snapshot key and the runtime key cannot differ (../readPaths.ts).
+  // T1: the current site, from the one site context.
+  const siteId = await currentSiteId();
   const { value: raw, degraded, fromFloor } = await readOrDegrade<PaginatedResponse>(
     emptyPage,
     (fallback) =>
@@ -148,7 +150,7 @@ export async function getCollectionItems(
         fallback,
         SITE_CACHE_TTL_SECONDS,
         undefined,
-        collectionTags(SITE_ID, collectionId)
+        collectionTags(siteId, collectionId)
       )
   );
 
@@ -228,6 +230,8 @@ export async function getIntegrationItems(
   opts?: FetchOpts
 ): Promise<FetchResult> {
   const storedType = canonicalIntegrationType(type);
+  // T1: the current site, from the one site context.
+  const siteId = await currentSiteId();
 
   const { value: raw, degraded, fromFloor } = await readOrDegrade<PaginatedResponse>(
     emptyPage,
@@ -237,7 +241,7 @@ export async function getIntegrationItems(
         fallback,
         SITE_CACHE_TTL_SECONDS,
         undefined,
-        integrationTags(SITE_ID, storedType)
+        integrationTags(siteId, storedType)
       )
   );
 

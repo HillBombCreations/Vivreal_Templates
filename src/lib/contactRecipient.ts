@@ -30,6 +30,7 @@
  * Sentry) is what actually records it.
  */
 import { DEFAULT_BACKOFF_MS, fetchWithReconnect } from './api/fetchWithReconnect.ts';
+import { currentSiteAndKey } from './site/currentSite.ts';
 
 /** Why `resolveSiteContact` gave up without a recipient. Passed to
  * `onFailure` so a caller that CAN alert (route.ts) knows whether there was
@@ -69,8 +70,8 @@ export interface ResolveSiteContactOptions {
 export async function resolveSiteContact(
   options: ResolveSiteContactOptions = {},
 ): Promise<SiteContact | null> {
-  const apiKey = process.env.API_KEY;
-  const siteId = process.env.SITE_ID;
+  // T1: the site and key of this request (the one site context).
+  const { siteId, apiKey } = await currentSiteAndKey();
   const clientApiUrl =
     process.env.NEXT_PUBLIC_CLIENT_API ?? "https://client.vivreal.io";
   if (!siteId) return null;

@@ -29,6 +29,7 @@
  * Node-only import.
  */
 import { DEFAULT_BACKOFF_MS, fetchWithReconnect } from './api/fetchWithReconnect.ts';
+import { currentSiteAndKey } from './site/currentSite.ts';
 import { withMarketingLlmsSection } from './llmsTxtMarketing.ts';
 
 export interface LlmsTxtResponseInit {
@@ -38,8 +39,8 @@ export interface LlmsTxtResponseInit {
 }
 
 export async function fetchLlmsTxt(): Promise<LlmsTxtResponseInit> {
-  const apiKey = process.env.API_KEY;
-  const siteId = process.env.SITE_ID;
+  // T1: the site and key of this request (the one site context).
+  const { siteId, apiKey } = await currentSiteAndKey();
   const clientApiUrl =
     process.env.NEXT_PUBLIC_CLIENT_API ?? 'https://client.vivreal.io';
 

@@ -31,7 +31,7 @@ const Providers = ({
     children: ReactNode;
     siteData: SiteData;
     /**
-     * `isVivrealOwnSite(process.env.SITE_ID)` from the root layout. Forwarded
+     * `isVivrealOwnSite(currentSiteId())` from the root layout. Forwarded
      * to `trackLeadConversion` below, which is the only thing in here that
      * reads Vivreal's consent state.
      */

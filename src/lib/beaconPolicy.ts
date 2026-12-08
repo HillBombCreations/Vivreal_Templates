@@ -22,9 +22,9 @@ const STAGING_HOST = 'next.vivreal.io';
 const STAFF_COOKIE = /(^|;[ ]*)vr_internal=/;
 
 export interface BeaconPolicyInput {
-  /** `process.env.SITE_ID` from the layout. */
+  /** `currentSiteId()` from the layout. */
   siteId: string;
-  /** `isVivrealOwnSite(process.env.SITE_ID)` from the layout. */
+  /** `isVivrealOwnSite(currentSiteId())` from the layout. */
   vivrealOwnSite: boolean;
   /** `window.location.hostname`. */
   hostname: string;

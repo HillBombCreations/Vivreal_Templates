@@ -1,0 +1,40 @@
+/**
+ * Release E hosting boundaries (design 6.3, 6.6 boundary 5): the lint rule sees each shape, allows the
+ * one file it names, and is wired for `src/` in eslint.config.mjs (a rule nobody loads reports green).
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ESLint, RuleTester } from 'eslint';
+import tsParser from '@typescript-eslint/parser';
+import rule from './hosting-boundaries.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ruleTester = new RuleTester({ languageOptions: { parser: tsParser, ecmaVersion: 'latest', sourceType: 'module' } });
+const at = (rel) => path.join(ROOT, rel);
+
+test('ALLOW the fixed site module and other env reads; REFUSE a site env read anywhere else, dot or bracket', () => {
+  ruleTester.run('hosting-boundaries', rule, {
+    valid: [
+      { code: 'const id = process.env.SITE_ID;', filename: at('src/lib/hosting/fixedSite.ts') },
+      { code: 'const key = process.env.API_KEY;', filename: at('src/lib/hosting/fixedSite.ts') },
+      { code: 'const api = process.env.NEXT_PUBLIC_CLIENT_API;', filename: at('src/lib/api/client.ts') },
+      { code: 'const site = await currentSiteId();', filename: at('src/lib/api/client.ts') },
+    ],
+    invalid: [
+      { code: 'const id = process.env.SITE_ID;', filename: at('src/lib/api/client.ts'), errors: [{ messageId: 'siteEnv' }] },
+      { code: "const key = process.env['API_KEY'];", filename: at('src/app/api/contact/route.ts'), errors: [{ messageId: 'siteEnv' }] },
+      { code: 'const k = process.env.INTERNAL_METER_KEY;', filename: at('src/lib/api/internalToken.ts'), errors: [{ messageId: 'siteEnv' }] },
+      { code: 'const g = process.env.INTERNAL_METER_GROUP_ID;', filename: at('src/lib/hosting/fixedSiteHelper.ts'), errors: [{ messageId: 'siteEnv' }] },
+    ],
+  });
+});
+
+test('REFUSE through the real config: a new process.env.SITE_ID read under src/ fails lint; the fixed module passes', async () => {
+  const eslint = new ESLint({ cwd: ROOT });
+  const [bad] = await eslint.lintText('export const id = process.env.SITE_ID;\n', { filePath: at('src/lib/newReader.ts') });
+  assert.ok(bad.messages.some((m) => m.ruleId === 'hosting/hosting-boundaries'), 'the config loads the rule for src/');
+  const [good] = await eslint.lintText('export const id = process.env.SITE_ID;\n', { filePath: at('src/lib/hosting/fixedSite.ts') });
+  assert.equal(good.messages.filter((m) => m.ruleId === 'hosting/hosting-boundaries').length, 0);
+});

@@ -41,7 +41,7 @@ import { bannerPolicySentence } from './bannerPolicy';
  * on 2026-09-22.
  *
  * The gate is now the site id. `vivrealOwnSite` is resolved once in the server
- * layout by `isVivrealOwnSite(process.env.SITE_ID)` and passed in, because a
+ * layout by `isVivrealOwnSite(currentSiteId())` and passed in, because a
  * client component cannot read a server-only env var. It is false on every
  * customer site regardless of host, so `state.gated` is false, both branches
  * below render `null`, and nothing enters a customer site's DOM.
@@ -72,7 +72,7 @@ export default function SiteConsent({
   privacyHref,
 }: {
   /**
-   * `isVivrealOwnSite(process.env.SITE_ID)` from the root layout. Required, so
+   * `isVivrealOwnSite(currentSiteId())` from the root layout. Required, so
    * a mount that forgets it does not compile, and a mount that passes false
    * renders nothing.
    */

@@ -91,6 +91,7 @@ import { mayReadQuery, shopControlsHeld } from "@/lib/queryReadGate";
 import { readLookupQuery } from "@/lib/composition/lookupQuery";
 import { DETAIL_SENTINEL_PARAMS, isDetailSentinel, listStaticItemParams } from "@/lib/detail/staticItemParams";
 import { authoredStaticSlugs, describePrerenderLimits, planPrerenderLimits, siteDataBytes } from "@/lib/pages/prerenderBudget";
+import { currentSiteId } from "@/lib/site/currentSite";
 
 // ISR migration Phase 3. `revalidate` MUST be a literal — Next 16 parses route
 // segment config out of this file's source and hard-fails the build on any
@@ -500,7 +501,7 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
     });
     if (showEvent.skipped) {
       console.info(
-        JSON.stringify({ event: "jsonld.event.skipped", reason: showEvent.skipped, siteId: process.env.SITE_ID || "", itemId }),
+        JSON.stringify({ event: "jsonld.event.skipped", reason: showEvent.skipped, siteId: await currentSiteId(), itemId }),
       );
     }
     const showJsonLd = showEvent.schema;

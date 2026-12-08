@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { currentSiteAndKey } from "@/lib/site/currentSite";
 import { subscribeUser } from "@/lib/api/subscribe";
 import { SUBSCRIBE_REJECTED_MESSAGE, buildSubscribeRejectionCapture } from "@/lib/api/errorCapture";
 import { createCaptureThrottle } from "@/lib/api/captureThrottle";
@@ -45,7 +46,7 @@ async function reportRejection(details: {
   if (!gate.capture) return;
   await captureWithoutRequestPayload(
     SUBSCRIBE_REJECTED_MESSAGE,
-    buildSubscribeRejectionCapture({ ...details, siteId: process.env.SITE_ID, suppressed: gate.suppressed }),
+    buildSubscribeRejectionCapture({ ...details, siteId: (await currentSiteAndKey()).siteId, suppressed: gate.suppressed }),
   );
 }
 
@@ -93,7 +94,7 @@ export async function POST(req: Request) {
     // `vr_attr` (i.e. every customer site in the fleet, where the cookie does
     // not exist) produces a byte-identical payload to today's.
     const cookieHeader = req.headers.get("cookie");
-    const attributedFields = mergeAttributionFields(sanitizeFields(fields), cookieHeader, process.env.SITE_ID);
+    const attributedFields = mergeAttributionFields(sanitizeFields(fields), cookieHeader, (await currentSiteAndKey()).siteId);
 
     const result = await subscribeUser(address, collectionId, attributedFields);
     if (!result.ok) {

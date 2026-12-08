@@ -9,6 +9,7 @@ import { scriptPolicyHeaders, scriptPolicyMode } from "./src/lib/scriptPolicy.ts
 import { baseSecurityHeaders, FRAME_ANCESTORS_DIRECTIVE, imageRouteHeaderRules } from "./src/lib/securityHeaders.ts";
 import { parseSiteCacheTtlSeconds } from "./src/lib/siteCacheTtl.ts";
 import { readSitePathSites, readSiteBasePath } from "./src/lib/siteBasePath.ts";
+import { readSiteMode } from "./src/lib/hosting/siteMode.ts";
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/i;
 
@@ -64,10 +65,19 @@ const siteBasePath = readSiteBasePath(process.env.SITE_BASE_PATH);
 // the run-time environment (src/lib/seo/robotsPolicy.ts). Unset everywhere
 // else: an empty value, robots.txt unchanged.
 const sitePathSites = readSitePathSites(process.env.SITE_PATH_SITES);
+// Release E (hosting design 6.3, plan 7.2 "Front-door site mode"): `fixed` on the two front-door
+// builds only, unset on the shared server. Baked in here like the base path, because a name reaches
+// the running server through the environment only if the app's stored build spec copies it, and this
+// one is not copied. Any other value throws and fails the build (src/lib/hosting/siteMode.ts).
+const siteMode = readSiteMode(process.env.VIVREAL_SITE_MODE);
 
 const nextConfig: NextConfig = {
   ...(siteBasePath ? { basePath: siteBasePath } : {}),
-  env: { VIVREAL_SITE_BASE_PATH: siteBasePath, VIVREAL_SITE_PATH_SITES: sitePathSites.join(",") },
+  env: {
+    VIVREAL_SITE_BASE_PATH: siteBasePath,
+    VIVREAL_SITE_PATH_SITES: sitePathSites.join(","),
+    VIVREAL_SITE_MODE: siteMode === "fixed" ? "fixed" : "",
+  },
   allowedDevOrigins: ['10.0.0.90'],
   transpilePackages: ['@hillbombcreations/site-renderer'],
   // F698 (release D): a build copy is dated at its build (`routeCacheLastModified`,

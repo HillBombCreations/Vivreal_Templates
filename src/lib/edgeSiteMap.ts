@@ -33,12 +33,8 @@ import { CHECKOUT_RESULT_SLUGS } from './pages/builtInPages.ts';
 import { isDemoSite } from './seo/demoSafety.ts';
 
 const CLIENT_API_URL = process.env.NEXT_PUBLIC_CLIENT_API || 'https://client.vivreal.io';
-// API_KEY/SITE_ID are read INSIDE fetchSiteMap (call-time), not hoisted to a
-// module-scope const like CLIENT_API_URL above: both are still inlined
-// identically at build time (the bundler's env replacement is textual, not
-// dependent on when the surrounding code executes), and reading them
-// call-time is what lets edgeSiteMap.test.ts set process.env.API_KEY /
-// process.env.SITE_ID without needing to reload the module.
+// Release E (hosting design 6.3): the site id and key come from the caller (`getEdgeSiteMap(site)`, the
+// resolved site), never from the process: one server serves many sites (see `selectSite`).
 
 // 300s vs the page layer's 60s SITE_CACHE_TTL_SECONDS (src/lib/api/client.ts) —
 // a stale REDIRECT map is harmless (the page layer stays authoritative for
@@ -228,6 +224,29 @@ let lastFailureAt: number | null = null;
 // the open state here.
 let frozenState: { frozen: boolean; observedAt: number } | null = null;
 
+/**
+ * Release E (hosting design 6.3): the site this map is for, passed by the caller (one server serves many sites),
+ * never a process value. The state above holds ONE site's map; a call for another site starts
+ * clean, so one site's map, redirects or frozen verdict can never answer for another. Keying the
+ * state by site (so sites do not evict each other) is design 1.3 T6.
+ */
+export interface EdgeSite {
+  siteId: string;
+  apiKey: string;
+}
+let mapSite: EdgeSite | null = null;
+
+/** Points the map at `site`, clearing every held value when it is another site; false when there is no site. */
+function selectSite(site: EdgeSite | null | undefined): boolean {
+  if (!site?.siteId || !site.apiKey) return false;
+  if (mapSite?.siteId !== site.siteId) {
+    inFlightAbort?.abort();
+    resetMapState();
+  }
+  mapSite = site;
+  return true;
+}
+
 interface RawPageConfig {
   slug?: string;
 }
@@ -406,8 +425,8 @@ export function isSiteFrozen(): boolean {
 async function fetchSiteMap(controller: AbortController): Promise<EdgeSiteMap | null> {
   // Read call-time, not hoisted to a module-scope const -- see the comment
   // above CLIENT_API_URL.
-  const apiKey = process.env.API_KEY || '';
-  const siteId = process.env.SITE_ID || '';
+  const apiKey = mapSite?.apiKey ?? '';
+  const siteId = mapSite?.siteId ?? '';
 
   // Guard the env before fetching (review pass 1 hardening note): a
   // misconfigured Amplify env would otherwise pay a permanent per-request
@@ -692,7 +711,8 @@ async function awaitWithDeadline(
  * deadline. One stuck fetch costs at most one slow request per
  * NEGATIVE_CACHE_MS window; it can never take the instance down.
  */
-export async function getEdgeSiteMap(): Promise<EdgeSiteMap | null> {
+export async function getEdgeSiteMap(site?: EdgeSite | null): Promise<EdgeSiteMap | null> {
+  if (!selectSite(site)) return null;
   const now = Date.now();
 
   if (cache && now - cache.fetchedAt < TTL_MS) {
@@ -754,7 +774,8 @@ export async function getEdgeSiteMap(): Promise<EdgeSiteMap | null> {
  * never awaits that refresh. The route handlers that matter for indexing stamp
  * the header themselves, which covers the cold case (`demoRobotsHeader.ts`).
  */
-export function peekEdgeSiteMap(): EdgeSiteMap | null {
+export function peekEdgeSiteMap(site?: EdgeSite | null): EdgeSiteMap | null {
+  if (!selectSite(site)) return null;
   const now = Date.now();
   if (cache && now - cache.fetchedAt < TTL_MS) return cache.value;
   const inNegativeWindow = lastFailureAt !== null && now - lastFailureAt < NEGATIVE_CACHE_MS;
@@ -771,6 +792,11 @@ export function peekEdgeSiteMap(): EdgeSiteMap | null {
  * `middleware.ts` or any production path.
  */
 export function __resetEdgeSiteMapCacheForTests(): void {
+  resetMapState();
+}
+
+/** Clears every held value (T1: also when the map is pointed at another site, `selectSite`). */
+function resetMapState(): void {
   cache = null;
   inFlight = null;
   inFlightStartedAt = 0;

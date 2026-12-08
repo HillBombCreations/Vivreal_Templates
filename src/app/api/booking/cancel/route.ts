@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { currentSiteAndKey } from "@/lib/site/currentSite";
 import { handleBookingRoute } from "@/lib/booking/bookingProxy";
 
 export const runtime = "edge";
@@ -14,9 +15,9 @@ export async function POST(request: NextRequest) {
     "cancel",
     request,
     {
-      apiKey: process.env.API_KEY,
+      // T1: the site and key of the host this request came in on (the one site context).
+      ...(await currentSiteAndKey()),
       clientApiUrl: process.env.NEXT_PUBLIC_CLIENT_API ?? "https://client.vivreal.io",
-      siteId: process.env.SITE_ID,
     },
     fetch,
   );

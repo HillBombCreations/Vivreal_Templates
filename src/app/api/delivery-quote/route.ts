@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { currentSiteAndKey } from '@/lib/site/currentSite';
 import { prepareDeliveryQuoteRequest } from '@/lib/delivery/quoteRequest';
 
 /**
@@ -79,8 +80,8 @@ function visitorIp(request: NextRequest): string {
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const apiKey = process.env.API_KEY;
-  const siteId = process.env.SITE_ID;
+  // T1: the site and key of this request (the one site context).
+  const { siteId, apiKey } = await currentSiteAndKey();
   const clientApiUrl = process.env.NEXT_PUBLIC_CLIENT_API ?? 'https://client.vivreal.io';
 
   if (!apiKey || !siteId) {

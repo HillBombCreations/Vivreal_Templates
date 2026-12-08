@@ -7,9 +7,9 @@ import { readRichTextImageUrls } from '@/lib/api/richTextImageUrls';
 import { getSignedUrl, getSrcSet } from '@/lib/api/media';
 import { withRecordDate } from '@/lib/api/recordDate';
 import { cmsSlugField } from '@/lib/detail/readableSegment';
+import { currentSiteId } from '@/lib/site/currentSite';
 
 const TEAMMEMBERS_ID = process.env.TEAMMEMBERS_ID || '';
-const SITE_ID = process.env.SITE_ID || '';
 
 interface PaginatedResponse<T> {
   items: T[];
@@ -38,6 +38,8 @@ export async function getTeamMembersRead(
   // No roster collection configured. An answer, not a silence: this page's
   // member URLs genuinely address nothing.
   if (!id) return { members: [], degraded: false, fromFloor: false, richTextImageUrls: {} };
+  // T1: the current site, from the one site context.
+  const siteId = await currentSiteId();
   const { value: res, degraded, fromFloor } = await readOrDegrade<PaginatedResponse<CMSTeamData>>(
     () => ({ items: [], totalCount: 0 }),
     (fallback) =>
@@ -46,7 +48,7 @@ export async function getTeamMembersRead(
         fallback,
         SITE_CACHE_TTL_SECONDS,
         undefined,
-        collectionTags(SITE_ID, id)
+        collectionTags(siteId, id)
       )
   );
 

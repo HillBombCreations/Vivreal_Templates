@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { currentSiteAndKey } from "@/lib/site/currentSite";
 import { isOrderConfirmationId, orderCheckFromAnswer, orderCheckFromRefusal } from "../../../../lib/orderConfirmationId";
 
 export const runtime = "edge";
@@ -68,8 +69,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ sent: false, reason: "bad-session" }, { status: 400 });
   }
 
-  const apiKey = process.env.API_KEY;
-  const siteId = process.env.SITE_ID;
+  // T1: the site and key of this request (the one site context).
+  const { siteId, apiKey } = await currentSiteAndKey();
   const clientApiUrl =
     process.env.NEXT_PUBLIC_CLIENT_API ?? "https://client.vivreal.io";
 

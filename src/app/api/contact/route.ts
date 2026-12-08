@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { currentSiteAndKey } from "@/lib/site/currentSite";
 import * as Sentry from "@sentry/nextjs";
 import { upstreamErrorForVisitor } from "@/lib/upstreamErrorText";
 import { mergeAttributionCustomFields } from "@/lib/leadAttribution";
@@ -86,7 +87,7 @@ const CONTACT_REJECTION_CAPTURES = createCaptureThrottle();
  * the caller knows to flush it before the response: this route runs on the
  * edge, and Amplify can freeze the instance the moment the response is sent.
  */
-function captureRejection(details: {
+function captureRejection(siteId: string, details: {
   formType: ContactFormType;
   stage: "missing-fields" | "upstream-rejected";
   missingFields?: readonly RequiredContactField[];
@@ -102,12 +103,14 @@ function captureRejection(details: {
   if (!gate.capture) return false;
   Sentry.captureMessage(
     CONTACT_REJECTED_MESSAGE,
-    buildContactRejectionCapture({ ...details, siteId: process.env.SITE_ID, suppressed: gate.suppressed }),
+    buildContactRejectionCapture({ ...details, siteId, suppressed: gate.suppressed }),
   );
   return true;
 }
 
 export async function POST(request: NextRequest) {
+  // T1: the site and key of this request (the one site context).
+  const { siteId, apiKey } = await currentSiteAndKey();
   let body: ContactPayload;
   try {
     body = (await request.json()) as ContactPayload;
@@ -127,7 +130,7 @@ export async function POST(request: NextRequest) {
   if (missingFields.length > 0) {
     // A refused submission is a lost lead, so it reaches Sentry (by field
     // name, never value). A filled honeypot is a bot, not a lead: no capture.
-    if (isBlankText(body.company_website) && captureRejection({ formType, stage: "missing-fields", missingFields })) {
+    if (isBlankText(body.company_website) && captureRejection(siteId, { formType, stage: "missing-fields", missingFields })) {
       await Sentry.flush(1500);
     }
     return NextResponse.json(
@@ -203,7 +206,7 @@ export async function POST(request: NextRequest) {
         recipientLookupFailed = true;
         Sentry.captureMessage(
           CONTACT_RECIPIENT_FAILURE_MESSAGE,
-          buildContactRecipientFailureCapture({ siteId: process.env.SITE_ID, reason }),
+          buildContactRecipientFailureCapture({ siteId, reason }),
         );
       },
     });
@@ -242,12 +245,11 @@ export async function POST(request: NextRequest) {
       mergeAttributionCustomFields(
         body.customFields,
         request.headers.get("cookie"),
-        process.env.SITE_ID,
+        siteId,
       ),
       formType,
-      process.env.SITE_ID,
+      siteId,
     );
-    const apiKey = process.env.API_KEY;
     const clientApiUrl =
       process.env.NEXT_PUBLIC_CLIENT_API ?? "https://client.vivreal.io";
 
@@ -279,7 +281,7 @@ export async function POST(request: NextRequest) {
         // that today exist only inside the email HTML. `JSON.stringify`
         // drops an `undefined` value, so an absent SITE_ID/customFields
         // simply omits the key rather than sending a null placeholder.
-        siteId: process.env.SITE_ID || undefined,
+        siteId: siteId || undefined,
         customFields,
         // Task 14 item 4b — forward the honeypot verbatim when present.
         company_website: body.company_website,
@@ -292,7 +294,7 @@ export async function POST(request: NextRequest) {
       // VR_Client_API answers 2xx whenever it stored the submission, so a
       // non-2xx means nothing was kept. Status only: its error body can quote
       // the value it refused.
-      if (captureRejection({ formType, stage: "upstream-rejected", upstreamStatus: res.status })) {
+      if (captureRejection(siteId, { formType, stage: "upstream-rejected", upstreamStatus: res.status })) {
         flushPromise = Sentry.flush(1500);
       }
       return NextResponse.json(
