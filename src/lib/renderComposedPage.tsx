@@ -92,8 +92,8 @@ export async function composedPageIsEmpty(args: {
  * that runs no scripts (a search engine, a link preview) gets the whole page,
  * and a guard anywhere in the render sets a real status. On Amplify a request
  * render already arrived in one piece, so visitors with scripts see the same
- * page, minus the box's flash. `pageBoundaries.test.ts` and the build check's
- * no-script read (`scripts/isr-build-check.mjs` `checkNoScriptReads`) pin it.
+ * page, minus the box's flash. `pageBoundaries.test.ts` and the no-script read
+ * (`scripts/no-script-read.mjs`) pin it.
  */
 export async function renderComposedPage({
   siteData,
@@ -152,9 +152,9 @@ export async function renderComposedPage({
   // [slug]/page.tsx does not await it, and needs not to: `static` is not a
   // generic format, so `emptinessIsDecidable` is false there and no 404 is
   // decided. It lasts only as long as the
-  // collection's data-cache entry (`SITE_CACHE_TTL_SECONDS`), and the portal's
-  // save webhook (`/api/revalidate`) drops the `collection:<id>` tag these reads
-  // carry, so the next request answers 200 once the page has content.
+  // collection's data-cache entry (`SITE_CACHE_TTL_SECONDS`), and a portal save
+  // bumps the site version these reads carry (`v=`, release E), so the next
+  // request answers 200 once the page has content.
   //
   // A shopper's search or filter skips all of this (`emptinessIsDecidable`): the
   // products read counts matches, so zero is "no matches", never "no page".

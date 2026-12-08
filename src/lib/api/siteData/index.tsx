@@ -65,9 +65,9 @@ import { currentSiteId } from '@/lib/site/currentSite';
 // TTL, per the enable runbook). Preview requests bypass the cache entirely.
 const SITE_DETAILS_REVALIDATE_SECONDS = SITE_CACHE_TTL_SECONDS;
 
-// Cache tag for site-chrome reads. The site's /api/revalidate route invalidates
-// this tag on site.* (Studio save) and collection.* webhook events, so a chrome
-// edit is reflected on the next render without waiting for the time backstop.
+// Cache tag for site-chrome reads. Release E: a Studio save bumps the site
+// version, which every content read carries as `v=`, so a chrome edit is
+// reflected on the next render without waiting for the time backstop.
 // T1: built per read for the current site (one server serves many).
 function siteChromeTag(siteId: string): string[] | undefined {
   return siteId ? [`site:${siteId}`] : undefined;

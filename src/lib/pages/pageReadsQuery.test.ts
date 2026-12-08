@@ -1,8 +1,8 @@
 /**
  * Owner ideas 2026-10-29, T10 (plan 3.8): inner pages read the address query
  * only when they can use it, so a page with no storefront caches like the
- * home page. The runtime half (the prerender manifest, `x-nextjs-cache`) is
- * scripts/isr-build-check.mjs; this pins the decision and that the route
+ * home page. The runtime half (`x-nextjs-cache`) is the local walk on the
+ * shared server (release E retired the per-app build check); this pins the decision and that the route
  * reaches it at every read.
  */
 import { test } from 'node:test';

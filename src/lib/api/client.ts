@@ -126,9 +126,8 @@ export async function floorAnswerFor<T>(path: string, reason: 'values_missing' |
  * `richTextImageUrls.js`). The floor prunes those it serves when they are
  * within 15 minutes of expiry (./floor/richTextExpiry.ts).
  *
- * With on-demand `revalidateTag` invalidation wired (see /api/revalidate), a
- * longer TTL is only a backstop for missed webhooks + scheduled publish-date
- * go-lives; raising it is a per-site ops step (`86400`).
+ * Since release E a save bumps the site version, which every content read carries as `v=`, so a longer TTL is only a backstop
+ * for scheduled publish-date go-lives; raising it is a per-site ops step (`86400`).
  *
  * Invalid/absent/below-one values fall back to 60 — never crash a render on a
  * bad env value, never silently disable caching. The parse lives in
@@ -296,10 +295,9 @@ export async function clientFetchSafe<T>(
  *
  * On-demand invalidation:
  * - Pass `tags` (e.g. `['site:<id>']`, `['collection:<id>']`) to make the entry
- *   invalidatable via `revalidateTag(tag, HARD_INVALIDATION)` from the
- *   `/api/revalidate` route handler when the owning content is edited in the
- *   portal. The time `revalidateSeconds` then acts purely as a backstop for
- *   missed webhooks.
+ *   invalidatable via `revalidateTag(tag, HARD_INVALIDATION)`. Release E removed
+ *   the webhook that called it: a save bumps the site version, which every content read carries as `v=`, and the time
+ *   `revalidateSeconds` is the backstop.
  * - Tags are additive and backward-compatible; omit for time-only caching.
  *
  * `opts.fresh` (RW-4, the site shell only, see `createSiteVersionFence` in

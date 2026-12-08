@@ -216,7 +216,8 @@ test('the link page is a recognised format AND takes the plain delegation', () =
   // Without the Set entry a links page 404s (the /shop lesson). Without the
   // delegation line it would fall into the format-specific arm meant for
   // shows, team and the rest. The runtime half (a links page answering 200,
-  // and ISR) is the build check, scripts/isr-build-check.mjs.
+  // and ISR) is the local walk on the shared server (release E retired the
+  // per-app build check).
   assert.match(source, /^\s*"links",$/m, 'the link page must be routable');
   assert.match(source, /format === "links"\s*\)\s*\{/, 'and delegated like standard');
 });

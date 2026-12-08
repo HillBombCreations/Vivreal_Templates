@@ -22,10 +22,10 @@ import { liveProductsOverrides } from "@/components/PageTemplates/liveProductsOv
 import { parseProductQuery } from "@/lib/composition/productQuery";
 
 // ISR migration Phase 3. `revalidate` must be a literal — Next 16 parses it
-// out of this file's source and hard-fails the build on any expression, so
-// the SITE_RENDER_MODE gate cannot live here. It lives in the render, in
-// `enforceDynamicUnlessIsr()`. Keep this in step with ISR_REVALIDATE_SECONDS
-// (`src/lib/renderMode.ts`); `renderMode.test.ts` fails if they drift.
+// out of this file's source and hard-fails the build on any expression.
+// Release E: the `/sr/` pages are ISR on every site, with no per-app gate. Keep
+// this in step with ISR_REVALIDATE_SECONDS (`src/lib/renderMode.ts`);
+// `renderMode.test.ts` fails if they drift.
 export const revalidate = 300;
 
 async function Resolved() {
@@ -106,7 +106,7 @@ async function Resolved() {
 // and a guard inside `Resolved()` could only swap the body under a 200 already
 // on the wire. Now the page is sent complete, so a guard anywhere in the render
 // sets a real status. Adding a box back fails `pageBoundaries.test.ts` and the
-// build check's no-script read (`scripts/isr-build-check.mjs`).
+// no-script read (`scripts/no-script-read.mjs`).
 //
 // The degraded-render guard below still runs here, first, so a failed read is
 // refused before any of the page is drawn.

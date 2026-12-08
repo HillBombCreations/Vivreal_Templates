@@ -35,7 +35,7 @@ registerLoader(new URL("../api/testSupport/realSentryLoader.mjs", import.meta.ur
  *  - the SDK's route handler wrapper (`wrapRouteHandlerWithSentry`)
  *    capturing a booking route that throws, JSON and form bodies. A webpack
  *    build puts that wrapper around every app route; Templates builds with
- *    turbopack (`scripts/build-with-snapshot.mjs`), which puts none, so here
+ *    turbopack (`scripts/build.mjs`), which puts none, so here
  *    it stands for any capture made while a body-carrying request runs;
  *  - a page request whose URL QUERY carries the details (review P1: a
  *    renderer form submitted before the page's script loads sends a GET),

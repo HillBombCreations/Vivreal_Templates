@@ -1,6 +1,6 @@
 /**
- * Cache-invalidation profile used by the Studio-edit webhook
- * (`POST /api/revalidate`).
+ * Cache-invalidation profile the Studio-edit webhook (`POST /api/revalidate`)
+ * used. Release E removed that webhook: a save bumps the site version, which every content read carries as `v=`.
  *
  * Next 16's `revalidateTag(tag, profile)` takes either a named `cacheLife`
  * profile or an inline `{ expire }` object, and the two behave very

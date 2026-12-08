@@ -78,7 +78,7 @@ function byEventDateDesc(shows: ShowData[]): ShowData[] {
  * every render (billing the customer's quota for crawler traffic) AND carried
  * no cache tag, so a Studio edit to that show had nothing to invalidate. It
  * now shares the `collection:<id>` + `site:<id>` tags every other collection
- * read uses, so `POST /api/revalidate` drops it on `content.*`/`collection.*`.
+ * read uses (release E: a save bumps the site version, which every content read carries as `v=`).
  *
  * The fixed `limit`/`skip` matter: they keep the cache key constant, which is
  * what lets the entry actually be reused. `getShowsPaginated` below stays

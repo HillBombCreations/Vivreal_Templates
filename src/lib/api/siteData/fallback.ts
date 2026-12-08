@@ -16,8 +16,8 @@ import type { SiteData } from '@/types/SiteData';
 export const FALLBACK_SITE_DATA: SiteData = {
   // FAIL CLOSED on an upstream outage.
   //
-  // ISR migration Phase 3 changed the blast radius of this constant on a site
-  // that has opted into `SITE_RENDER_MODE=isr`, and the change is worth stating
+  // ISR migration Phase 3 changed the blast radius of this constant on an ISR
+  // site (every site's `/sr/` pages since release E), and the change is worth stating
   // rather than discovering. `robots.tsx` used to be `force-dynamic`, so this
   // was re-evaluated on EVERY request and an outage's effect ended the moment
   // the outage did. Under ISR a render built from this fallback used to be

@@ -93,10 +93,9 @@ import { currentSiteId } from "@/lib/site/currentSite";
 
 // ISR migration Phase 3. `revalidate` MUST be a literal — Next 16 parses route
 // segment config out of this file's source and hard-fails the build on any
-// expression, so the SITE_RENDER_MODE gate cannot live here. It lives in the
-// render, in `enforceDynamicUnlessIsr()`. Keep 300 in step with
-// ISR_REVALIDATE_SECONDS (`src/lib/renderMode.ts`); `renderMode.test.ts` fails
-// if they drift.
+// expression. Release E: the `/sr/` pages are ISR on every site, with no
+// per-app gate. Keep 300 in step with ISR_REVALIDATE_SECONDS
+// (`src/lib/renderMode.ts`); `renderMode.test.ts` fails if they drift.
 export const revalidate = 300;
 
 // `dynamicParams = true` (Next's default, stated because it is load-bearing):
@@ -141,8 +140,8 @@ export async function generateStaticParams(): Promise<{ slug: string; itemId: st
 // of re-deriving it, and a list missing two call sites is how an uncached
 // read gets added beside them.
 //
-// Leaving it would have mattered: Part A flips this very route to ISR
-// (`revalidate = 300` plus `enforceDynamicUnlessIsr()` below), and a stray
+// Leaving it would have mattered: this route is ISR (`revalidate = 300`
+// below), and a stray
 // `force-no-store` on an ISR route is the leftover that makes a later "why
 // does this page never cache" investigation expensive.
 
@@ -523,9 +522,10 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
     //   1. A third-party call at render time. No social platform is called while
     //      a page renders, on any surface, for any platform (plan §6b.1).
     //   2. An untagged read. `social/index.tsx` never carried a cache tag, and
-    //      `/api/revalidate`'s `tagsForEvent` only ever emits `integration:<type>`
-    //      and `site:<id>`, so NO webhook could ever have invalidated it. On an
-    //      ISR site that read freezes at the build artifact permanently.
+    //      the (since removed, release E) `/api/revalidate`'s `tagsForEvent`
+    //      only ever emitted `integration:<type>` and `site:<id>`, so NO webhook
+    //      could ever have invalidated it. On an ISR site that read froze at the
+    //      build artifact permanently.
     //
     // The renderer stopped consuming the result in 1.77.0: its `socialEmbeds`
     // prop is inert and `DetailSocialEmbeds.tsx` is deleted, with

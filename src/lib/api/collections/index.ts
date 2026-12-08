@@ -228,8 +228,8 @@ export async function getAllCollectionItems(
  * refs that were read to establish that.
  *
  * The cache tag is built from the SAME canonical value, so a read and the
- * `integration:<type>` tag `/api/revalidate` computes from a webhook's stored
- * type agree on one spelling. Two spellings would not fail either: the edit
+ * `integration:<type>` tag the (release E: removed) revalidate webhook computed
+ * from a stored type agree on one spelling. Two spellings would not fail either: the edit
  * would simply stay invisible until the TTL expired, which is the drift
  * `./cacheTags.ts` exists to make impossible.
  *

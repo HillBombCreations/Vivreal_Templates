@@ -21,8 +21,8 @@ import { DegradedUpstreamError, refuseNegativeClaimFromFloor } from './api/siteD
  * hands the fence. The fake Client keeps a 60 s edge copy of every URL, as
  * client.vivreal.io does, and answers each kind of read (V, F, Pl, the probe)
  * as the row sets it. Time is a fake awake clock: timers fire only when the
- * row advances it, so every budget is measured exactly. The real route is
- * `scripts/isr-build-check.mjs` (phase F41).
+ * row advances it, so every budget is measured exactly. The real route is the
+ * local walk on the shared server (release E retired the per-app build check).
  *
  * A namespace import, so at a base without the machine each row fails on its
  * own assertion rather than the file failing to load.

@@ -8,7 +8,7 @@
  * sitemap: it IS the sitemap, uncached (`private, no-store`) so the worker
  * never reads a CDN copy.
  *
- * AUTH. Signed exactly like `/api/revalidate`: `x-vivreal-signature:
+ * AUTH. Signed exactly like the old `/api/revalidate` (removed, release E): `x-vivreal-signature:
  * sha256=<hex HMAC-SHA256(REVALIDATE_WEBHOOK_SECRET, rawBody)>`, the per-site
  * secret the worker already holds (it reads the site's revalidate webhook
  * row). The body is `{ "ts": <epoch ms> }` and is refused when `ts` is more than

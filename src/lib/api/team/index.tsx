@@ -26,8 +26,8 @@ interface PaginatedResponse<T> {
  * `clientFetchSafe`, so a detail render always re-hit VR_Client_API (billing
  * the customer's quota for crawler traffic) and carried no cache tag, leaving
  * a Studio edit to a team member with nothing to invalidate. It now shares the
- * `collection:<id>` + `site:<id>` tags every other collection read uses, so
- * `POST /api/revalidate` drops it on `content.*`/`collection.*`.
+ * `collection:<id>` + `site:<id>` tags every other collection read uses
+ * (release E: a save bumps the site version, which every content read carries as `v=`).
  *
  * `collectionId` comes from the page's Studio binding (`getPageCollectionId`),
  * not from a query string, so the cache key space is bounded by site config.

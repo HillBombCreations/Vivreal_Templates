@@ -9,8 +9,8 @@
  * draws); this turns its rows into one Sentry event per render, so the
  * disagreement is counted rather than guessed (ledger QA5-SIG-38).
  *
- * Volume: the fleet renders per request (`SITE_RENDER_MODE` unset, every route
- * dynamic), so a render IS a visit, and a crawler hit too. The call site
+ * Volume: a per-request render IS a visit, and a crawler hit too (the `/sr/`
+ * pages are ISR since release E, so a cached page sends nothing). The call site
  * therefore sends through `createReportThrottle`: one event per page and block
  * set per instance per `DISPLAY_MISMATCH_THROTTLE_MS` (an hour). DS-39 aligns
  * the 7 known blocks before this deploys, so the expected count is 0; each

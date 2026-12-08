@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import { collectionTags, integrationTags } from './cacheTags.ts';
 
 /**
- * These tags only do anything if they are byte-identical to the ones
- * `POST /api/revalidate` computes from a webhook event. When they are not,
+ * These tags were only useful while byte-identical to the ones the removed
+ * revalidate webhook computed (release E: a save bumps the site version, which every content read carries as `v=`). When they were not,
  * nothing throws and nothing logs — the customer's edit is simply invisible
  * until the time TTL expires. That silence is why the 2026-08-30 investigation
  * had to reconstruct the tag from HTTP response byte counts to prove it was

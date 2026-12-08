@@ -53,47 +53,17 @@ import { mayReadQuery, shopControlsHeld } from "@/lib/queryReadGate";
 
 // ISR migration Phase 3. Both values MUST be literals — Next 16 parses route
 // segment config out of this file's source and hard-fails the build on any
-// expression, so the SITE_RENDER_MODE gate cannot live here. It lives in the
-// render, in `enforceDynamicUnlessIsr()`. Keep 300 in step with
-// ISR_REVALIDATE_SECONDS (`src/lib/renderMode.ts`); `renderMode.test.ts` fails
-// if they drift.
+// expression. Release E: the `/sr/` pages are ISR on every site, with no
+// per-app gate. Keep 300 in step with ISR_REVALIDATE_SECONDS
+// (`src/lib/renderMode.ts`); `renderMode.test.ts` fails if they drift.
 //
 // `dynamicParams = true` is Next's default and is stated explicitly because it
-// is load-bearing here: `generateStaticParams` below emits the slugs known at
-// build time, and a page added in Studio afterwards must still render rather
-// than 404. It renders DYNAMIC and UNCACHED (200, `no-store`) until the next
-// fleet build lists it, never "render then cache": the checkout result slugs
-// always bail at build (they read the query), so this route gets no fallback
-// entry, and a path with no fallback renders plain dynamic (Next 16.4.1
-// `build/index.js:2239`; owner ideas plan 3.8, D46 records why an "add page"
-// triggers no rebuild).
+// is load-bearing here: `generateStaticParams` below lists no slug (release E,
+// T2), so every page, including one added in Studio, renders on its first
+// request and is then cached (ISR) rather than answering 404.
 export const revalidate = 300;
 export const dynamicParams = true;
 
-/**
- * Prerender params for this route.
- *
- * Every slug here gets its own prerender attempt and Next decides per slug from
- * the page's own content: a `static` page prerenders, a page that reaches
- * `searchParams` or `headers()` bails to dynamic for that slug alone. That
- * per-slug decision is the only way "keep the pages that carry a product block
- * dynamic" can be expressed, because route segment config is per FILE and
- * "carries a product block" is per SITE data.
- *
- * DELIBERATELY NOT GATED ON `SITE_RENDER_MODE`, and this is the sharpest edge in
- * the whole phase. The obvious implementation, `if (gate off) return []`, takes
- * every `/[slug]` URL on every customer site to **HTTP 500**. Measured, gate
- * off, clean build: 45 `DYNAMIC_SERVER_USAGE` errors and a 500 on `/about`,
- * `/our-story`, `/shop` and `/schedule`. An empty list makes Next classify the
- * route as fully static (`● /[slug]` in the build output), so every request is
- * an on-demand prerender, and the render gate's `connection()` throws inside it
- * instead of merely opting out.
- *
- * Returning the real list in BOTH states is what fixes it: with the gate off
- * every attempt bails at the gate, Next classifies the route `ƒ` exactly as
- * `force-dynamic` did, and every URL serves a normal dynamic 200. The gate
- * belongs in the render, and only in the render.
- */
 // T2: no page is built ahead; each renders on its first request and is then cached (ISR).
 export async function generateStaticParams(): Promise<{ slug: string }[]> {
   return [];
@@ -313,9 +283,8 @@ export default async function DynamicPage({
   // 404 is true for both audiences, it is already what this route says for a
   // page that was deleted instead of switched off, and it reverses when the
   // owner switches the page back on, through the same path every other Studio
-  // edit to this page list already takes (the save fires `POST
-  // /api/revalidate`, which invalidates the `site:<id>` tag this route's
-  // `getSiteData()` read carries; `revalidate = 300` is the backstop).
+  // edit to this page list already takes (the save is a new site version, so
+  // the next request renders under a new `/sr/<site>/<v>` path).
   //
   // After `assertUpstreamHealthy`, equally deliberately: on a degraded read
   // `pageConfigs` is empty, the lookup returns `undefined`, and `undefined` is

@@ -23,7 +23,8 @@ import type { Product, Filter } from "@/types/Products";
  * Cache tags for a product read. Products come from an integration object
  * (`integrationObjects?type=<type>`), so the read carries `integration:<type>`
  * (a sync/edit of that integration invalidates exactly it) plus `site:<id>` so a
- * site-wide invalidation clears it too. Tags map 1:1 to /api/revalidate decoding.
+ * site-wide invalidation clears it too. (Release E: the revalidate webhook is gone;
+ * a save bumps the site version, which every content read carries as `v=`.)
  */
 function productTags(siteId: string, type: string): string[] {
   const tags: string[] = [];
