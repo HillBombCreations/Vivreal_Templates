@@ -15,6 +15,7 @@ import * as request from './checkoutRequest.ts';
 import * as stock from './cartStock.ts';
 import * as cartUtils from './utils/cartUtils/index.ts';
 import type { Cart } from '../types/Cart';
+import { drawCart } from '../testSupport/cartWindowRender.ts';
 
 const CLIENT_CHECKOUT_CODES = [
   'BELOW_DELIVERY_MINIMUM', 'BELOW_MINIMUM', 'CART_NEEDS_SITE', 'DELIVERY_DAY_UNAVAILABLE', 'DELIVERY_ORIGIN_MISSING',
@@ -33,6 +34,8 @@ const EN = String.fromCharCode(8211);
 const UPSTREAM = 'An item in your bag is no longer available (upstream wording, Stripe)';
 
 const dialog = fs.readFileSync(new URL('../components/Navigation/CartDialog.tsx', import.meta.url), 'utf8');
+// TPL-F418: the drawing is the engine's window; Templates' mapper decides each part's props.
+const cartWindow = fs.readFileSync(new URL('./cart/cartWindow.ts', import.meta.url), 'utf8');
 
 test('REFUSE: no Client checkout code gets the generic sentence; each gets the cart\'s own words', () => {
   assert.equal(CLIENT_CHECKOUT_CODES.length, 14);
@@ -55,7 +58,7 @@ test('ALLOW: the four codes new to this cart, word for word', () => {
   assert.equal(words('ITEM_NO_LONGER_AVAILABLE'), 'Something in your order is no longer available. Remove it, then check out again.');
 });
 
-test('ALLOW: ITEM_NO_LONGER_AVAILABLE names its lines, and the bag takes them out in one tap', () => {
+test('ALLOW: ITEM_NO_LONGER_AVAILABLE names its lines, and the bag takes them out in one tap', async () => {
   const r = request.checkoutRefusal(409, 'x', {
     errorCode: 'ITEM_NO_LONGER_AVAILABLE',
     items: [{ priceId: 'price_rye' }, { priceId: '' }, { nope: 1 }, 'price_x', { priceId: 'price_tart' }],
@@ -74,7 +77,10 @@ test('ALLOW: ITEM_NO_LONGER_AVAILABLE names its lines, and the bag takes them ou
   assert.deepEqual(Object.keys(out.cart), ['b'], 'a line checkout did not name stays');
   assert.match(dialog, /if \(err instanceof CheckoutUnavailableError\) \{\s*\/\/[^\n]*\n\s*setUnavailable\(\{ message: err\.message, priceIds: err\.priceIds \?\? \[\], \.\.\.\(err\.seasons \? \{ seasons: err\.seasons \} : \{\}\) \}\);\s*return;/);
   assert.match(dialog, /setCart\(withoutUnavailableLines\(cart \|\| \{\}, unavailable\.priceIds\)\.cart\);/);
-  assert.match(dialog, /\{REMOVE_UNAVAILABLE_LABEL\}/);
+  assert.match(cartWindow, /\.\.\.\(refused\.showRemove \? \{ onRemove \} : \{\}\),/, 'the one Remove whenever a line is refused');
+  const html = await drawCart({ refused: { headline: 'These are no longer available.', lines: [{ name: 'Rye loaf' }, { name: 'Lemon tart' }], onRemove: () => {} } });
+  assert.ok(html.includes(`>${stock.REMOVE_UNAVAILABLE_LABEL}<`), 'drawn in the cart\'s own words');
+  assert.ok(html.includes('Rye loaf, Lemon tart'), 'the named lines, together');
 });
 
 test('REFUSE: no named line from an older Client keeps the words and the bag as it is', () => {

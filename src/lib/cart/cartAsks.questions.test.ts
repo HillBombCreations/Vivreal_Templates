@@ -14,6 +14,8 @@ import * as cartAsks from "./cartAsks.ts";
 import { parseCartQuote } from "../cartQuote.ts";
 import { SHOP_RULE_SENTENCES, checkoutRefusal } from "../checkoutRequest.ts";
 import { stripComments } from "../source/stripComments.ts";
+import { cartWindowQuestions } from "./cartWindow.ts";
+import { drawCart } from "../../testSupport/cartWindowRender.ts";
 
 type Question = { productId: string; line: string; question: string; required: boolean };
 type Rule = {
@@ -51,14 +53,18 @@ const BAG = [
 
 const dialog = stripComments(fs.readFileSync(new URL("../../components/Navigation/CartDialog.tsx", import.meta.url), "utf8"));
 
-test("ALLOW (T-SQQ-1): a Square cart asks each question product once, in cart order, with the question as written", () => {
+test("ALLOW (T-SQQ-1): a Square cart asks each question product once, in cart order, with the question as written", async () => {
   assert.deepEqual(rule().cartQuestions(BAG, SQUARE_QUOTE, "square"), [
     { productId: COOKIES, line: "SQVAR_COOKIES", question: "Which cookies go in your box?", required: true },
     { productId: CAKE, line: "SQVAR_CAKE_8", question: "What name goes on the cake?", required: false },
   ]);
-  assert.match(dialog, /\{questions\.map\(\(q\) => \{/, "the dialog draws a box per question");
-  assert.match(dialog, /<span className="min-w-0 break-words">\{q\.question\}<\/span>/, "labelled with the owner's question");
-  assert.match(dialog, /\{q\.required \? null : <span[^>]*>\{QUESTION_OPTIONAL\}<\/span>\}/, "an optional one says Optional");
+  // TPL-F418: the engine's window draws a box per question from the mapper's props.
+  assert.match(dialog, /questions: cartWindowQuestions\(questions\),/, "the dialog hands its questions to the window");
+  const html = await drawCart({ questions: cartWindowQuestions(rule().cartQuestions(BAG, SQUARE_QUOTE, "square")) });
+  assert.equal(html.split("data-cart-question=").length - 1, 2, "a box per question");
+  assert.match(html, /<span class="min-w-0 break-words">Which cookies go in your box\?<\/span><\/label>/, "labelled with the owner's question; a required one has no mark");
+  assert.match(html, /<span class="min-w-0 break-words">What name goes on the cake\?<\/span><span[^>]*>Optional<\/span>/, "an optional one says Optional");
+  assert.equal(html.split('maxLength="255"').length - 1, 2, "each box takes the answer checkout keeps");
   assert.equal(cartAsks.ANSWER_PLACEHOLDER, "Your answer");
   assert.equal(cartAsks.QUESTION_OPTIONAL, "Optional");
 });

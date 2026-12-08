@@ -12,9 +12,12 @@ import fs from 'node:fs';
 import * as cart from './cartSettings.ts';
 import * as request from '../checkoutRequest.ts';
 import { CHECKOUT_SHOP_RULE, checkoutRefusal } from '../checkoutRequest.ts';
+import { cartWindowChoices, type CartChoicesInput } from './cartWindow.ts';
+import { choicesInput, drawCart, renderCartChoices } from '../../testSupport/cartWindowRender.ts';
 
 const dialog = fs.readFileSync(new URL('../../components/Navigation/CartDialog.tsx', import.meta.url), 'utf8');
-const choicesSrc = fs.readFileSync(new URL('../../components/Navigation/CartChoices.tsx', import.meta.url), 'utf8');
+// TPL-F418: the choices are the engine's (moved whole from Templates' CartChoices); the mapper decides their props.
+const cartWindow = fs.readFileSync(new URL('./cartWindow.ts', import.meta.url), 'utf8');
 const route = fs.readFileSync(new URL('../../app/api/checkout/route.ts', import.meta.url), 'utf8');
 const EM = String.fromCharCode(8212);
 const EN = String.fromCharCode(8211);
@@ -57,7 +60,7 @@ test('REFUSE (D5): delivery as the only way still opens the cart and still sends
 /* L-10 D6: the server's words per status */
 
 test('REFUSE (D6): a no never ends "Pickup is available." unless pickup is really offered', () => {
-  assert.ok(!choicesSrc.includes('`${delivery.words} Pickup is available.`'), 'the cart no longer adds pickup to every no');
+  assert.ok(!cartWindow.includes('Pickup is available.'), 'the cart no longer adds pickup to every no');
   const answer = helper('deliveryAnswerLine');
   const notChecked = cart.readDeliveryQuote({
     delivery: { inArea: false, status: 'zip-not-recognized', feeCents: null, waived: false, pickupOffered: false, words: 'We could not check 99999. Send us your address and we will let you know right away.' },
@@ -86,7 +89,7 @@ test('ALLOW (D6): a no with pickup offered by the shop and the cart adds it; in 
   assert.equal(answer(older, true), "We don't deliver to 85001 yet. Pickup is available.");
   const yes = cart.readDeliveryQuote({ delivery: { inArea: true, status: 'in-area', feeCents: 500, pickupOffered: true, words: 'We deliver to 60614. Delivery $5.' } });
   assert.equal(answer(yes, true), 'We deliver to 60614. Delivery $5.');
-  assert.match(choicesSrc, /\{deliveryAnswerLine\(delivery, choices\.includes\("pickup"\)\)\}/, 'the cart draws exactly this');
+  assert.match(cartWindow, /deliveryAnswer: input\.delivery \? deliveryAnswerLine\(input\.delivery, input\.choices\.includes\("pickup"\)\) : null,/, 'the cart draws exactly this');
 });
 
 /* The new Client refusal codes, in the server's words */
@@ -153,7 +156,7 @@ test('REFUSE (D9): no 25 mile default, and no radius line when the site has zone
   assert.equal(line({ deliveryRadiusMiles: 10 }, bound(zoned)), null, 'zones decide the area');
 });
 
-test('ALLOW (D9): a set radius on a site with no zones is shown', () => {
+test('ALLOW (D9): a set radius on a site with no zones is shown', async () => {
   const line = helper('deliveryRadiusLine');
   const bound = helper('deliveryZonesBound');
   const plain = deliveryPage({ deliveryRadiusMiles: 10 });
@@ -161,13 +164,20 @@ test('ALLOW (D9): a set radius on a site with no zones is shown', () => {
   assert.equal(bound(deliveryPage({}, 'not-an-id')), false, 'a malformed id is not a zone table');
   assert.equal(bound([{ blocks: [{ type: { dispatchId: 'delivery-check' }, enabled: false, config: { bindings: [{ collectionId: '0123456789abcdef01234567' }] } }] }]), false, 'a switched-off check is skipped');
   assert.equal(line({ deliveryRadiusMiles: 10 }, bound(plain)), 10);
-  assert.match(choicesSrc, /We deliver within \{radiusMiles\} miles\./);
+  assert.match(cartWindow, /radiusMiles: input\.radiusMiles,/);
+  const drawn = await renderCartChoices(cartWindowChoices(choicesInput({ choices: ['delivery'], kind: 'delivery', radiusMiles: 10 })));
+  assert.ok(drawn.includes('We deliver within 10 miles.'));
+  assert.ok(!(await renderCartChoices(cartWindowChoices(choicesInput({ choices: ['delivery'], kind: 'delivery', radiusMiles: null })))).includes('We deliver within'), 'control: no radius, no line');
 });
 
 /* L-10 D10: name the shop's zone under the pickup times */
 
-test('REFUSE (D10): a customer in another zone is told whose clock the pickup times are on', () => {
-  assert.match(choicesSrc, /shopTimeZoneNote\(timeZone, Intl\.DateTimeFormat\(\)\.resolvedOptions\(\)\.timeZone\)/, 'the picker names the shop zone');
+test('REFUSE (D10): a customer in another zone is told whose clock the pickup times are on', async () => {
+  assert.match(dialog, /shopTimeZoneNote\(siteData\?\.timezone, Intl\.DateTimeFormat\(\)\.resolvedOptions\(\)\.timeZone\)/, 'the picker names the shop zone');
+  assert.match(cartWindow, /zoneNote: input\.zoneNote,/);
+  const days = [{ date: '2026-12-10', times: [{ start: '2026-12-10T16:00:00.000Z', label: '10:00 AM' }] }] as unknown as CartChoicesInput['pickupDays']; // the fields the engine's picker reads
+  const drawn = await renderCartChoices(cartWindowChoices(choicesInput({ choices: ['pickup', 'delivery'], kind: 'pickup', pickupDays: days, zoneNote: 'Times are Phoenix time.' })));
+  assert.ok(drawn.includes('Times are Phoenix time.'), 'drawn under the pickup times');
   const zone = helper('shopTimeZoneNote');
   assert.equal(zone('America/Phoenix', 'America/New_York'), 'Times are Phoenix time.');
   assert.equal(zone('America/Los_Angeles', 'Europe/London'), 'Times are Los Angeles time.');
@@ -183,13 +193,14 @@ test('ALLOW (D10): the same zone, or an unknown one, adds nothing', () => {
 
 /* L-10 D11 (owner answer 3): the shop confirms the delivery day */
 
-test('REFUSE (D11): with Delivery chosen the cart says the shop will confirm the day', () => {
+test('REFUSE (D11): with Delivery chosen the cart says the shop will confirm the day', async () => {
   const words = (cart as unknown as Record<string, unknown>).DELIVERY_DAY_NOTE; // a named export, checked below
   assert.equal(words, 'The shop will confirm your delivery day.');
-  const delivery = choicesSrc.indexOf('{kind === "delivery" ? (');
-  const note = choicesSrc.indexOf('{DELIVERY_DAY_NOTE}');
-  const pickupNote = choicesSrc.indexOf('{noPickupTimes ? (');
-  assert.ok(delivery > 0 && note > delivery && note < pickupNote, 'drawn inside the Delivery section only');
+  const quote = cart.readDeliveryQuote({ delivery: { inArea: true, status: 'in-area', feeCents: 500, words: 'We deliver to 60614. Delivery $5.' } });
+  const draw = (kind: cart.FulfilmentKind) =>
+    renderCartChoices(cartWindowChoices(choicesInput({ choices: ['pickup', 'delivery'], kind, zip: '60614', delivery: quote })));
+  assert.ok((await draw('delivery')).includes(String(words)), 'drawn with Delivery chosen');
+  assert.ok(!(await draw('pickup')).includes(String(words)), 'and inside the Delivery section only');
 });
 
 /* Review B1 (review-t-pr226.md): only an out-of-area answer gets the pickup way */
@@ -220,10 +231,13 @@ test('ALLOW (B1): out of the area, or an older Client with no status, still offe
 
 const NO_WAY = "This shop can't take online orders yet. Please contact the shop.";
 
-test('REFUSE (no way): Pickup off, no shipping, no Delivery: the cart says so instead of checking out', () => {
+test('REFUSE (no way): Pickup off, no shipping, no Delivery: the cart says so instead of checking out', async () => {
   assert.match(dialog, /if \(noWayToGetOrder\) return;/, 'checkout refuses before any session');
   assert.ok(dialog.indexOf('if (noWayToGetOrder) return;') < dialog.indexOf('await handleCheckout('), 'the guard sits before checkout');
-  assert.match(dialog, /\{noWayToGetOrder \? \(/, 'the sentence replaces the checkout button');
+  assert.match(cartWindow, /noWayToGetOrder: state\.noWayToGetOrder,/);
+  const none = await drawCart({ noWayToGetOrder: true });
+  assert.ok(none.includes(NO_WAY) && !none.includes('>Proceed to checkout<'), 'the sentence replaces the checkout button');
+  assert.ok((await drawCart({ noWayToGetOrder: false })).includes('>Proceed to checkout<'), 'control');
   const settings = cart.readCartSettings({ offerPickup: false });
   for (const ways of [{ deliveryOn: false, ships: false }, { deliveryOn: true, ships: false }]) {
     const s = ways.deliveryOn ? cart.readCartSettings({ offerPickup: false, showDelivery: false }) : settings;
