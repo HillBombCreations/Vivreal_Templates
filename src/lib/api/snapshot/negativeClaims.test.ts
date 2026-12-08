@@ -64,7 +64,7 @@ test('T8 ALLOW: a generic page empty on live data is empty (the 404 it always wa
  * (`scripts/freeze-repro.mjs`) proves the same end to end on a real server.
  */
 const here = path.dirname(fileURLToPath(import.meta.url));
-const app = (p: string) => fs.readFileSync(path.join(here, '../../../app', p), 'utf8');
+const app = (p: string) => fs.readFileSync(path.join(here, '../../../app/sr/[site]/[v]', p), 'utf8');
 
 const guardedBranches: Array<{ file: string; marker: string }> = [
   { file: '[slug]/page.tsx', marker: 'resolveMissingItemRedirect(siteData.redirects, `/${slug}`);' },

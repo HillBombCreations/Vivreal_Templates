@@ -14,20 +14,21 @@ import {
   __setCacheFetchedAtForTests,
   __setFrozenObservedAtForTests,
   __setLastFailureAtForTests,
+  type EdgeSite,
 } from './edgeSiteMap.ts';
 
 // docs/bugs/templates-soft-404-and-301-status, Change 1a — the SWR module
 // cache middleware.ts consults before resolving an authored redirect to a
 // real 301. Every case here must FAIL against the un-implemented module.
 
-// getEdgeSiteMap() tests below drive the network layer via a mocked global
+// getEdgeSiteMap(SITE) tests below drive the network layer via a mocked global
 // `fetch`. fetchSiteMap() reads API_KEY/SITE_ID call-time and short-circuits
 // before ever calling fetch when either is unset (review pass 1 hardening
 // note, "guard the env before fetching") — set them here once so those tests
 // exercise the mocked fetch, not the guard. The guard itself gets its own
 // dedicated test below, which temporarily clears them.
-process.env.API_KEY = 'test-api-key';
-process.env.SITE_ID = 'test-site-id';
+// Release E: the edge map is per site; its site and key come from the site context, never the process.
+const SITE: EdgeSite = { siteId: 'test-site-id', apiKey: 'test-api-key' };
 
 test('isSkippablePath: /_next/* is skipped', () => {
   assert.equal(isSkippablePath(new URL('https://example.com/_next/static/chunk.js')), true);
@@ -140,7 +141,7 @@ test('getEdgeSiteMap: empty/absent redirect map ⇒ no redirect resolvable (redi
       { status: 200 },
     );
   try {
-    const map = await getEdgeSiteMap();
+    const map = await getEdgeSiteMap(SITE);
     assert.ok(map);
     assert.deepEqual(map!.redirects, []);
     assert.ok(map!.slugs.has('shop'));
@@ -168,7 +169,7 @@ test('getEdgeSiteMap: dual-source read prefers raw.redirects, falls back to site
       { status: 200 },
     );
   try {
-    const map = await getEdgeSiteMap();
+    const map = await getEdgeSiteMap(SITE);
     assert.ok(map);
     assert.deepEqual(map!.redirects, topLevelRedirects);
   } finally {
@@ -191,7 +192,7 @@ test('getEdgeSiteMap: values-only redirects are read when the top-level field is
       { status: 200 },
     );
   try {
-    const map = await getEdgeSiteMap();
+    const map = await getEdgeSiteMap(SITE);
     assert.ok(map);
     assert.deepEqual(map!.redirects, valuesRedirects);
   } finally {
@@ -205,7 +206,7 @@ test('getEdgeSiteMap: fail-open on a non-2xx upstream response returns null when
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test double for the ambient `fetch`
   (globalThis as any).fetch = async () => new Response('boom', { status: 500 });
   try {
-    const map = await getEdgeSiteMap();
+    const map = await getEdgeSiteMap(SITE);
     assert.equal(map, null);
   } finally {
     globalThis.fetch = originalFetch;
@@ -220,7 +221,7 @@ test('getEdgeSiteMap: fail-open on a thrown network error returns null when ther
     throw new Error('network unreachable');
   };
   try {
-    const map = await getEdgeSiteMap();
+    const map = await getEdgeSiteMap(SITE);
     assert.equal(map, null);
   } finally {
     globalThis.fetch = originalFetch;
@@ -243,7 +244,7 @@ test('getEdgeSiteMap: a FRESH cache returns the cached value without ever callin
         }),
         { status: 200 },
       );
-    const first = await getEdgeSiteMap();
+    const first = await getEdgeSiteMap(SITE);
     assert.ok(first);
     assert.deepEqual(first!.redirects, goodRedirects);
 
@@ -254,7 +255,7 @@ test('getEdgeSiteMap: a FRESH cache returns the cached value without ever callin
     // a distinct property from the STALE-cache fail-open path below.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test double for the ambient `fetch`
     (globalThis as any).fetch = async () => new Response('boom', { status: 500 });
-    const second = await getEdgeSiteMap();
+    const second = await getEdgeSiteMap(SITE);
     assert.ok(second);
     assert.deepEqual(second!.redirects, goodRedirects);
   } finally {
@@ -264,7 +265,7 @@ test('getEdgeSiteMap: a FRESH cache returns the cached value without ever callin
 
 // review pass 1, Item 3a -- the prior version of this test (renamed above)
 // claimed to test fail-open but never exercised it: with a FRESH cache,
-// getEdgeSiteMap() returns at edgeSiteMap.ts:191 before any network call, so
+// getEdgeSiteMap(SITE) returns at edgeSiteMap.ts:191 before any network call, so
 // the test passed identically with the last-known fallback deleted entirely.
 // This test forces the cache STALE via __setCacheFetchedAtForTests (rather
 // than waiting out the real 300s TTL) so the refresh path actually runs, then
@@ -288,7 +289,7 @@ test('getEdgeSiteMap: STALE cache + a failing refresh still serves the last-know
         }),
         { status: 200 },
       );
-    const first = await getEdgeSiteMap();
+    const first = await getEdgeSiteMap(SITE);
     assert.ok(first);
     assert.deepEqual(first!.redirects, goodRedirects);
 
@@ -299,7 +300,7 @@ test('getEdgeSiteMap: STALE cache + a failing refresh still serves the last-know
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test double for the ambient `fetch`
     (globalThis as any).fetch = async () => new Response('boom', { status: 500 });
 
-    const second = await getEdgeSiteMap();
+    const second = await getEdgeSiteMap(SITE);
     assert.ok(second, 'stale cache + failing refresh must still return the last-known value');
     assert.deepEqual(second!.redirects, goodRedirects);
 
@@ -311,28 +312,24 @@ test('getEdgeSiteMap: STALE cache + a failing refresh still serves the last-know
   }
 });
 
-// review pass 1 hardening note -- "guard the env before fetching."
-test('getEdgeSiteMap: missing API_KEY/SITE_ID short-circuits before any network call', async () => {
+// review pass 1 hardening note -- "guard the env before fetching." Release E: no site, or a site
+// with no id or no key, short-circuits the same way.
+test('getEdgeSiteMap: a missing site, site id or key short-circuits before any network call', async () => {
   __resetEdgeSiteMapCacheForTests();
   const originalFetch = globalThis.fetch;
-  const originalApiKey = process.env.API_KEY;
-  const originalSiteId = process.env.SITE_ID;
   let fetchCalled = false;
-  process.env.API_KEY = '';
-  process.env.SITE_ID = '';
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test double for the ambient `fetch`
   (globalThis as any).fetch = async () => {
     fetchCalled = true;
-    throw new Error('fetch must never be called when API_KEY/SITE_ID are unconfigured');
+    throw new Error('fetch must never be called for a site with no id or key');
   };
   try {
-    const map = await getEdgeSiteMap();
-    assert.equal(map, null);
+    for (const site of [undefined, null, { siteId: '', apiKey: 'test-api-key' }, { siteId: 'test-site-id', apiKey: '' }]) {
+      assert.equal(await getEdgeSiteMap(site), null, JSON.stringify(site));
+    }
     assert.equal(fetchCalled, false);
   } finally {
     globalThis.fetch = originalFetch;
-    process.env.API_KEY = originalApiKey;
-    process.env.SITE_ID = originalSiteId;
   }
 });
 
@@ -347,13 +344,13 @@ test('getEdgeSiteMap: negative cache -- a second call within the failure window 
     return new Response('boom', { status: 500 });
   };
   try {
-    const first = await getEdgeSiteMap();
+    const first = await getEdgeSiteMap(SITE);
     assert.equal(first, null);
     assert.equal(fetchCallCount, 1);
 
     // Second call, still within NEGATIVE_CACHE_MS of the first failure (real
     // elapsed time here is milliseconds) -- must not re-attempt the network.
-    const second = await getEdgeSiteMap();
+    const second = await getEdgeSiteMap(SITE);
     assert.equal(second, null);
     assert.equal(fetchCallCount, 1, 'negative cache should have skipped this network call');
   } finally {
@@ -371,13 +368,13 @@ test('getEdgeSiteMap: negative cache -- a second call within the failure window 
 // frozen site serving for another minute.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Drive one getEdgeSiteMap() call against a stubbed upstream response. */
+/** Drive one getEdgeSiteMap(SITE) call against a stubbed upstream response. */
 async function withUpstream(makeResponse: () => Response, run: () => void | Promise<void>) {
   const originalFetch = globalThis.fetch;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test double for the ambient `fetch`
   (globalThis as any).fetch = async () => makeResponse();
   try {
-    await getEdgeSiteMap();
+    await getEdgeSiteMap(SITE);
     await run();
   } finally {
     globalThis.fetch = originalFetch;
@@ -403,7 +400,7 @@ const okBody = JSON.stringify({
 
 test('isSiteFrozen: false before anything has been observed', () => {
   __resetEdgeSiteMapCacheForTests();
-  assert.equal(isSiteFrozen(), false);
+  assert.equal(isSiteFrozen(SITE), false);
 });
 
 test('isSiteFrozen: a 400 carrying code GroupFrozen is a freeze', async () => {
@@ -411,7 +408,7 @@ test('isSiteFrozen: a 400 carrying code GroupFrozen is a freeze', async () => {
   await withUpstream(
     () => new Response(frozenBody, { status: 400 }),
     () => {
-      assert.equal(isSiteFrozen(), true);
+      assert.equal(isSiteFrozen(SITE), true);
     },
   );
 });
@@ -427,7 +424,7 @@ test('isSiteFrozen: gates on the CODE, not on the human sentence', async () => {
         { status: 400 },
       ),
     () => {
-      assert.equal(isSiteFrozen(), true);
+      assert.equal(isSiteFrozen(SITE), true);
     },
   );
 });
@@ -443,7 +440,7 @@ test('isSiteFrozen: an ordinary validation 400 is NOT a freeze', async () => {
         { status: 400 },
       ),
     () => {
-      assert.equal(isSiteFrozen(), false);
+      assert.equal(isSiteFrozen(SITE), false);
     },
   );
 });
@@ -462,7 +459,7 @@ test('isSiteFrozen: a DIFFERENT CustomError code at 400 is NOT a freeze', async 
         { status: 400 },
       ),
     () => {
-      assert.equal(isSiteFrozen(), false);
+      assert.equal(isSiteFrozen(SITE), false);
     },
   );
 });
@@ -478,7 +475,7 @@ test('isSiteFrozen: a 402 quota denial is NOT a freeze', async () => {
         { status: 402 },
       ),
     () => {
-      assert.equal(isSiteFrozen(), false);
+      assert.equal(isSiteFrozen(SITE), false);
     },
   );
 });
@@ -488,7 +485,7 @@ test('isSiteFrozen: a 500 is NOT a freeze', async () => {
   await withUpstream(
     () => new Response('upstream exploded', { status: 500 }),
     () => {
-      assert.equal(isSiteFrozen(), false);
+      assert.equal(isSiteFrozen(SITE), false);
     },
   );
 });
@@ -499,7 +496,7 @@ test('isSiteFrozen: an unreadable 400 body fails OPEN', async () => {
   await withUpstream(
     () => new Response('<html>gateway error</html>', { status: 400 }),
     () => {
-      assert.equal(isSiteFrozen(), false);
+      assert.equal(isSiteFrozen(SITE), false);
     },
   );
 });
@@ -512,7 +509,7 @@ test('isSiteFrozen: a successful read clears a previous freeze immediately', asy
   await withUpstream(
     () => new Response(frozenBody, { status: 400 }),
     () => {
-      assert.equal(isSiteFrozen(), true);
+      assert.equal(isSiteFrozen(SITE), true);
     },
   );
   // Cross the negative-cache window WITHOUT resetting the module, so the live
@@ -521,7 +518,7 @@ test('isSiteFrozen: a successful read clears a previous freeze immediately', asy
   await withUpstream(
     () => new Response(okBody, { status: 200 }),
     () => {
-      assert.equal(isSiteFrozen(), false);
+      assert.equal(isSiteFrozen(SITE), false);
     },
   );
 });
@@ -534,11 +531,11 @@ test('isSiteFrozen: a stale verdict fails OPEN', async () => {
   await withUpstream(
     () => new Response(frozenBody, { status: 400 }),
     () => {
-      assert.equal(isSiteFrozen(), true);
+      assert.equal(isSiteFrozen(SITE), true);
     },
   );
   __setFrozenObservedAtForTests(Date.now() - 90_001);
-  assert.equal(isSiteFrozen(), false, 'a verdict older than the TTL must not hold a site down');
+  assert.equal(isSiteFrozen(SITE), false, 'a verdict older than the TTL must not hold a site down');
 });
 
 test('isSiteFrozen: a transient error does NOT clear a live freeze', async () => {
@@ -548,20 +545,20 @@ test('isSiteFrozen: a transient error does NOT clear a live freeze', async () =>
   await withUpstream(
     () => new Response(frozenBody, { status: 400 }),
     () => {
-      assert.equal(isSiteFrozen(), true);
+      assert.equal(isSiteFrozen(SITE), true);
     },
   );
   await withUpstream(
     () => new Response('boom', { status: 500 }),
     () => {
-      assert.equal(isSiteFrozen(), true);
+      assert.equal(isSiteFrozen(SITE), true);
     },
   );
 });
 
 test('isSiteFrozen: reading it never issues a network call', () => {
   // middleware.ts consults this on every document request of every site. It
-  // must be a pure read of the verdict getEdgeSiteMap() already refreshed.
+  // must be a pure read of the verdict getEdgeSiteMap(SITE) already refreshed.
   __resetEdgeSiteMapCacheForTests();
   const originalFetch = globalThis.fetch;
   let called = 0;
@@ -571,8 +568,8 @@ test('isSiteFrozen: reading it never issues a network call', () => {
     return new Response(okBody, { status: 200 });
   };
   try {
-    isSiteFrozen();
-    isSiteFrozen();
+    isSiteFrozen(SITE);
+    isSiteFrozen(SITE);
     assert.equal(called, 0);
   } finally {
     globalThis.fetch = originalFetch;
@@ -602,7 +599,7 @@ test('getEdgeSiteMap: a connection that died during a freeze is retried and the 
   };
   console.warn = () => {};
   try {
-    const map = await getEdgeSiteMap();
+    const map = await getEdgeSiteMap(SITE);
     assert.ok(map, 'a single dead socket must not fail the whole refresh open');
     assert.equal(calls, 2);
   } finally {
@@ -637,7 +634,7 @@ test('getEdgeSiteMap: a freeze in the middle of a BACKGROUND refresh does not ab
     // Warm the cache, so the next read takes the background-refresh path.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test double for the ambient `fetch`
     (globalThis as any).fetch = async () => new Response(okBody, { status: 200 });
-    assert.ok(await getEdgeSiteMap(), 'cache warmed');
+    assert.ok(await getEdgeSiteMap(SITE), 'cache warmed');
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test double for the ambient `fetch`
     (globalThis as any).fetch = (_url: string, init?: RequestInit) =>
@@ -651,7 +648,7 @@ test('getEdgeSiteMap: a freeze in the middle of a BACKGROUND refresh does not ab
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_800_000_000_000 });
     __setCacheFetchedAtForTests(Date.now() - TTL_MS - 1);
 
-    const stale = await getEdgeSiteMap();
+    const stale = await getEdgeSiteMap(SITE);
     assert.ok(stale, 'a stale cache answers immediately and arms the refresh');
     assert.ok(stale!.slugs.has('shop'), 'the stale value is the last-known one');
     await new Promise((resolve) => setImmediate(resolve));
@@ -665,7 +662,7 @@ test('getEdgeSiteMap: a freeze in the middle of a BACKGROUND refresh does not ab
     let landed = false;
     for (let i = 0; i < 20 && !landed; i += 1) {
       await new Promise((resolve) => setImmediate(resolve));
-      const after = await getEdgeSiteMap();
+      const after = await getEdgeSiteMap(SITE);
       landed = after !== null && after.slugs.has('refreshed');
     }
     assert.ok(landed, 'the refresh completes after the thaw and lands in the cache');
@@ -693,7 +690,7 @@ test('getEdgeSiteMap: a COLD fetch that is genuinely slow while awake is still a
   console.error = () => {};
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_800_000_000_000 });
   try {
-    const pending = getEdgeSiteMap();
+    const pending = getEdgeSiteMap(SITE);
     await new Promise((resolve) => setImmediate(resolve));
     for (let i = 0; i < COLD_FETCH_DEADLINE_MS / 100 + 1; i += 1) t.mock.timers.tick(100);
     const map = await pending;
@@ -728,7 +725,7 @@ test('getEdgeSiteMap: a COLD lookup landing between 800 ms and 1500 ms now succe
     });
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_800_000_000_000 });
   try {
-    const pending = getEdgeSiteMap();
+    const pending = getEdgeSiteMap(SITE);
     await new Promise((resolve) => setImmediate(resolve));
     // 900ms of awake time: past the OLD 800ms cold bound, still inside the
     // NEW COLD_FETCH_DEADLINE_MS (1500ms) one.
@@ -754,7 +751,7 @@ test('getEdgeSiteMap: a WARM background refresh keeps the 800 ms budget -- only 
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test double for the ambient `fetch`
     (globalThis as any).fetch = async () => new Response(okBody, { status: 200 });
-    assert.ok(await getEdgeSiteMap(), 'cache warmed');
+    assert.ok(await getEdgeSiteMap(SITE), 'cache warmed');
 
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_800_000_000_000 });
     __setCacheFetchedAtForTests(Date.now() - TTL_MS - 1);
@@ -769,7 +766,7 @@ test('getEdgeSiteMap: a WARM background refresh keeps the 800 ms budget -- only 
         });
       });
 
-    const stale = await getEdgeSiteMap();
+    const stale = await getEdgeSiteMap(SITE);
     assert.ok(stale, 'a stale cache answers immediately and arms the background refresh');
     await new Promise((resolve) => setImmediate(resolve));
 
@@ -786,7 +783,7 @@ test('getEdgeSiteMap: a WARM background refresh keeps the 800 ms budget -- only 
 // The cold-cache hang that took help.vivreal.io down for five days
 // (docs/projects/portal-changes-2026-09-16/help-site-504.md, 2026-09-17).
 //
-// Shape of the bug: `getEdgeSiteMap()` returned the shared `inFlight` promise
+// Shape of the bug: `getEdgeSiteMap(SITE)` returned the shared `inFlight` promise
 // bare on a cold instance, and `inFlight` was cleared only in `.finally()`. A
 // fetch that neither completed nor aborted was therefore handed to every later
 // request on that instance, so one stuck fetch took EVERY page URL to Amplify's
@@ -843,7 +840,7 @@ test('getEdgeSiteMap: a COLD instance whose fetch never settles falls through in
   console.error = () => {};
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_800_000_000_000 });
   try {
-    const pending = getEdgeSiteMap();
+    const pending = getEdgeSiteMap(SITE);
     await new Promise((resolve) => setImmediate(resolve));
 
     // A cold-cache request is awake for every millisecond it waits, so plain
@@ -877,7 +874,7 @@ test('getEdgeSiteMap: one stuck fetch does not poison the instance for every lat
   try {
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_800_000_000_000 });
 
-    const first = getEdgeSiteMap();
+    const first = getEdgeSiteMap(SITE);
     await new Promise((resolve) => setImmediate(resolve));
     t.mock.timers.tick(COLD_FETCH_DEADLINE_MS + 100);
     assert.equal(await withHangGuard(first, 'request 1 must answer'), null);
@@ -886,7 +883,7 @@ test('getEdgeSiteMap: one stuck fetch does not poison the instance for every lat
     // Request 2 on the SAME instance. This is the request that was down for
     // five days: it used to be handed the same stuck promise and 504.
     const second = await withHangGuard(
-      getEdgeSiteMap(),
+      getEdgeSiteMap(SITE),
       'request 2 must not inherit request 1 stuck promise',
     );
     assert.equal(second, null, 'request 2 falls through too');
@@ -903,7 +900,7 @@ test('getEdgeSiteMap: one stuck fetch does not poison the instance for every lat
     // possible if `inFlight` was genuinely cleared rather than reused.
     stuck = false;
     __setLastFailureAtForTests(null);
-    const third = await withHangGuard(getEdgeSiteMap(), 'a recovered upstream must produce a map');
+    const third = await withHangGuard(getEdgeSiteMap(SITE), 'a recovered upstream must produce a map');
     assert.ok(third, 'the instance serves a real map again with no redeploy');
     assert.ok(third!.slugs.has('shop'));
     assert.equal(calls, 2, 'a NEW fetch ran, proving inFlight was cleared and not re-handed out');
@@ -932,7 +929,7 @@ test('getEdgeSiteMap: the ceiling for a later request is the CLOCK, with no time
   console.error = () => {};
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_800_000_000_000 });
   try {
-    const first = getEdgeSiteMap();
+    const first = getEdgeSiteMap(SITE);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(calls, 1, 'request 1 armed the one shared fetch');
 
@@ -941,7 +938,7 @@ test('getEdgeSiteMap: the ceiling for a later request is the CLOCK, with no time
     t.mock.timers.setTime(Date.now() + COLD_FETCH_DEADLINE_MS + 1);
 
     const second = await withHangGuard(
-      getEdgeSiteMap(),
+      getEdgeSiteMap(SITE),
       'request 2 must be bounded by the clock alone, with every timer dead',
     );
     assert.equal(second, null, 'it abandons the stuck promise and falls through');
@@ -965,7 +962,7 @@ async function mapFor(values: Record<string, unknown>) {
       status: 200,
     });
   try {
-    const map = await getEdgeSiteMap();
+    const map = await getEdgeSiteMap(SITE);
     assert.ok(map, 'sanity: the map was read');
     return map;
   } finally {
