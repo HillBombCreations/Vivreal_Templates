@@ -596,6 +596,8 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
           saleEnded,
           subtotal,
           total,
+          // CART-TAX-FLAG: only a real `true` from the site data turns the engine's tax line on.
+          salesTax: siteData?.salesTax === true,
           totalLeavesOut,
           shippingLine,
           belowMinimum,

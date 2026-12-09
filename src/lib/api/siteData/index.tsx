@@ -126,6 +126,8 @@ interface SiteDetailsResponse {
   redirects?: SiteData['redirects'];
   tier?: string;
   paymentsProvider?: 'stripe' | 'square' | null;
+  /** CART-TAX-FLAG (VR_Client_API #147): `true` only for a shop whose checkout adds tax, else absent. */
+  salesTax?: boolean;
   /** F-C19 (VR_Client_API v5): which product lists are paused or moving. */
   commerce?: SiteData['commerce'];
   /** R5 (VR_Client_API v5): when the site document last changed. */
@@ -408,6 +410,10 @@ export const getSiteData = cache(async (): Promise<SiteData> => {
     defaultOgImage: (raw.siteDetails.values as SiteData).defaultOgImage,
     tier: raw.tier,
     paymentsProvider: raw.paymentsProvider,
+    // CART-TAX-FLAG: top-level only, and only a real `true` (Client sends no
+    // key for an untaxed shop). Set after the `values` spread in
+    // `originSource`, so a stray `values.salesTax` never turns the line on.
+    salesTax: raw.salesTax === true,
     // F-C19 and R5 (VR_Client_API v5): top-level, never in siteDetails.values.
     commerce: readCommerce(raw.commerce),
     updatedAt: raw.updatedAt ?? null,

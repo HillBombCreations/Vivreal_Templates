@@ -613,6 +613,14 @@ export interface SiteData {
      */
     paymentsProvider?: 'stripe' | 'square' | null;
     /**
+     * CART-TAX-FLAG (release E): true only when this shop's checkout adds sales
+     * tax (VR_Client_API's top-level `salesTax`, sent only as `true`). The cart
+     * passes it to the engine, which then says tax is added at checkout.
+     * getSiteData sets it from the top level alone, so a `siteDetails.values`
+     * copy never reaches it.
+     */
+    salesTax?: boolean;
+    /**
      * F2: the business wide "Show Only 3 left" switch from the group record.
      * `true` shows it on every site, `false` hides it, ABSENT means each
      * template's own default (release plan contract C5). Only a boolean is ever

@@ -138,6 +138,7 @@ export function cartState(over: Partial<CartWindowState> = {}): CartWindowState 
     saleEnded: false,
     subtotal: 9,
     total: 9,
+    salesTax: false,
     totalLeavesOut: null,
     shippingLine: null,
     belowMinimum: null,

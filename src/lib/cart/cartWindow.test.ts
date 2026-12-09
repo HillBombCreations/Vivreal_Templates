@@ -1,7 +1,7 @@
 /**
  * TPL-F418 (release E, `design-R-F418.md` 6): the live cart's drawing is the engine's one cart window,
  * fed by Templates' mapper (./cartWindow.ts). These specs call the mapper and draw the engine's REAL
- * window (its dist module, engine 1.105.1) with what it returns.
+ * window (its dist module, engine 1.105.2) with what it returns.
  *
  *   ALLOW: each part of design section 1 (P2 to P16), given its state, is drawn; every cart string reads
  *          word for word what Templates drew at 7ff9afb6 (Templates' own constants, and the literals its
@@ -17,6 +17,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import vm from "node:vm";
 import { stripComments } from "../source/stripComments.ts";
 import { SALE_ENDED_COPY, parseCartQuote } from "../cartQuote.ts";
 import { REMOVE_UNAVAILABLE_LABEL } from "../cartStock.ts";
@@ -33,8 +34,16 @@ import {
   NO_WAY_TO_GET_ORDER,
   readCartSettings,
 } from "./cartSettings.ts";
-import { cartWindowLines, cartWindowQuestions, cartWindowRefused, focusAnswerBoxIn, type AnswerBox } from "./cartWindow.ts";
-import { buttonTagBefore, drawCart, engineCartWords, engineSource } from "../../testSupport/cartWindowRender.ts";
+import { cartWindowLines, cartWindowProps, cartWindowQuestions, cartWindowRefused, focusAnswerBoxIn, type AnswerBox } from "./cartWindow.ts";
+import {
+  NO_HANDLERS,
+  buttonTagBefore,
+  cartState,
+  drawCart,
+  engineCartWords,
+  engineSource,
+  renderCartWindow,
+} from "../../testSupport/cartWindowRender.ts";
 import type { Cart } from "@/types/Cart";
 
 const ENGINE_ITEM_ACTION = new URL("../../../node_modules/@hillbombcreations/site-renderer/dist/lib/itemAction.js", import.meta.url);
@@ -202,6 +211,66 @@ test("ALLOW and REFUSE (P7, P11): an applied code that takes something off shows
   const refusedCode = await drawCart({ showsPromo: true, codeError: "That code isn't valid." });
   assert.ok(refusedCode.includes(">That code isn't valid.<") && refusedCode.includes('aria-invalid="true"'));
   assert.ok((await drawCart({ showsPromo: true, applyingCode: true })).includes("animate-spin"), "a code being checked");
+});
+
+/* CART-TAX-FLAG (engine 1.105.2): the tax line, from Client's site data to the engine's window */
+
+const siteDataSource = stripComments(fs.readFileSync(new URL("../api/siteData/index.tsx", import.meta.url), "utf8"));
+
+/** The committed `salesTax:` expression in `source`, run with `name` bound to a value (the code itself, not a copy). */
+function committedSalesTax(source: string, name: string, where: string): (value: unknown) => unknown {
+  const line = /\bsalesTax: ([^,\n]+),/.exec(source);
+  assert.ok(line, `${where} passes a salesTax value`);
+  return (value) => vm.runInNewContext(line[1], { [name]: value });
+}
+
+/** getSiteData's read of Client's top-level key. */
+const siteDataSalesTax = () => committedSalesTax(siteDataSource, "raw", "getSiteData");
+/** The dialog's prop, from the site data it holds. */
+const dialogSalesTax = () => committedSalesTax(dialog, "siteData", "the cart dialog");
+
+/** The engine's line, as it draws it (1.105.2's `CartDialog.js`). */
+const TAX_LINE = '<div class="mt-1 text-sm text-black/60" data-cart-tax-line="">Any tax is added at checkout</div>';
+
+test("ALLOW (CART-TAX-FLAG): site data with salesTax true gives the cart salesTax true, and the engine's line shows once under the subtotal", async () => {
+  const fromSite = dialogSalesTax();
+  const salesTax = fromSite({ salesTax: siteDataSalesTax()({ salesTax: true }) });
+  assert.equal(salesTax, true);
+  const props = cartWindowProps(cartState({ salesTax: salesTax === true }), NO_HANDLERS);
+  assert.equal(props.salesTax, true, "the mapper hands it to the engine");
+  assert.equal((await engineCartWords()).CART_TAX_AT_CHECKOUT, "Any tax is added at checkout", "the engine owns the words");
+  const html = await renderCartWindow(props);
+  assert.equal(html.split(TAX_LINE).length - 1, 1, "the line, once");
+  assert.ok(html.indexOf(">Subtotal<") < html.indexOf(TAX_LINE), "under the subtotal");
+});
+
+test('REFUSE (CART-TAX-FLAG): absent, false or the string "true" give the cart salesTax false, and no line is drawn', async () => {
+  const fromSite = dialogSalesTax();
+  const fromRaw = siteDataSalesTax();
+  const cases: ReadonlyArray<[string, Record<string, unknown>]> = [
+    ["absent", {}],
+    ["false", { salesTax: false }],
+    ['the string "true"', { salesTax: "true" }],
+    ["1", { salesTax: 1 }],
+    ["null", { salesTax: null }],
+  ];
+  for (const [name, value] of cases) {
+    assert.equal(fromRaw(value), false, `getSiteData, ${name}`);
+    assert.equal(fromSite(value), false, `the cart dialog, ${name}`);
+  }
+  assert.equal(fromSite(null), false, "no site data");
+  assert.equal(fromSite(undefined), false, "no site data");
+  // A stray `siteDetails.values.salesTax` never wins: the top-level read is set after the values spread.
+  const spreadAt = siteDataSource.indexOf("...originSource,");
+  assert.ok(spreadAt >= 0 && spreadAt < siteDataSource.indexOf("salesTax: raw."), "the top-level read comes after the values spread");
+  const off = await drawCart({ salesTax: false });
+  assert.ok(!off.includes("data-cart-tax-line") && !off.includes("Any tax"), "an untaxed shop: no line");
+  assert.ok(!(await drawCart({ salesTax: true, lines: [] })).includes("data-cart-tax-line"), "an empty cart: no line (the engine's rule)");
+  // Templates draws no tax words of its own: the engine owns them.
+  const mapper = stripComments(fs.readFileSync(new URL("./cartWindow.ts", import.meta.url), "utf8"));
+  for (const [file, text] of [["CartDialog.tsx", dialog], ["cartWindow.ts", mapper]]) {
+    assert.ok(!/tax is added|any tax/i.test(text), `${file} draws no tax words`);
+  }
 });
 
 /* P6, P8 to P16: every other part, each with its state and without it */

@@ -228,6 +228,8 @@ export interface CartWindowState {
   saleEnded: boolean;
   subtotal: number;
   total: number;
+  /** CART-TAX-FLAG: the shop's checkout adds sales tax (`siteData.salesTax === true`); the engine owns the words. */
+  salesTax: boolean;
   totalLeavesOut: string | null;
   shippingLine: string | null;
   belowMinimum: string | null;
@@ -288,6 +290,7 @@ export function cartWindowProps(state: CartWindowState, on: CartWindowHandlers):
     saleEnded: state.saleEnded,
     subtotal: state.subtotal,
     total: state.total,
+    salesTax: state.salesTax,
     totalNote: state.totalLeavesOut,
     deliveryLine: state.deliveryLine,
     shippingLine: state.shippingLine,
