@@ -1,7 +1,7 @@
 /**
  * TPL-F418 (release E, `design-R-F418.md` 6): the live cart's drawing is the engine's one cart window,
  * fed by Templates' mapper (./cartWindow.ts). These specs call the mapper and draw the engine's REAL
- * window (its dist module, engine 1.105.0) with what it returns.
+ * window (its dist module, engine 1.105.1) with what it returns.
  *
  *   ALLOW: each part of design section 1 (P2 to P16), given its state, is drawn; every cart string reads
  *          word for word what Templates drew at 7ff9afb6 (Templates' own constants, and the literals its

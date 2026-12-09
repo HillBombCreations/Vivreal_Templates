@@ -11,10 +11,10 @@ import path from 'node:path';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const ENGINE = '@hillbombcreations/site-renderer';
 
-/** The pinned engine: release E's 1.105.0 (P-E4b), published from the engine's merge 8781d221. */
+/** The pinned engine: release E's 1.105.1 (the cart window's four fixes, ENGINE-1051-CART-FIXES), published from the engine's merge 2b01f99a. */
 const ENGINE_PIN = Object.freeze({
-  version: '1.105.0',
-  integrity: 'sha512-yW5ucWH7GRwlk6l/am3UCS88NKVb35VvP4rrPFst8xGfgVsOzSn2cpfZ0dHcAr7OlyfwpwGaH2meAphohFENrg==',
+  version: '1.105.1',
+  integrity: 'sha512-eGDxwthS6nttUIMFVoRBKmW/wrOzUbUBHGeNrb1nT7ctECvQlfucsnf3z9X+SrsnhEIkocNYBAy6OtFpw6Itbw==',
 });
 
 type Manifest = { dependencies?: Record<string, string> };
@@ -35,7 +35,7 @@ function enginePinMismatches(pkg: Manifest, lock: Lock): string[] {
 
 const readJson = <T,>(file: string): T => JSON.parse(readFileSync(path.join(ROOT, file), 'utf8')) as T;
 
-test('ALLOW: package.json and the lockfile pin the engine exactly at the published 1.105.0', () => {
+test('ALLOW: package.json and the lockfile pin the engine exactly at the published 1.105.1', () => {
   assert.deepEqual(enginePinMismatches(readJson<Manifest>('package.json'), readJson<Lock>('package-lock.json')), []);
 });
 
