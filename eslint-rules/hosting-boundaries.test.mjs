@@ -66,6 +66,30 @@ test('ALLOW the public-path hook and other navigation imports; REFUSE a bare use
   });
 });
 
+test('TPL-FORCED-500 ALLOW the forced 500 module reading its file variable; REFUSE any other reader, dot or bracket, the fixed site module too', () => {
+  ruleTester.run('hosting-boundaries', rule, {
+    valid: [
+      { code: 'const file = process.env.VIVREAL_TEST_FORCE_500_FILE;', filename: at('src/lib/hosting/forced500.ts') },
+      { code: "const file = process.env['VIVREAL_TEST_FORCE_500_FILE'];", filename: at('src/lib/hosting/forced500.ts') },
+      { code: 'const file = env.VIVREAL_TEST_FORCE_500_FILE;', filename: at('src/middleware.ts') },
+    ],
+    invalid: [
+      { code: 'const file = process.env.VIVREAL_TEST_FORCE_500_FILE;', filename: at('src/middleware.ts'), errors: [{ messageId: 'forced500Env' }] },
+      { code: "const file = process.env['VIVREAL_TEST_FORCE_500_FILE'];", filename: at('src/lib/hosting/gate.ts'), errors: [{ messageId: 'forced500Env' }] },
+      { code: 'const file = process.env.VIVREAL_TEST_FORCE_500_FILE;', filename: at('src/lib/hosting/fixedSite.ts'), errors: [{ messageId: 'forced500Env' }] },
+      { code: 'const file = process.env.VIVREAL_TEST_FORCE_500_FILE;', filename: at('src/lib/hosting/forced500Helper.ts'), errors: [{ messageId: 'forced500Env' }] },
+    ],
+  });
+});
+
+test('TPL-FORCED-500 REFUSE through the real config: a new reader of the forced 500 file variable under src/ fails lint; forced500.ts passes', async () => {
+  const eslint = new ESLint({ cwd: ROOT });
+  const [bad] = await eslint.lintText('export const file = process.env.VIVREAL_TEST_FORCE_500_FILE;\n', { filePath: at('src/app/api/newRoute/route.ts') });
+  assert.ok(bad.messages.some((m) => m.ruleId === 'hosting/hosting-boundaries' && /forced500/.test(m.message)), 'the config reports the new reader');
+  const [good] = await eslint.lintText('export const file = process.env.VIVREAL_TEST_FORCE_500_FILE;\n', { filePath: at('src/lib/hosting/forced500.ts') });
+  assert.equal(good.messages.filter((m) => m.ruleId === 'hosting/hosting-boundaries').length, 0);
+});
+
 test('REFUSE through the real config: a new process.env.SITE_ID read under src/ fails lint; the fixed module passes', async () => {
   const eslint = new ESLint({ cwd: ROOT });
   const [bad] = await eslint.lintText('export const id = process.env.SITE_ID;\n', { filePath: at('src/lib/newReader.ts') });

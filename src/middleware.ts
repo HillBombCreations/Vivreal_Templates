@@ -35,10 +35,13 @@ import { SITE_BASE_PATH, sitePath } from '@/lib/sitePath'
 import { withSiteHeaders } from '@/lib/site/siteContextCore'
 import { checkEdgeSecret } from '@/lib/hosting/edgeSecret'
 import { fixedSite } from '@/lib/hosting/fixedSite'
+import { takeForced500 } from '@/lib/hosting/forced500'
 import { createFixedSiteReader } from '@/lib/hosting/fixedVersion'
 import {
   EDGE_HEADER,
   PARKED_HOST_HEADER,
+  SERVED_BY,
+  SERVED_BY_HEADER,
   decideFixedGate,
   decideGate,
   siteRewritePath,
@@ -117,6 +120,9 @@ function forwardedHeaders(request: NextRequest, site: ServedSite | null): Header
 }
 
 export async function middleware(request: NextRequest) {
+  // TPL-FORCED-500: the walk's one armed 500, shared mode only, with the header set every gate refusal
+  // carries. Production never sets the file variable, so this reads nothing there (./lib/hosting/forced500.ts).
+  if (takeForced500()) return finish(new NextResponse(null, { status: 500 }), { [SERVED_BY_HEADER]: SERVED_BY, 'cache-control': 'no-store' })
   // TPL-HELP-404: Next runs this middleware for paths outside the base path too, and hands them over
   // with no base taken off (`nextUrl.basePath` is then ''). A base path build (the help centre) serves
   // only under its base, so such a request passes through untouched and Next answers it 404, as it

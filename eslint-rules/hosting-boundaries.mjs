@@ -14,6 +14,9 @@
  *  - `usePathname` from `next/navigation` outside src/hooks/usePublicPathname.ts: under a rewrite a
  *    render can see `/sr/<site>/<version>`, `/_h/<host>` or `/pk/<host>`, so a component reads the
  *    visitor's path through that hook, which takes them off (design 6.3, review B9).
+ *  - `process.env.VIVREAL_TEST_FORCE_500_FILE` (dot or bracket) outside src/lib/hosting/forced500.ts:
+ *    the walk's one armed 500 (TPL-FORCED-500) is taken in one place, shared mode only, and production
+ *    never sets the variable; a second reader could answer 500 without that module's one-shot.
  *
  * Every report names the check, so a reader of the lint output knows which boundary it guards.
  */
@@ -27,6 +30,8 @@ const SITE_ENV_NAMES = new Set([
   'SITE_LIFECYCLE',
 ]);
 const FIXED_SITE_MODULE = /[\\/]src[\\/]lib[\\/]hosting[\\/]fixedSite\.ts$/;
+const FORCE_500_ENV_NAME = 'VIVREAL_TEST_FORCE_500_FILE';
+const FORCED_500_MODULE = /[\\/]src[\\/]lib[\\/]hosting[\\/]forced500\.ts$/;
 const PATHNAME_HOOK = /[\\/]src[\\/]hooks[\\/]usePublicPathname\.ts$/;
 const APP_ROUTE = /[\\/]src[\\/]app[\\/]/;
 const PAGE_CACHE_ALLOWED = /[\\/]src[\\/]app[\\/](sr|pk)[\\/]/;
@@ -59,11 +64,14 @@ export default {
         "usePathname from next/navigation: a render under a rewrite sees the internal path; read the visitor's path with usePublicPathname (src/hooks/usePublicPathname.ts).",
       pathCache:
         "{{what}} outside /sr/ and /pk/: Next would cache this route by path alone and serve one site's answer to every other site; root routes stay dynamic.",
+      forced500Env:
+        'process.env.VIVREAL_TEST_FORCE_500_FILE: the walk\'s one armed 500 is taken only by src/lib/hosting/forced500.ts (takeForced500, shared mode, one-shot); production never sets it.',
     },
   },
   create(context) {
     const filename = context.filename ?? context.getFilename();
     const fixedSiteModule = FIXED_SITE_MODULE.test(filename);
+    const forced500Module = FORCED_500_MODULE.test(filename);
     const rootRoute = APP_ROUTE.test(filename) && !PAGE_CACHE_ALLOWED.test(filename);
     const pathnameHook = PATHNAME_HOOK.test(filename);
     return {
@@ -84,8 +92,10 @@ export default {
         }
       },
       MemberExpression(node) {
-        if (fixedSiteModule || !isProcessEnv(node.object)) return;
+        if (!isProcessEnv(node.object)) return;
         const name = propertyName(node);
+        if (name === FORCE_500_ENV_NAME && !forced500Module) context.report({ node, messageId: 'forced500Env' });
+        if (fixedSiteModule) return;
         if (name && SITE_ENV_NAMES.has(name)) context.report({ node, messageId: 'siteEnv', data: { name } });
       },
     };
