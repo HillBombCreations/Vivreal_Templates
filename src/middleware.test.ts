@@ -380,6 +380,19 @@ test('TPL-F794 REFUSE: the same page with no query keeps its ISR path', async ()
   assert.match(target.pathname, /^\/sr\/[0-9a-f]{24}\/\d+\/search$/);
 });
 
+test('TPL-HELP-404 ALLOW (no base path, the marketing build): the home rewrites to /sr/<site>/<v>, unchanged', async () => {
+  const response = await run('/');
+  assert.equal(response.kind, 'rewrite');
+  const target = new URL(response.headers.get('x-middleware-rewrite') ?? '', 'https://x.invalid');
+  assert.match(target.pathname, /^\/sr\/[0-9a-f]{24}\/\d+$/);
+});
+
+test('TPL-HELP-404 REFUSE (no base path, the marketing build): the trailing slash 308 names the bare path, no base added', async () => {
+  const response = await run('/about/');
+  assert.equal(response.status, 308);
+  assert.equal(new URL(response.headers.get('location') ?? '', 'https://x.invalid').pathname, '/about');
+});
+
 // Release E, F927: an address that cannot be decoded (a scanner's `/%c0`) answered 500 from the page
 // layer, which counted as a server error. It is never a page: the data-free 404, before any read.
 for (const garbled of ['/%c0', '/%C0', '/shop/%E0%A4%A', '/%ff%fe/x', '/about%']) {

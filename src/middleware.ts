@@ -31,7 +31,7 @@ import { VIEWER_HEADER } from '@/lib/hosting/viewerToken'
 import { readSiteVersion, siteVersionPath } from '@/lib/cacheInvalidation'
 import { scriptPolicyHeaders, scriptPolicyMode } from '@/lib/scriptPolicy'
 import { FRAME_ANCESTORS_DIRECTIVE } from '@/lib/securityHeaders'
-import { sitePath } from '@/lib/sitePath'
+import { SITE_BASE_PATH, sitePath } from '@/lib/sitePath'
 import { withSiteHeaders } from '@/lib/site/siteContextCore'
 import { checkEdgeSecret } from '@/lib/hosting/edgeSecret'
 import { fixedSite } from '@/lib/hosting/fixedSite'
@@ -117,6 +117,12 @@ function forwardedHeaders(request: NextRequest, site: ServedSite | null): Header
 }
 
 export async function middleware(request: NextRequest) {
+  // TPL-HELP-404: Next runs this middleware for paths outside the base path too, and hands them over
+  // with no base taken off (`nextUrl.basePath` is then ''). A base path build (the help centre) serves
+  // only under its base, so such a request passes through untouched and Next answers it 404, as it
+  // did before the shared server; without this, the rewrite below would put it under the base and
+  // serve the help pages at the root as well. Every other build has the empty base and skips this.
+  if (SITE_BASE_PATH && request.nextUrl.basePath !== SITE_BASE_PATH) return NextResponse.next()
   const gateRequest = {
     method: request.method,
     pathname: request.nextUrl.pathname,
@@ -138,10 +144,12 @@ export async function middleware(request: NextRequest) {
       return finish(NextResponse.next(), decision.headers)
     case 'answer': {
       // Next's middleware adapter reads a Location as an absolute URL, and answers a same-origin
-      // one relative, so a viewer path (the trailing slash 308) goes out as `/about`.
+      // one relative, so a viewer path (the trailing slash 308) goes out as `/about`. A viewer path
+      // is the path without the base (Next takes `/help` off `nextUrl`), so it goes back under the
+      // base here (TPL-HELP-404); an absolute location (the shared server's 301) is left as written.
       const { location, ...headers } = decision.headers
       const response = finish(new NextResponse(null, { status: decision.status }), headers)
-      if (location) response.headers.set('location', new URL(location, request.url).href)
+      if (location) response.headers.set('location', new URL(sitePath(location), request.url).href)
       return response
     }
     case 'hostless':
@@ -230,8 +238,12 @@ async function serveSite(request: NextRequest, site: ServedSite, viewerPath: str
   const edgeSite: EdgeSite | null = credentials ? { siteId: site.siteId, apiKey: credentials.apiKey, meter: credentials.meter } : null
   const requestHeaders = forwardedHeaders(request, { siteId: site.siteId, version: site.version, host: site.host })
   const rewritePath = siteRewritePath(site, viewerPath, isPublicFile, request.nextUrl.search)
+  // TPL-HELP-404: under a base path (the help centre's `/help`) Next's router matches a rewrite's
+  // target only when it carries the base, and a target without it answers 404 before any route runs.
+  // `viewerPath` comes from `nextUrl`, which Next hands over with the base taken off, so the target
+  // goes back under the base here. The empty base (every other build) leaves it unchanged.
   const fallthrough = () =>
-    NextResponse.rewrite(new URL(`${rewritePath}${request.nextUrl.search}`, request.url), {
+    NextResponse.rewrite(new URL(`${sitePath(rewritePath)}${request.nextUrl.search}`, request.url), {
       request: { headers: requestHeaders },
     })
 
