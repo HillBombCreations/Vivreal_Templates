@@ -170,3 +170,19 @@ test('REFUSE: no site answer means no site id (an unknown host, a parked host, n
   assert.equal(direct.status, 403);
   assert.equal(direct.headers.get(MARKER), null);
 });
+
+// Release E, TPL-VID-6: the shared server serving customers' sites never sets `vr_vid` (it is set in the
+// browser at the Accept press, on Vivreal's own builds only: src/lib/visitorId.ts).
+test('TPL-VID-6 REFUSE: no shared-mode middleware answer carries a Set-Cookie for vr_vid', async () => {
+  let answered = 0;
+  for (const pathname of [`/_h/${HOST_A}/`, `/_h/${HOST_A}/about`, `/_h/${HOST_A}/shop?search=bread`, `/_h/${HOST_A}/robots.txt`, `/_h/${HOST_PARKED}/`, '/_h/nobody.example.test/about']) {
+    for (const cookie of ['', 'vr_consent=accepted', `vr_vid=${'ab'.repeat(16)}; vr_consent=accepted`]) {
+      const response = await run(pathname, { headers: cookie ? { cookie } : {} });
+      answered += 1;
+      assert.doesNotMatch(response.headers.get('set-cookie') ?? '', /vr_vid/i, `${pathname} with ${cookie || 'no cookie'}`);
+    }
+  }
+  assert.equal(answered, 18);
+  // Control: the answers were read for real.
+  assert.equal((await run(`/_h/${HOST_A}/menu`)).headers.get(MARKER), SITE_A);
+});

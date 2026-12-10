@@ -397,3 +397,36 @@ for (const encoded of ['/caf%C3%A9', '/shop/a%20b', '/menu%2Dspecials']) {
     assert.equal(reachesRoute(await run(encoded)), true);
   });
 }
+
+// Release E, TPL-VID-6: `vr_vid` is set in the browser at the Accept press only (src/lib/visitorId.ts).
+// The front door forwards no cookies to the marketing build and caches its pages, so a middleware mint
+// would overwrite on every miss and could hand one cached id to many visitors. The fixed mode the two
+// front-door builds run answers no request with a Set-Cookie for it, whatever the request carries.
+test('TPL-VID-6 REFUSE: no fixed-mode middleware answer carries a Set-Cookie for vr_vid', async () => {
+  serveLifecycle({ lifecycleState: 'live' });
+  let answered = 0;
+  for (const pathname of ['/', '/about', '/about?utm_source=linkedin', '/robots.txt', '/api/contact', '/wp-admin/x']) {
+    for (const cookie of [undefined, 'vr_consent', 'vr_vid', 'vr-preview-token']) {
+      const response = await run(pathname, { cookie });
+      answered += 1;
+      assert.doesNotMatch(response.headers.get('set-cookie') ?? '', /vr_vid/i, `${pathname} with ${cookie ?? 'no cookie'}`);
+    }
+  }
+  // Control: the answers were read for real (a page is rewritten to its route), so the check above can fail.
+  assert.equal(answered, 24);
+  assert.equal(reachesRoute(await run('/about')), true);
+});
+
+test('TPL-VID-6 ALLOW: the middleware and the gate it runs never name the visitor id (it is the browser\'s)', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const files = [
+    new URL('./middleware.ts', import.meta.url),
+    ...readdirSync(new URL('./lib/hosting/', import.meta.url))
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
+      .map((f) => new URL(`./lib/hosting/${f}`, import.meta.url)),
+  ];
+  assert.ok(files.length > 10, 'control: the hosting folder was read');
+  for (const file of files) assert.doesNotMatch(readFileSync(file, 'utf8'), /vr_vid|visitorId|VISITOR_ID/, String(file));
+  // Control: the same search finds it where it does live.
+  assert.match(readFileSync(new URL('./lib/visitorId.ts', import.meta.url), 'utf8'), /vr_vid/);
+});
