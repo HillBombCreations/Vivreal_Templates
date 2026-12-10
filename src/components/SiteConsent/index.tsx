@@ -208,7 +208,9 @@ export default function SiteConsent({
               Accepting also lets Google measure whether a visit that began with one of our ads
               led to a signup, so we can see which ads are worth running. It does not build a
               personalized ad profile of you.
-              Reject, and neither runs. You can change your mind any time under Cookie
+              Accepting also lets us show some visitors a different version of a page and
+              remember which one you saw, so we can keep the one that works better.
+              Reject, and none of this runs. You can change your mind any time under Cookie
               settings at the bottom of the page.
               {bannerPolicySentence(privacyHref, Link)}
             </p>
