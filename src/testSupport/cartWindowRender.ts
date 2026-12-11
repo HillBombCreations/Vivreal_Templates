@@ -23,6 +23,24 @@ import {
 
 const ENGINE_DIST = new URL('../../node_modules/@hillbombcreations/site-renderer/dist/', import.meta.url);
 
+/*
+ * Engine 1.106.0 (CONTRAST-GUARD fix pass 4, engine 4fafe24): the cart's fixed neutrals, made for a white window,
+ * take their ink, line and ground from the site's surface tokens. These are the classes the engine now draws where
+ * 1.105.2 drew `text-black/55` and `text-black/50` (the muted label and the unpicked time), and `border-black/10`
+ * (a day, More and the phone control's line).
+ */
+/** The cart's muted words: 72% of the site's text over its surface. */
+export const CART_MUTED_LABEL = 'text-[color-mix(in_srgb,var(--text-primary,#0b1220)_72%,var(--surface,#fff))]';
+/** The cart's quiet line: 14% of the site's text. */
+export const CART_LINE = 'border-[color-mix(in_srgb,var(--text-primary,#0b1220)_14%,transparent)]';
+/** A text field's line in the cart (the ZIP box, the note, the code box): 62% of the site's text over its surface. */
+export const CART_FIELD_LINE = 'border-[color-mix(in_srgb,var(--text-primary,#0b1220)_62%,var(--surface,#fff))]';
+
+/** `text` as a literal inside a regular expression. */
+export function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 type AnyComponent = ComponentType<Record<string, unknown>>;
 
 async function engineComponent(file: string): Promise<AnyComponent> {

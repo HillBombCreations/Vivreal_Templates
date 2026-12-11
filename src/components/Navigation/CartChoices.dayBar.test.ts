@@ -19,7 +19,7 @@ import fs from "node:fs";
 import { stripComments } from "../../lib/source/stripComments.ts";
 import { cartDayLabel, CHOOSE_DELIVERY_DAY, readCartSettings, readDeliveryQuote } from "../../lib/cart/cartSettings.ts";
 import { cartWindowChoices, type CartChoicesInput } from "../../lib/cart/cartWindow.ts";
-import { choicesInput, classTokens, engineSource, renderCartChoices } from "../../testSupport/cartWindowRender.ts";
+import { CART_LINE, CART_MUTED_LABEL, choicesInput, classTokens, engineSource, escapeRegExp, renderCartChoices } from "../../testSupport/cartWindowRender.ts";
 
 const dialog = stripComments(fs.readFileSync(new URL("./CartDialog.tsx", import.meta.url), "utf8"));
 const windowCode = stripComments(fs.readFileSync(new URL("../../lib/cart/cartWindow.ts", import.meta.url), "utf8"));
@@ -61,8 +61,11 @@ test("REFUSE (T1): the delivery days are the engine's bar, as radios, under thei
 
 test("ALLOW (T1, OQ-13 (a)): the heading is the bar's label above, so it hides only while the phone control says it", async () => {
   const html = await deliveryDays();
-  assert.match(html, new RegExp(`class="mb-1\\.5 text-xs font-semibold text-black/55"[^>]*>${CHOOSE_DELIVERY_DAY}<`), "the label above");
-  assert.match(engineChoices, /labelAbove: \{ text: CART_CHOOSE_DELIVERY_DAY, className: 'mb-1\.5 text-xs font-semibold text-black\/55' \}/);
+  // Engine 1.106.0 (4fafe24): the cart's inks come from the site's surface tokens, so the label's colour class is the
+  // muted mix of the site's text; the rest of the class and the words are as before.
+  const label = `mb-1.5 text-xs font-semibold ${CART_MUTED_LABEL}`;
+  assert.match(html, new RegExp(`class="${escapeRegExp(label)}"[^>]*>${CHOOSE_DELIVERY_DAY}<`), "the label above");
+  assert.match(engineChoices, new RegExp(`labelAbove: \\{ text: CART_CHOOSE_DELIVERY_DAY, className: '${escapeRegExp(label)}' \\}`));
 });
 
 test("REFUSE (T2): the pickup days are the engine's bar, pressed, with a group name", async () => {
@@ -105,12 +108,15 @@ test("ALLOW (the look, M4): the days keep the cart's day button, More is drawn a
     const option = classTokens(tag);
     for (const c of day) assert.ok(option.includes(c), `a day has ${c}`);
   }
-  assert.match(html, /aria-pressed="true"[^>]*style="border-color:var\(--primary,\\?#365b99\)"/, "the chosen day's rule, as before");
-  assert.match(html, /aria-pressed="false"[^>]*style="border-color:rgba\(0,0,0,0\.1\)"/);
+  // Engine 1.106.0 (4fafe24): the chosen day's rule is the brand line made readable where it fails
+  // (`--outline-readable`, else the brand colour), the others a 10% mix of the site's text; the cart's
+  // fixed black line and white ground take the site's text and surface.
+  assert.match(html, /aria-pressed="true"[^>]*style="border-color:var\(--outline-readable, var\(--primary,\\?#365b99\)\)"/, "the chosen day's rule, the brand line");
+  assert.match(html, /aria-pressed="false"[^>]*style="border-color:color-mix\(in srgb, var\(--text-primary\) 10%, transparent\)"/);
   const more = classTokens(/<button[^>]*data-cb-more=""[^>]*>/.exec(html)?.[0] ?? "");
-  for (const c of [...day, "border-black/10", "items-center", "gap-1"]) assert.ok(more.includes(c), `More has ${c}`);
+  for (const c of [...day, CART_LINE, "items-center", "gap-1"]) assert.ok(more.includes(c), `More has ${c}`);
   const control = classTokens(/<button[^>]*data-cb-control=""[^>]*>/.exec(html)?.[0] ?? "");
-  for (const c of ["cursor-pointer", "rounded-xl", "border", "border-black/10", "bg-white!", "px-3!", "text-sm", "disabled:opacity-60"]) {
+  for (const c of ["cursor-pointer", "rounded-xl", "border", CART_LINE, "bg-[var(--surface,#fff)]!", "px-3!", "text-sm", "disabled:opacity-60"]) {
     assert.ok(control.includes(c), `the phone control has ${c}`);
   }
 });
