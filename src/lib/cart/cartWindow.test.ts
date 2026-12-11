@@ -36,12 +36,14 @@ import {
 } from "./cartSettings.ts";
 import { cartWindowLines, cartWindowProps, cartWindowQuestions, cartWindowRefused, focusAnswerBoxIn, type AnswerBox } from "./cartWindow.ts";
 import {
+  CART_MUTED_LABEL,
   NO_HANDLERS,
   buttonTagBefore,
   cartState,
   drawCart,
   engineCartWords,
   engineSource,
+  escapeRegExp,
   renderCartWindow,
 } from "../../testSupport/cartWindowRender.ts";
 import type { Cart } from "@/types/Cart";
@@ -145,9 +147,12 @@ test("ALLOW and REFUSE (P4): the quoted price, the struck old price, the sale's 
   const onSale = cartWindowLines(items, quote, cart, null);
   assert.deepEqual(onSale[0], { id: "loaf", name: "Sourdough loaf", priceEach: 7, quantity: 2, priceWas: 9, saleName: "Winter sale", atCap: true, shippingNote: null });
   const html = await drawCart({ lines: onSale });
-  // The struck price's colour class is the engine's (1.106.0 takes the cart's inks from the site's surface tokens,
-  // engine 4fafe24); the words and their order are pinned.
-  assert.match(html, /<span class="sr-only">Was <\/span><s class="[^"]+">\$9\.00<\/s> <span class="sr-only">Now <\/span>\$7\.00/);
+  // The struck price is the cart's muted ink (engine 1.106.0 takes the cart's inks from the site's surface tokens,
+  // 4fafe24; 1.105.2 drew `text-black/40`); its words and their order are pinned with it.
+  assert.match(
+    html,
+    new RegExp(`<span class="sr-only">Was </span><s class="${escapeRegExp(CART_MUTED_LABEL)}">\\$9\\.00</s> <span class="sr-only">Now </span>\\$7\\.00`),
+  );
   assert.ok(html.includes(">Winter sale<"));
   assert.match(buttonTagBefore(html, 'aria-label="Increase quantity"'), /\bdisabled=""/, "Increase is off at the cap");
   const listed = cartWindowLines(items, null, { loaf: { ...cart.loaf, stock: 9 } } as unknown as Cart, "No shipping");
