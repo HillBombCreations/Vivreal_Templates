@@ -1,7 +1,7 @@
 /**
  * TPL-F418 (release E, `design-R-F418.md` 6): the live cart's drawing is the engine's one cart window,
  * fed by Templates' mapper (./cartWindow.ts). These specs call the mapper and draw the engine's REAL
- * window (its dist module, engine 1.105.2) with what it returns.
+ * window (its dist module, the pinned engine) with what it returns.
  *
  *   ALLOW: each part of design section 1 (P2 to P16), given its state, is drawn; every cart string reads
  *          word for word what Templates drew at 7ff9afb6 (Templates' own constants, and the literals its
@@ -145,7 +145,9 @@ test("ALLOW and REFUSE (P4): the quoted price, the struck old price, the sale's 
   const onSale = cartWindowLines(items, quote, cart, null);
   assert.deepEqual(onSale[0], { id: "loaf", name: "Sourdough loaf", priceEach: 7, quantity: 2, priceWas: 9, saleName: "Winter sale", atCap: true, shippingNote: null });
   const html = await drawCart({ lines: onSale });
-  assert.match(html, /<span class="sr-only">Was <\/span><s class="text-black\/40">\$9\.00<\/s> <span class="sr-only">Now <\/span>\$7\.00/);
+  // The struck price's colour class is the engine's (1.106.0 takes the cart's inks from the site's surface tokens,
+  // engine 4fafe24); the words and their order are pinned.
+  assert.match(html, /<span class="sr-only">Was <\/span><s class="[^"]+">\$9\.00<\/s> <span class="sr-only">Now <\/span>\$7\.00/);
   assert.ok(html.includes(">Winter sale<"));
   assert.match(buttonTagBefore(html, 'aria-label="Increase quantity"'), /\bdisabled=""/, "Increase is off at the cap");
   const listed = cartWindowLines(items, null, { loaf: { ...cart.loaf, stock: 9 } } as unknown as Cart, "No shipping");
@@ -229,8 +231,8 @@ const siteDataSalesTax = () => committedSalesTax(siteDataSource, "raw", "getSite
 /** The dialog's prop, from the site data it holds. */
 const dialogSalesTax = () => committedSalesTax(dialog, "siteData", "the cart dialog");
 
-/** The engine's line, as it draws it (1.105.2's `CartDialog.js`). */
-const TAX_LINE = '<div class="mt-1 text-sm text-black/60" data-cart-tax-line="">Any tax is added at checkout</div>';
+/** The engine's line, as it draws it (1.106.0's `CartDialog.js`: its ink from the site's surface tokens, engine 4fafe24). */
+const TAX_LINE = '<div class="mt-1 text-sm text-[color-mix(in_srgb,var(--text-primary,#0b1220)_80%,var(--surface,#fff))]" data-cart-tax-line="">Any tax is added at checkout</div>';
 
 test("ALLOW (CART-TAX-FLAG): site data with salesTax true gives the cart salesTax true, and the engine's line shows once under the subtotal", async () => {
   const fromSite = dialogSalesTax();

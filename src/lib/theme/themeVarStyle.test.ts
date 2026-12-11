@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 // renderer's builder, which is the one the layout and Providers stamp.
 import { themeTokenStyle, resolveMonoFamily } from '@hillbombcreations/site-renderer/theme';
 import { themeVarStyle } from './themeVarStyle.ts';
+// Engine 1.106.0 (CONTRAST-GUARD): the root properties the builder newly derives, from the engine's own helpers.
+import { contrastGuardTokens } from '../../testSupport/contrastGuardTokens.ts';
 
 const SITE = { primary: '#1f3a5f', surface: '#ffffff', 'text-primary': '#111111', name: 'Cobalt', favicon: 'data:x' };
 
@@ -30,8 +32,17 @@ test('REFUSE (W25-6ca): a site without them emits none, byte-identical to the ou
   // BRAND-FALLBACK (renderer 1.103.3, design/brand-fallback/design.md): SITE stores no border, so it
   // now gains the engine's derived --border (its main colour at 25%; themeParity.test.ts group (v)
   // pins the rule); every other property is the old literal, value for value.
+  // Engine 1.106.0 (CONTRAST-GUARD): the properties the builder newly derives are each the engine helpers' own value
+  // (themeParity.test.ts group (vi) pins the rule); they are set aside, and the rest is still the old literal.
   const before = { '--primary': '#1f3a5f', '--surface': '#ffffff', '--text-primary': '#111111', '--accent-readable': '#1f3a5f', '--text-secondary': 'color-mix(in oklab, #111111 55%, #ffffff)' };
-  const { '--border': border, ...rest } = themeTokenStyle(SITE) as Record<string, string>;
+  const { '--border': border, ...built } = themeTokenStyle(SITE) as Record<string, string>;
+  const additions = contrastGuardTokens(SITE);
+  assert.ok(Object.keys(additions).length >= 8, 'the 1.106.0 helpers gave nothing; this check proves nothing');
+  const rest: Record<string, string> = {};
+  for (const [property, value] of Object.entries(built)) {
+    if (property in additions) assert.equal(value, additions[property], property);
+    else rest[property] = value;
+  }
   assert.deepEqual(rest, before);
   assert.equal(border, 'rgba(31, 58, 95, 0.25)');
   assert.doesNotMatch(JSON.stringify(themeTokenStyle(SITE)), /contact-button/);
