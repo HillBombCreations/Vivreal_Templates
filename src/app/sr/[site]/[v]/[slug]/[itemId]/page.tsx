@@ -2,7 +2,7 @@ import { notFound, permanentRedirect } from "next/navigation";
 import Navbar from "@/components/Navigation/Navbar";
 import Footer from "@/components/Footer";
 import { CTASectionTemplate } from "@/components/RendererExports";
-import { DetailPageTemplate, resolveDetailSections, resolveProductPageShell, withoutSeedCopyItems } from "@hillbombcreations/site-renderer";
+import { DetailPageTemplate, hasLookProductPage, resolveDetailSections, withoutSeedCopyItems } from "@hillbombcreations/site-renderer";
 import { lookSiblingItems } from "@/lib/detail/lookSiblingItems";
 import type { ContentItem, SiteData as RendererSiteData } from "@hillbombcreations/site-renderer";
 import { getSiteData, getPageCollectionId } from "@/lib/api/siteData";
@@ -944,8 +944,11 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
             // own fields and its sibling items (a venue's seasons). The look itself
             // rides `storefrontConfig.shell`. F916: the siblings cross to the browser
             // only when a look draws the page; a standard product page reads none.
+            // D-W2-15: asked with the engine's server-safe `hasLookProductPage`;
+            // `resolveProductPageShell` is a client module's export, and calling
+            // it here, on the server, threw and answered 500.
             productSource={effectiveItem.raw as Record<string, unknown> | undefined}
-            collectionItems={lookSiblingItems(resolveProductPageShell(storefrontConfig?.shell) !== null, unscopedItems)}
+            collectionItems={lookSiblingItems(hasLookProductPage(storefrontConfig?.shell), unscopedItems)}
             // F771 A3: the related row, from the list as this page scopes it.
             relatedItems={relatedRowFor(scopedDetailPage as DetailPageConfig | undefined, () => scopedItems, effectiveItem, slug, (entry) => itemSegment(entry, itemKeyField), withoutSeedCopyItems) as unknown as ContentItem[] | undefined}
             // V7 F-D1: the product's own outbound link (a tile's Order link) and
