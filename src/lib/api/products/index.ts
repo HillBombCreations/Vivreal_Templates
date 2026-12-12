@@ -15,27 +15,28 @@ import { transformProduct } from "./transformProduct.ts";
 import { buildProductsQuery, PRODUCTS_FETCH_LIMIT } from "./productsQuery.ts";
 import { filterKey } from "./filterKey.ts";
 import { readAllPages } from "../readAllPages";
+import { currentSiteId } from "../../site/currentSite";
 import type { Product, Filter } from "@/types/Products";
 
-const SITE_ID = process.env.SITE_ID || "";
 
 /**
  * Cache tags for a product read. Products come from an integration object
  * (`integrationObjects?type=<type>`), so the read carries `integration:<type>`
  * (a sync/edit of that integration invalidates exactly it) plus `site:<id>` so a
- * site-wide invalidation clears it too. Tags map 1:1 to /api/revalidate decoding.
+ * site-wide invalidation clears it too. (Release E: the revalidate webhook is gone;
+ * a save bumps the site version, which every content read carries as `v=`.)
  */
-function productTags(type: string): string[] {
+function productTags(siteId: string, type: string): string[] {
   const tags: string[] = [];
-  if (SITE_ID) tags.push(`site:${SITE_ID}`);
+  if (siteId) tags.push(`site:${siteId}`);
   if (type) tags.push(`integration:${type}`);
   return tags;
 }
 
 /** Cache tags for a filter read (a collection's objects). */
-function filterTags(collectionId: string): string[] {
+function filterTags(siteId: string, collectionId: string): string[] {
   const tags: string[] = [];
-  if (SITE_ID) tags.push(`site:${SITE_ID}`);
+  if (siteId) tags.push(`site:${siteId}`);
   if (collectionId) tags.push(`collection:${collectionId}`);
   return tags;
 }
@@ -100,6 +101,8 @@ export async function getProductsRead(
   // CACHE MISS -- which is the correct and sufficient scope: a repeat/
   // cached bot hit was never going to be captured a second time anyway.
   const botVerdict = await readBotVerdict();
+  // T1: the current site, from the one site context.
+  const siteId = await currentSiteId();
   const { value: raw, degraded, fromFloor } = await readOrDegrade<PaginatedResponse>(
     () => ({ items: [], totalCount: 0 }),
     (fallback) =>
@@ -108,7 +111,7 @@ export async function getProductsRead(
         fallback,
         SITE_CACHE_TTL_SECONDS,
         { headers: { [BOT_VERDICT_HEADER]: botVerdict } },
-        productTags(type),
+        productTags(siteId, type),
         // Owner decision 2 (site-first-read-fallback): products and prices
         // never come from the build-time floor. A failed product read keeps
         // today's "could not load" notice.
@@ -211,12 +214,14 @@ export async function getProductById(productId: string, integrationType?: string
 
 export async function getFilters(collectionId: string): Promise<Filter[]> {
   if (!collectionId) return [];
+  // T1: the current site, from the one site context.
+  const siteId = await currentSiteId();
   const raw = await clientFetchCached<PaginatedResponse>(
     `/tenant/collectionObjects?collectionId=${collectionId}`,
     { items: [], totalCount: 0 },
     SITE_CACHE_TTL_SECONDS,
     undefined,
-    filterTags(collectionId),
+    filterTags(siteId, collectionId),
     // The storefront's filter chips. Opted out of the floor with the products
     // they filter (a storefront page is never floored for prices).
     { floor: false }

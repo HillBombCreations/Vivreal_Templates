@@ -1,8 +1,11 @@
+import { siteUpstreamHeaders } from "@/lib/hosting/siteUpstream";
 import { NextRequest, NextResponse } from "next/server";
+import { currentSiteAndKey } from "@/lib/site/currentSite";
 import { redactSecrets } from "@/lib/log/redact";
 import { upstreamErrorForVisitor } from "@/lib/upstreamErrorText";
 
-export const runtime = "edge";
+// Release E (hosting design 6.3): Node, so this route reads the one site resolver's keys (an edge route cannot).
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
@@ -62,7 +65,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid cart line item format" }, { status: 400 });
   }
 
-  const apiKey = process.env.API_KEY;
+  // T1: the key of this request's site (the one site context).
+  const { apiKey } = await currentSiteAndKey();
   const clientApiUrl =
     process.env.NEXT_PUBLIC_CLIENT_API ?? "https://client.vivreal.io";
 
@@ -74,6 +78,7 @@ export async function POST(request: NextRequest) {
       headers: {
         "Content-Type": "application/json",
         Authorization: apiKey ?? "",
+        ...(await siteUpstreamHeaders(request)),
       },
       body: JSON.stringify({
         // Normalize client-side to match the upstream validator (uppercase, trimmed).

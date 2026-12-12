@@ -1,63 +1,21 @@
 /**
- * The build-time render-mode gate for the ISR migration (Phase 3).
+ * The page cache's one cadence and the degraded-render cache bail.
  *
- * WHY THIS EXISTS
- * ---------------
- * Pushing `Vivreal_Templates` main auto-syncs to every customer site branch, so
- * a rendering change reaches all 16 live sites on their next deploy. There is
- * no way to pilot one site by code alone. `SITE_RENDER_MODE` is the only thing
- * that keeps the ISR flip inert: unset (the fleet default) reproduces today's
- * `force-dynamic` rendering, and the pilot site opts in with one Amplify branch
- * env var. Reverting a site is unsetting it again.
+ * Release E (hosting design 6.3): the site pages live under `/sr/[site]/[v]`
+ * and are ISR by their route literal on every site, so the per-app
+ * `SITE_RENDER_MODE` switch and its `connection()` gate are gone. Root routes
+ * render per request by having no `revalidate` at all
+ * (`src/app/rootRoutesDynamic.test.ts`), and the hosting-boundaries lint
+ * refuses `revalidate` or `force-static` outside `/sr/` and `/pk/`.
  *
- * WHY THE GATE IS NOT `export const dynamic = <computed>`
- * ------------------------------------------------------
- * The plan assumed the gate could be expressed as route segment config derived
- * from this env var. It cannot. Next 16.3.3 parses `dynamic` / `revalidate`
- * out of the route file's SOURCE, and rejects anything that is not a literal
- * with a hard build failure on BOTH bundlers. Measured, not assumed:
- *
- *   Turbopack (`next build --turbopack`, the fleet's build command)
- *     "Next.js can't recognize the exported `dynamic` field in route.
- *      It needs to be a static string."   -> exit 1
- *   webpack (`next build --webpack`)
- *     "Unsupported node type \"ConditionalExpression\" at \"dynamic\"."
- *     "Invalid segment configuration export detected."   -> exit 1
- *
- * All three shapes fail identically: an imported const, an inline
- * `process.env.SITE_RENDER_MODE === 'isr' ? ... : ...`, and the same ternary on
- * a `NEXT_PUBLIC_`-prefixed name. The failures are recorded in
- * `docs/projects/isr-migration/phase-3-result.md`.
- *
- * So the route config is a LITERAL in every route file (`revalidate = 300`, no
- * `dynamic` export, i.e. `'auto'`), and the gate moved one layer in, to the
- * render itself: `enforceDynamicUnlessIsr()` below calls Next's documented
- * `connection()` when the env is unset, which opts that render out of
- * prerendering exactly the way `force-dynamic` does. Off state, measured: the
- * build route table is identical to the pre-change build, and no gated route
- * makes a single VR_Client_API call during the build.
- *
- * WHY `'auto'` AND NOT `'force-static'`
- * -------------------------------------
- * Under `'auto'` a page that reaches a request API falls back to dynamic
- * rendering for that page, per site, with no build failure. That is the whole
- * answer to "a product block can appear on any site's home page": Next decides
- * per site, from the site's own content, at build time. `'force-static'` would
- * instead make `headers()` return empty values and silently serve a wrong
- * render; `'error'` would fail the build for exactly the sites whose content
- * happens to reach one. Neither is survivable on a fleet whose page content
- * differs per customer.
+ * This module imports nothing from Next, so `node --test` executes the bail
+ * against Next's REAL `connection` inside its REAL work stores
+ * (`renderMode.test.ts`); `renderGate.ts` binds it to `next/server`.
  */
 
-/** The env var name. Server only: must NEVER be prefixed `NEXT_PUBLIC_`. */
-export const SITE_RENDER_MODE_ENV = 'SITE_RENDER_MODE';
-
-/** The one value that turns ISR on. Anything else, including unset, is off. */
-export const ISR_RENDER_MODE = 'isr';
-
 /**
- * Page cache TTL in seconds when ISR is on. Must equal the `revalidate`
- * literal exported by every gated route file; `renderMode.test.ts` pins that.
+ * Page cache TTL in seconds. Must equal the `revalidate` literal exported by
+ * every `/sr/` page file; `renderMode.test.ts` pins that.
  *
  * CORRECTED (P0C, 2026-09-28). This comment used to say `300` was a ceiling
  * because "VR_Client_API signs media URLs with
@@ -78,58 +36,6 @@ export const ISR_RENDER_MODE = 'isr';
  * media-TTL relationship that used to be miscalculated and is now removed.
  */
 export const ISR_REVALIDATE_SECONDS = 300;
-
-type EnvLike = Record<string, string | undefined>;
-
-/**
- * True only for the exact opt-in value, case and whitespace insensitive.
- *
- * Fail closed on anything else. An operator who typos the value gets today's
- * behaviour, which is the safe side of that mistake; the failure mode of
- * "any non-empty value means on" is a fleet-wide flip from a stray
- * `SITE_RENDER_MODE=false`.
- */
-export function isIsrRenderMode(env: EnvLike): boolean {
-  return (env[SITE_RENDER_MODE_ENV] ?? '').trim().toLowerCase() === ISR_RENDER_MODE;
-}
-
-/**
- * Whether a gated route should opt this render out of prerendering.
- *
- * Split from the `connection()` call so the decision is testable by plain
- * `node --test`, which cannot load a module that imports `next/server`.
- */
-export function shouldOptOutOfPrerender(env: EnvLike): boolean {
-  return !isIsrRenderMode(env);
-}
-
-/**
- * The gate itself. `connection` is injected rather than imported so this module
- * stays free of `next/server` and can therefore be executed by
- * `node --experimental-strip-types --test`, which cannot resolve Next's bare
- * specifiers. Same shape, and the same reason, as
- * `resolvePreviewToken(draftMode, cookies)` in `previewToken.ts`.
- *
- * Gate off (`SITE_RENDER_MODE` unset, the fleet default): `connection()` marks
- * the render as needing a real request, which aborts static generation for that
- * route and makes it server rendered per request. That is the same outcome
- * `export const dynamic = 'force-dynamic'` produced, reached by the mechanism
- * Next documents for exactly this purpose
- * (`node_modules/next/dist/docs/01-app/03-api-reference/04-functions/connection.md`,
- * stable since 15.0.0, and the successor to `unstable_noStore`).
- *
- * Gate on: returns immediately and the route prerenders, subject to whatever
- * else the page's own content reaches. A page that goes on to read `headers()`
- * (the product path) or `searchParams` (products, schedule) still bails to
- * dynamic on its own, per site, which is the point.
- */
-export async function optOutOfPrerenderUnlessIsr(
-  connection: () => Promise<void>,
-  env: EnvLike = process.env,
-): Promise<void> {
-  if (!shouldOptOutOfPrerender(env)) return;
-  await connection();
-}
 
 /**
  * Make the CURRENT render uncacheable, because the data behind it is
@@ -181,19 +87,10 @@ export async function optOutOfPrerenderUnlessIsr(
  *     `s-maxage=300`. Residual: CloudFront's default error-caching minimum TTL
  *     means the 500 can sit at a POP for ~10s. Against 9m46s, that is the trade.
  *
- *     CONFIRMED REACHABLE BY A REVALIDATE PURGE, NOT ONLY AN OUTAGE
- *     (idle-dead-socket-research-2026-10-04.md, open question 6). The
- *     `/api/revalidate` webhook's `HARD_INVALIDATION` (`./cacheInvalidation.ts`)
- *     is `{ expire: 0 }`, which `areTagsExpired()` treats as DROPPED, not
- *     merely stale (`cacheInvalidation.test.ts` proves this against Next's own
- *     manifest). A tag drop removes the "previous good entry" for every page
- *     that read it, same as an outage does — so a content-edit webhook landing
- *     immediately before this page's next regeneration, combined with THAT
- *     regeneration's data fetch failing, reaches this exact branch with no
- *     outage involved. Not fixed here: it is a property of `HARD_INVALIDATION`
- *     itself, a separate, already-reviewed tradeoff (a customer must never see
- *     stale bytes even once after their own edit) that predates and is out of
- *     scope for the idle-socket fix.
+ *     Since release E there is no tag purge to reach this by (`/api/revalidate`
+ *     is removed, G1-12): a content edit moves the site to a new version path
+ *     (`/sr/[site]/[v]`), which starts with no entry, so a failed first render
+ *     of a new version, with no shell in the floor store, is this same case.
  *
  *     CORRECTED 2026-10-21. This used to say the idle-socket fix's awake-time
  *     backoff (`./api/fetchWithReconnect.ts`) removed "the single most common
@@ -219,13 +116,10 @@ export async function optOutOfPrerenderUnlessIsr(
  * so a fleet build that runs during an outage no longer bakes the placeholder
  * into a static asset. Measured.
  *
- * NOT gated on `SITE_RENDER_MODE`. On a site that has not opted into ISR every
- * affected route is already dynamic, so this call lands in a `request` work unit
- * store where `connection()` resolves without doing anything: inert, by the same
- * mechanism that makes the gate above inert. Measured, gate off, upstream down:
- * the placeholder still serves 200 with `private, no-cache, no-store`, exactly
- * as before this change. Gating it on the env would add a dependency that buys
- * nothing and could be got wrong.
+ * On a route that already renders per request (the root routes) this call
+ * lands in a `request` work unit store where `connection()` resolves without
+ * doing anything: inert. Measured, upstream down: the placeholder serves 200
+ * with `private, no-cache, no-store`.
  *
  * WHY THE THROW IS SWALLOWED, AND WHY THAT IS NOT A SILENT CATCH
  * -------------------------------------------------------------
@@ -244,11 +138,11 @@ export async function optOutOfPrerenderUnlessIsr(
  *  2. `connection()` is illegal in some work unit stores and throws a plain
  *     `Error` there rather than a `DynamicServerError` — inside
  *     `generateStaticParams` (E1125), inside `unstable_cache` (E840), inside
- *     `"use cache"` (E841/E837). `src/app/[slug]/page.tsx`'s
- *     `generateStaticParams()` calls `getSiteData()`, so a fleet build running
- *     during an upstream outage WOULD hit the `generate-static-params` case. A
- *     propagating implementation would hard-fail `next build` for all 16 sites
- *     in exactly the conditions this fix exists to survive. There is nothing to
+ *     `"use cache"` (E841/E837). The site pages keep no build-time page list
+ *     since release E, but a `getSiteData()` reached from any of those stores
+ *     during an upstream outage would hit that case, and a propagating
+ *     implementation would fail the render or the build in exactly the
+ *     conditions this fix exists to survive. There is nothing to
  *     opt out of in those stores anyway: none of them produces a page response.
  *
  * The one store type where an unresolved promise is correct rather than wrong is

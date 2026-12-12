@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
+import { createRequire, register } from 'node:module';
 import { cspAdmits, parsePolicy, type CspRequestKind } from './__testing__/cspMatch.ts';
 
 /**
@@ -15,7 +15,17 @@ import { cspAdmits, parsePolicy, type CspRequestKind } from './__testing__/cspMa
  * get SEC-W2, still report-only; every other site keeps SW-A21 byte for byte.
  * Both are read the same way, with `SITE_ID` set as each site's build sets it,
  * never by calling the policy function directly.
+ *
+ * Release E (hosting design 6.3): the policy is per site, so the REAL middleware
+ * sets it on every site answer (src/middleware.ts, scriptPolicyFor) over the
+ * config's frame rule, and the config keeps the build check. A site's header
+ * list is read as a browser gets it: the shipped config's every-route rule with
+ * the middleware's answer headers set over it, the middleware run in the fixed
+ * mode a front-door build uses (its site and setting from the build values).
  */
+// Registered before the dynamic import below (src/testSupport/middlewareLoader.mjs).
+register(new URL('../testSupport/middlewareLoader.mjs', import.meta.url).href);
+const { middleware } = await import('../middleware.ts');
 
 const PLANTED_DSN = 'https://0123456789abcdef0123456789abcdef@o4500000000000001.ingest.us.sentry.io/4500000000000002';
 const SW_A21_VALUE =
@@ -49,20 +59,55 @@ function setEnv(key: BuildEnvKey, value: string | undefined): void {
  * header ask for `report-only` when they name no setting; a call that names
  * `VIVREAL_SCRIPT_POLICY: undefined` explicitly reads the unset (blocking) path.
  */
+/** A customer site, invented, built so no literal id sits in the source. */
+const CUSTOMER_SITE_ID = 'a1'.repeat(12);
+/** The answer headers the middleware sets over the config's, in the config's own spelling. */
+const POLICY_KEYS: Readonly<Record<string, string>> = { 'content-security-policy': 'Content-Security-Policy', 'content-security-policy-report-only': HEADER };
+let configBuilds = 0;
+
 async function shippedHeadersWith(dsn: string | undefined, env: BuildEnv = {}): Promise<HeaderRule[]> {
-  const prior = BUILD_ENV_KEYS.map((key) => [key, process.env[key]] as const); // a fixed pair per key, restored below
+  const prior = [...BUILD_ENV_KEYS, 'VIVREAL_SITE_MODE', 'API_KEY', 'VIVREAL_SCRIPT_POLICY_BUILD'].map((key) => [key, process.env[key]] as const); // a fixed pair per key, restored below
+  const priorFetch = globalThis.fetch;
   setEnv('NEXT_PUBLIC_SENTRY_DSN', dsn);
   for (const key of BUILD_ENV_KEYS) if (key !== 'NEXT_PUBLIC_SENTRY_DSN') setEnv(key, env[key]);
   if (!Object.hasOwn(env, 'VIVREAL_SCRIPT_POLICY')) setEnv('VIVREAL_SCRIPT_POLICY', 'report-only');
+  // The fixed mode's build values: next.config inlines VIVREAL_SCRIPT_POLICY as VIVREAL_SCRIPT_POLICY_BUILD.
+  process.env.VIVREAL_SITE_MODE = 'fixed';
+  process.env.SITE_ID = env.SITE_ID ?? CUSTOMER_SITE_ID;
+  process.env.API_KEY = 'test-api-key';
+  const setting = process.env.VIVREAL_SCRIPT_POLICY;
+  if (setting === undefined) delete process.env.VIVREAL_SCRIPT_POLICY_BUILD;
+  else process.env.VIVREAL_SCRIPT_POLICY_BUILD = setting;
+  // No upstream: the version read and the edge map fail, and a page is still answered.
+  globalThis.fetch = (async () => new Response('{}', { status: 404 })) as typeof fetch; // the shape the reads use
   try {
-    // The config's shape is checked below rather than trusted.
-    const shipped: { default: { headers?: () => unknown } } = await import('../../next.config.ts');
+    // Evaluated per call (a fresh query), so the config's build check sees this call's values.
+    configBuilds += 1;
+    const shipped: { default: { headers?: () => unknown } } = await import(`../../next.config.ts?build=${configBuilds}`);
     assert.equal(typeof shipped.default.headers, 'function', 'the shipped config declares headers()');
-    const rules = await shipped.default.headers!(); // checked to be a function on the line above
+    const rules = (await shipped.default.headers!()) as HeaderRule[]; // checked to be a function on the line above
     assert.ok(Array.isArray(rules), 'headers() answers a list');
-    return rules as HeaderRule[]; // a list, checked above; each rule is read field by field below
+    const url = new URL('/', 'https://site.example.com');
+    // Duck-typed to the members middleware.ts reads; a real NextRequest cannot be built outside Next.
+    const request = { method: 'GET', url: url.href, nextUrl: url, headers: new Headers({ 'user-agent': 'Mozilla/5.0' }), cookies: { has: () => false } };
+    const answer = (await middleware(request as never)) as unknown as { headers: Headers };
+    const everyRoute = rules.find((rule) => rule.source === '/:path*');
+    assert.ok(everyRoute, 'control: the config keeps its every-route rule');
+    for (const [key, value] of answer.headers) {
+      const name = POLICY_KEYS[key];
+      if (!name) continue;
+      const at = everyRoute.headers.findIndex((h) => h.key === name);
+      // A middleware header wins over the config's of the same name (next.config.ts headers()).
+      if (at >= 0) everyRoute.headers[at] = { key: name, value };
+      else everyRoute.headers.push({ key: name, value });
+    }
+    return rules;
   } finally {
-    for (const [key, value] of prior) setEnv(key, value);
+    for (const [key, value] of prior) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    globalThis.fetch = priorFetch;
   }
 }
 
@@ -145,19 +190,17 @@ test('ALLOW (SEC-T-1): an own site, marketing then help, carries SEC-W2 on every
 });
 
 test('REFUSE (SEC-T-2): any other SITE_ID, near misses of the own ids included, keeps SW-A21 byte for byte', async () => {
-  for (const siteId of [
-    undefined,
-    '',
-    '   ',
-    'preview',
-    '6a0000000000000000000001',
-    `${MARKETING_SITE_ID}.evil`,
-    `x${MARKETING_SITE_ID}`,
-    MARKETING_SITE_ID.toUpperCase(),
-    `${HELP_SITE_ID}.evil`,
-  ]) {
+  // Release E: a site is served only under a real site id (src/lib/hosting/fixedSite.ts, and the
+  // resolver on the shared server), so a near miss that is not one serves no page and sends no script
+  // policy at all; the own policy can never reach it either way. An own id in upper case is the same
+  // site (ids are read in lower case), so it is no longer a near miss.
+  for (const siteId of [undefined, '6a'.padEnd(23, '0') + '1']) {
     const values = policyValues(await shippedHeadersWith(PLANTED_DSN, { SITE_ID: siteId }));
     assert.deepEqual(values, [SW_A21_VALUE], `SITE_ID ${JSON.stringify(siteId)} is a customer site`);
+  }
+  for (const siteId of ['', '   ', 'preview', `${MARKETING_SITE_ID}.evil`, `x${MARKETING_SITE_ID}`, `${HELP_SITE_ID}.evil`]) {
+    const values = policyValues(await shippedHeadersWith(PLANTED_DSN, { SITE_ID: siteId }));
+    assert.deepEqual(values, [], `SITE_ID ${JSON.stringify(siteId)} serves no site, so no policy`);
   }
 });
 

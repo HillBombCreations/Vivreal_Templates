@@ -51,11 +51,11 @@
  *   `FREEZE_STRADDLE_MS` or more; it starts its own. An awake but slow read is
  *   still shared, so a real outage still costs one upstream call.
  *
- * THE FLOOR. A caller may pass `floorFor`, which answers the build-time site
- * snapshot for this key (`./snapshot/floor.ts`) or `undefined` when there is
- * none. The memo short-circuit and a failed join hand that out instead of the
- * fallback, so a paused or shared failure renders the site as of its last
- * build rather than a placeholder. The caller's own failed read decides its
+ * THE FLOOR. A caller may pass `floorFor`, which answers the site's floor for
+ * this key (`./floor/siteFloor.ts`) or `undefined` when there is none. The
+ * memo short-circuit and a failed join hand that out instead of the fallback,
+ * so a paused or shared failure renders the site's last good copy rather than
+ * a placeholder. The caller's own failed read decides its
  * floor inside `handleFailure`. The memo never stores a floor answer.
  */
 
@@ -191,7 +191,7 @@ export function createFailureMemo({
  * own `fallback`) when the read failed, or the same throw when the read's
  * handler threw (a 402 is a 402 for every reader of the path).
  *
- * `floorFor` answers the build-time snapshot for the memo short-circuit and a
+ * `floorFor` answers the site's floor for the memo short-circuit and a
  * failed join, or `undefined` when there is none (see the module docblock).
  */
 export async function readWithFailureMemo<T>(
@@ -199,11 +199,11 @@ export async function readWithFailureMemo<T>(
   key: string,
   read: () => Promise<T>,
   fallback: T,
-  handleFailure: (err: unknown) => T,
-  floorFor?: (reason: MemoFloorReason) => T | undefined,
+  handleFailure: (err: unknown) => T | Promise<T>,
+  floorFor?: (reason: MemoFloorReason) => T | undefined | Promise<T | undefined>,
 ): Promise<T> {
-  const floorOrFallback = (reason: MemoFloorReason): T => {
-    const floor = floorFor?.(reason);
+  const floorOrFallback = async (reason: MemoFloorReason): Promise<T> => {
+    const floor = await floorFor?.(reason);
     return floor === undefined ? fallback : floor;
   };
 
@@ -231,7 +231,7 @@ export async function readWithFailureMemo<T>(
       // Stopped BEFORE the handler runs, so the straddle verdict is the read's
       // own frozen time, not the read plus whatever the handler costs.
       stopwatch.stop();
-      handled = handleFailure(err);
+      handled = await handleFailure(err);
       memo.recordFailure(key, { straddled: memo.isStraddled(stopwatch) });
       return { ok: false };
     } finally {

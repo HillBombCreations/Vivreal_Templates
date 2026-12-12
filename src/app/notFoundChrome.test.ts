@@ -16,7 +16,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
-const source = fs.readFileSync(new URL('./not-found.tsx', import.meta.url), 'utf8');
+// The chrome 404 lives under the site layout since the hosting move (release E, design 6.3); the root
+// not-found.tsx answers root routes, which have no site chrome to mount.
+const source = fs.readFileSync(new URL('./sr/[site]/[v]/not-found.tsx', import.meta.url), 'utf8');
 
 test('[V7.51 REFUSE] the 404 page is not served without the site header and footer', () => {
   assert.match(source, /import Navbar from ["']@\/components\/Navigation\/Navbar["']/, 'Navbar shell imported');

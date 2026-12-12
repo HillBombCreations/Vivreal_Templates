@@ -68,20 +68,48 @@ export function classifyContactForm(customFields: unknown): ContactFormType {
 export function missingRequiredContactFields(
   fields: ContactFields,
   formType: ContactFormType,
+  options: { messageOptional?: boolean } = {},
 ): RequiredContactField[] {
   const missing: RequiredContactField[] = [];
   if (isBlankText(fields.name)) missing.push('name');
   if (isBlankText(fields.customerEmail)) missing.push('customerEmail');
-  if (formType === 'contact' && isBlankText(fields.message)) missing.push('message');
+  if (formType === 'contact' && !options.messageOptional && isBlankText(fields.message)) missing.push('message');
   return missing;
 }
 
 /**
  * The `message` to forward. Call only after `missingRequiredContactFields`
- * came back empty: then a blank message can only be a migration's.
+ * came back empty: then a blank message is a migration's (the fixed
+ * sentence) or a message-optional form's (sent empty, which VR_Client_API
+ * accepts only beside `messageRequired: false`).
  */
-export function messageToForward(message: unknown): string {
-  return typeof message === 'string' && message.trim() !== '' ? message : MIGRATION_NO_NOTES_MESSAGE;
+export function messageToForward(message: unknown, options: { messageOptional?: boolean } = {}): string {
+  if (typeof message === 'string' && message.trim() !== '') return message;
+  return options.messageOptional ? '' : MIGRATION_NO_NOTES_MESSAGE;
+}
+
+/**
+ * Release E, F933 (TPL-CONTACT-BODY): a form whose settings say
+ * `messageRequired: false` may send without a message. Only the JSON boolean
+ * `false` counts: the string "false", `0`, `null` and absent keep the message
+ * required, and only the boolean is ever forwarded (VR_Client_API's
+ * validator takes a strict boolean).
+ */
+export function isMessageOptional(body: { messageRequired?: unknown }): boolean {
+  return body.messageRequired === false;
+}
+
+const LIST_ID = /^[0-9a-f]{24}$/i;
+
+/**
+ * Release E, F828 (TPL-CONTACT-BODY): the form section's bound list, sent as
+ * `listId` so VR_Client_API files the message there. Forwarded only as a
+ * 24-hex id, lower case; anything else is left out and the message goes to
+ * the site's contact list as before. VR_Client_API still checks the list is
+ * linked to this site and bound to one of its form sections.
+ */
+export function listIdToForward(value: unknown): string | undefined {
+  return typeof value === 'string' && LIST_ID.test(value) ? value.toLowerCase() : undefined;
 }
 
 /**

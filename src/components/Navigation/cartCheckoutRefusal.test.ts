@@ -1,8 +1,10 @@
-import { test } from "node:test";
+import { test, mock } from "node:test";
+import { giveSite } from "../../testSupport/giveSite.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { register } from "node:module";
 import { stripComments } from "../../lib/source/stripComments.ts";
+import { drawCart } from "../../testSupport/cartWindowRender.ts";
 
 // Scoped to THIS file's process, as route.optionStock.test.ts: the loader stubs
 // only `next/server` and resolves `@/x`, so the REAL checkout route runs and
@@ -21,14 +23,16 @@ register(new URL("../../app/api/contact/testSupport/routeLoader.mjs", import.met
  * `notForSaleRefusal`, its envelope from `errorHandler.js`), the real
  * `/api/checkout` route's answer, the real `handleCheckout`'s throw, and the
  * cart's one line for it (`checkoutRefusalLine`). The dialog is a `.tsx`
- * client component this runner cannot load, so where each refusal is drawn is
- * read from its source with comments blanked (the CartDialog.test.ts pattern).
+ * client component this runner cannot load, so the catch is read from its
+ * source with comments blanked (the CartDialog.test.ts pattern), and where each
+ * refusal is drawn is read from the engine's window drawn with the mapper's
+ * props (TPL-F418), on a shop with no promo box.
  */
 
 const CLIENT_API = "https://client-api.test";
 process.env.NEXT_PUBLIC_CLIENT_API = CLIENT_API;
-process.env.API_KEY = "test-site-key";
-process.env.SITE_ID = "6a0000000000000000000a01";
+// The invented id this spec used, built so no literal id is added.
+giveSite(mock, { siteId: "6a".padEnd(21, "0") + "a01", credentials: { apiKey: "test-site-key" } });
 delete process.env.NEXT_PUBLIC_SITE_URL;
 
 type Reply = { status: number; body: Record<string, unknown> };
@@ -53,7 +57,7 @@ async function routeReply(status: number, body: Record<string, unknown>): Promis
     throw new Error(`unexpected fetch: ${url}`);
   };
   try {
-    return await POST({ json: async () => ({ products: [{ price: "price_shirts", quantity: 1, name: "Shirts" }], requiresShipping: false, originUrl: "https://shop.example.com" }) });
+    return await POST({ headers: new Headers(), json: async () => ({ products: [{ price: "price_shirts", quantity: 1, name: "Shirts" }], requiresShipping: false, originUrl: "https://shop.example.com" }) });
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -76,27 +80,6 @@ async function bagThrow(reply: Reply): Promise<unknown> {
 
 const dialog = stripComments(fs.readFileSync(new URL("./CartDialog.tsx", import.meta.url), "utf8"));
 
-/** `[start, end)` of the expression opened by the `(` at `open`, matched by count. */
-function parenSpan(src: string, open: number): [number, number] {
-  let depth = 0;
-  for (let i = open; i < src.length; i += 1) {
-    if (src[i] === "(") depth += 1;
-    else if (src[i] === ")" && (depth -= 1) === 0) return [open, i + 1];
-  }
-  return [open, -1];
-}
-
-/** The promo box: what `showsPromoBox(...) ? ( ... )` draws, and only that. */
-function promoBoxSpan(src: string): [number, number] {
-  const head = "itemsArray.length > 0 && showsPromoBox(settings, siteData?.tier) ? (";
-  const at = src.indexOf(head);
-  assert.ok(at > -1, "the promo box condition is found");
-  return parenSpan(src, at + head.length - 1);
-}
-
-/** Where `{<cond> ? (` draws its notice, or -1. */
-const drawnAt = (src: string, cond: string) => src.indexOf(`{${cond} ? (`);
-
 /** The catch of `onCheckout`, from `} catch (err) {` to its `} finally {`. */
 function checkoutCatch(src: string): string {
   const start = src.indexOf("} catch (err) {", src.indexOf("const onCheckout = async () => {"));
@@ -114,8 +97,10 @@ test("D-76 ALLOW: Client's zero-price 409, through the real route and the bag, i
   assert.equal(checkoutRefusalLine(err), "This item is not for sale right now. Remove it from your cart, then check out the rest.", "the route's own sentence");
   // The cart puts it in `checkoutError`, drawn as an alert directly above Checkout.
   assert.match(checkoutCatch(dialog), /setCheckoutError\(checkoutRefusalLine\(err\)\);/);
-  const line = /\{checkoutError \? \(\s*<div className="mt-3 text-xs font-medium" role="alert" data-cart-checkout-error="">\s*\{checkoutError\}\s*<\/div>\s*\) : null\}\s*<button\s+type="button"\s+onClick=\{onCheckout\}/;
-  assert.match(dialog, line, "an alert, then the Checkout button and nothing between");
+  assert.match(dialog, /\n\s*checkoutError,\n/, "the dialog hands it to the window");
+  const html = await drawCart({ showsPromo: false, checkoutError: checkoutRefusalLine(err) });
+  const line = /<div class="mt-3 text-xs font-medium" role="alert" data-cart-checkout-error="">This item is not for sale right now\. Remove it from your cart, then check out the rest\.<\/div><button type="button"[^>]*><span>Proceed to checkout<\/span><\/button>/;
+  assert.match(html, line, "an alert, then the Checkout button and nothing between, on a shop with no promo box");
 });
 
 test("D-76 ALLOW: the line is never empty, and a line with no price reads its own words", async () => {
@@ -126,27 +111,26 @@ test("D-76 ALLOW: the line is never empty, and a line with no price reads its ow
   assert.equal(checkoutRefusalLine(undefined), CHECKOUT_NOT_STARTED_COPY);
 });
 
-test("D-76 REFUSE: no checkout refusal is drawn only inside the promo box (each refusal kind)", () => {
+test("D-76 REFUSE: no checkout refusal is drawn only inside the promo box (each refusal kind)", async () => {
   const caught = checkoutCatch(dialog);
-  const [boxStart, boxEnd] = promoBoxSpan(dialog);
-  assert.ok(boxEnd > boxStart, "the promo box closes");
-  // Every kind `handleCheckout` throws, and the notice each one sets.
-  const kinds: Array<[string, RegExp, string]> = [
-    ["a shop rule", /if \(err instanceof CheckoutShopRuleError\) \{[\s\S]*?setRuleNotice\(/, "ruleNotice"],
-    ["a line no longer sold", /if \(err instanceof CheckoutUnavailableError\) \{[\s\S]*?setUnavailable\(/, "unavailable && refused"],
-    ["a stock shortfall", /if \(err instanceof CheckoutStockError\) \{[\s\S]*?setStockNotice\(/, "stockNotice"],
-    ["anything else (the bag's fallback)", /setCheckoutError\(checkoutRefusalLine\(err\)\);/, "checkoutError"],
+  // Every kind `handleCheckout` throws, the notice each one sets, and that notice drawn on a shop with
+  // no promo box (a shop without codes never shows one).
+  const kinds: Array<[string, RegExp, Parameters<typeof drawCart>[0], string]> = [
+    ["a shop rule", /if \(err instanceof CheckoutShopRuleError\) \{[\s\S]*?setRuleNotice\(/, { ruleNotice: "Rule words." }, "Rule words."],
+    ["a line no longer sold", /if \(err instanceof CheckoutUnavailableError\) \{[\s\S]*?setUnavailable\(/, { refused: { headline: "Refused words.", lines: [{ name: "Shirts" }] } }, "Refused words."],
+    ["a stock shortfall", /if \(err instanceof CheckoutStockError\) \{[\s\S]*?setStockNotice\(/, { stockNotice: "Stock words." }, "Stock words."],
+    ["anything else (the bag's fallback)", /setCheckoutError\(checkoutRefusalLine\(err\)\);/, { checkoutError: "Fallback words." }, "Fallback words."],
   ];
-  for (const [kind, sets, cond] of kinds) {
+  for (const [kind, sets, state, words] of kinds) {
     assert.match(caught, sets, `${kind}: the catch sets its notice`);
-    const at = drawnAt(dialog, cond);
-    assert.ok(at > -1, `${kind}: the notice is drawn`);
-    assert.ok(at < boxStart || at >= boxEnd, `${kind}: drawn outside the promo box, which a shop without codes never shows`);
+    const html = await drawCart({ showsPromo: false, ...state });
+    assert.ok(!html.includes("Promo code"), `${kind}: control, no promo box`);
+    assert.ok(html.includes(words), `${kind}: drawn on a shop with no promo box`);
   }
   assert.doesNotMatch(caught, /setCodeError\(/, "the code's line is the code's own: no checkout refusal goes there");
   // Control: the code's own line IS inside the box, so the check above can fail.
-  const codeAt = drawnAt(dialog, "codeError");
-  assert.ok(codeAt > boxStart && codeAt < boxEnd, "control: codeError is drawn only inside the promo box");
+  assert.ok(!(await drawCart({ showsPromo: false, codeError: "Code words." })).includes("Code words."), "control: no box, no code line");
+  assert.ok((await drawCart({ showsPromo: true, codeError: "Code words." })).includes("Code words."), "control: the code line is the box's");
 });
 
 test("D-76: a new press and a bag change each clear the line", () => {

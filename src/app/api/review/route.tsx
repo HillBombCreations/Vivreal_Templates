@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { currentSiteAndKey } from "@/lib/site/currentSite";
 import { createReview } from "@/lib/api/review";
 import { REVIEW_REJECTED_MESSAGE, buildReviewRejectionCapture } from "@/lib/api/errorCapture";
 import { createCaptureThrottle } from "@/lib/api/captureThrottle";
@@ -21,7 +22,7 @@ async function reportRejection(upstreamStatus: number | undefined): Promise<void
   if (!gate.capture) return;
   await captureWithoutRequestPayload(
     REVIEW_REJECTED_MESSAGE,
-    buildReviewRejectionCapture({ siteId: process.env.SITE_ID, upstreamStatus, suppressed: gate.suppressed }),
+    buildReviewRejectionCapture({ siteId: (await currentSiteAndKey()).siteId, upstreamStatus, suppressed: gate.suppressed }),
   );
 }
 

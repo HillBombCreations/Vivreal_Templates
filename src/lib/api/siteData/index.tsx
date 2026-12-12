@@ -12,8 +12,8 @@ import { cache } from 'react';
 import { ApiError, clientFetchCached, floorAnswerFor, SITE_CACHE_TTL_SECONDS } from '@/lib/api/client';
 import { siteDetailsPath } from '@/lib/api/readPaths';
 import { readShellThroughFence } from './siteVersionFence';
-import { hasSiteDetailsValues, resolveSiteDetailsRaw } from '@/lib/api/snapshot/resolve';
-import { isFloorValue, markFloorValue } from '@/lib/api/snapshot/floorValue';
+import { hasSiteDetailsValues, resolveSiteDetailsRaw } from '@/lib/api/floor/resolve';
+import { isFloorValue, markFloorValue } from '@/lib/api/floor/floorValue';
 import { createCaptureThrottle } from '@/lib/api/captureThrottle';
 import {
   ORIGIN_REFUSAL_MESSAGE,
@@ -33,11 +33,14 @@ import { resolveSiteChrome } from './chrome';
 import { applyScheduleFeedUrl } from './scheduleFeed';
 import { readShowLowStock } from './showLowStock';
 import { readBooking } from './booking';
+import { readAvailability } from './availability';
 import { readCommerce } from './commerce';
 import { readIndexNowKey } from '@/lib/indexnow/keyFile';
 import { FALLBACK_SITE_DATA } from './fallback';
 import { refuseDegradedClaim } from './degraded';
 import { getAllCollectionItems } from '@/lib/api/collections';
+import { collectionFloor } from '@/lib/api/floor/storefrontCollections';
+import { storefrontCollectionsOf } from '@/lib/api/floor/storefrontRead';
 import { getAllProductsRead } from '@/lib/api/products';
 import { getShowsRead } from '@/lib/api/shows';
 import { getTeamMembersRead } from '@/lib/api/team';
@@ -51,8 +54,8 @@ import { logSitemapBuilt } from '@/lib/seo/sitemapSignals';
 import { readableSegments } from '@/lib/detail/readableSegment';
 import { applyScope, collectRichTextImageKeys, itemSegment, stableRichTextImageUrl } from '@hillbombcreations/site-renderer';
 import { firstRichTextImageUrl } from '@/lib/media/richTextImage';
+import { currentSiteId } from '@/lib/site/currentSite';
 
-const SITE_ID = process.env.SITE_ID || '';
 
 // Site chrome (theme, nav, footer, page configs) changes rarely, but the
 // siteDetails read is hit on EVERY page render of EVERY site. Cache it so
@@ -63,10 +66,13 @@ const SITE_ID = process.env.SITE_ID || '';
 // TTL, per the enable runbook). Preview requests bypass the cache entirely.
 const SITE_DETAILS_REVALIDATE_SECONDS = SITE_CACHE_TTL_SECONDS;
 
-// Cache tag for site-chrome reads. The site's /api/revalidate route invalidates
-// this tag on site.* (Studio save) and collection.* webhook events, so a chrome
-// edit is reflected on the next render without waiting for the time backstop.
-const SITE_CHROME_TAG = SITE_ID ? [`site:${SITE_ID}`] : undefined;
+// Cache tag for site-chrome reads. Release E: a Studio save bumps the site
+// version, which every content read carries as `v=`, so a chrome edit is
+// reflected on the next render without waiting for the time backstop.
+// T1: built per read for the current site (one server serves many).
+function siteChromeTag(siteId: string): string[] | undefined {
+  return siteId ? [`site:${siteId}`] : undefined;
+}
 
 interface SiteDetailsResponse {
   siteDetails: {
@@ -120,6 +126,8 @@ interface SiteDetailsResponse {
   redirects?: SiteData['redirects'];
   tier?: string;
   paymentsProvider?: 'stripe' | 'square' | null;
+  /** CART-TAX-FLAG (VR_Client_API #147): `true` only for a shop whose checkout adds tax, else absent. */
+  salesTax?: boolean;
   /** F-C19 (VR_Client_API v5): which product lists are paused or moving. */
   commerce?: SiteData['commerce'];
   /** R5 (VR_Client_API v5): when the site document last changed. */
@@ -130,6 +138,8 @@ interface SiteDetailsResponse {
   indexNowKey?: unknown;
   /** Owner ideas F4 (VR_Client_API CL3): the public booking subset, top level only. */
   booking?: unknown;
+  /** Release E, TPL-F52: the new-client status, top level, as stored (CL-F52); read by `readAvailability`. */
+  availability?: unknown;
   /**
    * H177 - the shell's inline rich-text image map, key to signed media URL.
    * Present on every read from VR_Client_API v2.10.16 onward and always an
@@ -180,7 +190,9 @@ function indexNowKeyField(value: unknown): Pick<SiteData, 'indexNowKey'> {
  * instead (`refuseNegativeClaimFromFloor`).
  */
 async function readSiteDetails(): Promise<{ raw: SiteDetailsResponse | null; fromFloor: boolean }> {
-  const path = siteDetailsPath(SITE_ID);
+  // T1: the current site, from the one site context.
+  const siteId = await currentSiteId();
+  const path = siteDetailsPath(siteId);
   // F41 and RW-4: every shell reader resolves through the site version fence
   // (vivreal-hq design-t2-fence-state.md, ./siteVersionFence and
   // `createSiteVersionFence`). This is the ONE `clientFetchCached` call for the
@@ -195,7 +207,7 @@ async function readSiteDetails(): Promise<{ raw: SiteDetailsResponse | null; fro
       null,
       SITE_DETAILS_REVALIDATE_SECONDS,
       { signal },
-      SITE_CHROME_TAG,
+      siteChromeTag(siteId),
       { floorPath: path, ...opts }
     );
   // R1: only a 4xx refusal (a Client without #137 refuses `v`) is a refusal.
@@ -216,14 +228,14 @@ async function readSiteDetails(): Promise<{ raw: SiteDetailsResponse | null; fro
         return { value, refused };
       },
       plain: (signal) => read(path, signal, { uncached: true }),
-      floor: () => floorAnswerFor<SiteDetailsResponse>(path, 'own_read') ?? null,
+      floor: async () => (await floorAnswerFor<SiteDetailsResponse>(path, 'own_read')) ?? null,
     },
     path,
     (value) => value !== null && value !== undefined && !isFloorValue(value)
   );
   const floor =
     live !== null && live !== undefined && !hasSiteDetailsValues(live)
-      ? floorAnswerFor<SiteDetailsResponse>(path, 'values_missing')
+      ? await floorAnswerFor<SiteDetailsResponse>(path, 'values_missing')
       : undefined;
   const { raw, source } = resolveSiteDetailsRaw(live, floor);
   return { raw, fromFloor: source === 'floor' || (source === 'live' && isFloorValue(live)) || stale };
@@ -272,7 +284,7 @@ export const getSiteData = cache(async (): Promise<SiteData> => {
     if (gate.capture) {
       Sentry.captureMessage(
         SITE_DETAILS_FALLBACK_MESSAGE,
-        buildSiteDetailsFallbackCapture({ siteId: SITE_ID, suppressed: gate.suppressed })
+        buildSiteDetailsFallbackCapture({ siteId: await currentSiteId(), suppressed: gate.suppressed })
       );
     }
     // ISR migration Phase 4, blocker 1. Take THIS render off both caches before
@@ -331,7 +343,7 @@ export const getSiteData = cache(async (): Promise<SiteData> => {
     Sentry.captureMessage(
       ORIGIN_REFUSAL_MESSAGE,
       buildOriginRefusalCapture({
-        siteId: SITE_ID,
+        siteId: await currentSiteId(),
         surface: 'durable',
         refused: durableOrigin.refused,
       }),
@@ -398,6 +410,10 @@ export const getSiteData = cache(async (): Promise<SiteData> => {
     defaultOgImage: (raw.siteDetails.values as SiteData).defaultOgImage,
     tier: raw.tier,
     paymentsProvider: raw.paymentsProvider,
+    // CART-TAX-FLAG: top-level only, and only a real `true` (Client sends no
+    // key for an untaxed shop). Set after the `values` spread in
+    // `originSource`, so a stray `values.salesTax` never turns the line on.
+    salesTax: raw.salesTax === true,
     // F-C19 and R5 (VR_Client_API v5): top-level, never in siteDetails.values.
     commerce: readCommerce(raw.commerce),
     updatedAt: raw.updatedAt ?? null,
@@ -413,6 +429,9 @@ export const getSiteData = cache(async (): Promise<SiteData> => {
     // Owner ideas F4: the public booking subset, top level only, absent unless
     // booking is on. See ./booking.ts.
     ...readBooking(raw),
+    // Release E, TPL-F52: the new-client status, top level only, absent unless
+    // stored. See ./availability.ts.
+    ...readAvailability(raw),
     // H177 - the SHELL's inline rich-text image map. Read top-level only: unlike
     // the strips above there is no `values` copy to fall back to, because
     // VR_Client_API builds this map at read time by walking the payload it is
@@ -605,7 +624,7 @@ export const getSiteMap = async (): Promise<MetadataRoute.Sitemap> => {
   // empty sitemap drawn from a read that failed, and the site may have gone
   // live since the build. Refuse, so crawlers keep the sitemap they have.
   if (isDemoSite(siteData)) {
-    if (fromFloor) refuseDegradedClaim('sitemap.xml', 'the lifecycle is the build-time snapshot (the live read failed)');
+    if (fromFloor) refuseDegradedClaim('sitemap.xml', 'the lifecycle is the floor copy (the live read failed)');
     return [];
   }
 
@@ -624,6 +643,8 @@ export const getSiteMap = async (): Promise<MetadataRoute.Sitemap> => {
       'sitemap.xml',
       'the detail items for at least one page are UNKNOWN (siteDetails itself is healthy)',
     );
+  // Owner decision 2 (F-TPL-5): a storefront's collection is never floored.
+  const storefront = storefrontCollectionsOf(raw.pages);
   await Promise.all(
     (raw.pages ?? [])
       .filter((p) => p?.slug && !isPageTurnedOff(p))
@@ -637,7 +658,7 @@ export const getSiteMap = async (): Promise<MetadataRoute.Sitemap> => {
         const slug = (page.slug as string).replace(/^\/+/, '');
         const items: SitemapItem[] = [];
         const collectionItems = async (c: CollectionSource) => {
-          const { items: stored, degraded } = await getAllCollectionItems(c.collectionId);
+          const { items: stored, degraded } = await getAllCollectionItems(c.collectionId, collectionFloor(storefront, c.collectionId));
           if (degraded) unknownItems();
           // Entered as the detail route enters them (`lookupDetailItem`), so
           // scope and address read the same `_system` values it does.
@@ -657,7 +678,7 @@ export const getSiteMap = async (): Promise<MetadataRoute.Sitemap> => {
           }
         };
         if (source.kind === 'shows') {
-          const { shows, degraded } = await getShowsRead(source.collectionId);
+          const { shows, degraded } = await getShowsRead(source.collectionId, storefront);
           if (degraded) unknownItems();
           // Discovery batch 3.3: each item with its record's own last change.
           // Discovery batch 3.10 item 13: listed at its readable address, the one
@@ -665,7 +686,7 @@ export const getSiteMap = async (): Promise<MetadataRoute.Sitemap> => {
           const showSegments = readableSegments(shows);
           for (const show of shows) if (show.id) items.push({ segment: showSegments.get(show.id) ?? show.id, lastModified: show.updatedAt });
         } else if (source.kind === 'team') {
-          const { members, degraded } = await getTeamMembersRead(source.collectionId);
+          const { members, degraded } = await getTeamMembersRead(source.collectionId, storefront);
           if (degraded) unknownItems();
           const memberSegments = readableSegments(members);
           for (const member of members) if (member.id) items.push({ segment: memberSegments.get(member.id) ?? member.id, lastModified: member.updatedAt });
@@ -692,10 +713,10 @@ export const getSiteMap = async (): Promise<MetadataRoute.Sitemap> => {
   // Never a floor-sourced EMPTY list (plan 5.5): same reasoning as the demo
   // refusal above, for a site whose build-time page list was empty.
   if (fromFloor && entries.length === 0) {
-    refuseDegradedClaim('sitemap.xml', 'the page list is the build-time snapshot (the live read failed)');
+    refuseDegradedClaim('sitemap.xml', 'the page list is the floor copy (the live read failed)');
   }
   const itemCount = Object.values(detailItemsByPage).reduce((n, list) => n + list.length, 0);
-  logSitemapBuilt({ siteId: SITE_ID, urls: entries.length, items: itemCount, ms: Date.now() - startedAt });
+  logSitemapBuilt({ siteId: await currentSiteId(), urls: entries.length, items: itemCount, ms: Date.now() - startedAt });
   return entries;
 
 };

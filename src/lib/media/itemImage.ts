@@ -2,6 +2,7 @@ import 'server-only';
 import { collectRichTextImageKeys } from '@hillbombcreations/site-renderer';
 import type { PageConfig, SiteData } from '@/types/SiteData';
 import { getPageCollectionId } from '@/lib/api/siteData';
+import { storefrontCollectionsOf } from '@/lib/api/floor/storefrontRead';
 import { getShowsRead } from '@/lib/api/shows';
 import { getTeamMembersRead } from '@/lib/api/team';
 import { lookupDetailItem } from '@/lib/detail/lookupItem';
@@ -24,12 +25,12 @@ export async function itemImageSignedUrl(
   itemId: string,
 ): Promise<ItemImageRead> {
   if (page.format === 'shows') {
-    const { shows, degraded: showsDegraded } = await getShowsRead(getPageCollectionId(siteData, page.name, process.env.SHOWS_ID || ''));
+    const { shows, degraded: showsDegraded } = await getShowsRead(getPageCollectionId(siteData, page.name, process.env.SHOWS_ID || ''), storefrontCollectionsOf(siteData.pageConfigs));
     const show = resolveReadableSegment(shows, itemId)?.item;
     return { signedUrl: show?.imageUrl || show?.image || undefined, degraded: showsDegraded, itemFound: !!show };
   }
   if (page.format === 'team') {
-    const { members, degraded: teamDegraded } = await getTeamMembersRead(getPageCollectionId(siteData, page.name, process.env.TEAMMEMBERS_ID || ''));
+    const { members, degraded: teamDegraded } = await getTeamMembersRead(getPageCollectionId(siteData, page.name, process.env.TEAMMEMBERS_ID || ''), storefrontCollectionsOf(siteData.pageConfigs));
     const member = resolveReadableSegment(members, itemId)?.item;
     return { signedUrl: member?.imageUrl || member?.image || undefined, degraded: teamDegraded, itemFound: !!member };
   }

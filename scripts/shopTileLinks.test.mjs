@@ -17,6 +17,10 @@ const vitrineOpener = (id) => `<article class="vr-offer-tile" data-vivreal-role=
 const standardCard = (id) => `<div data-vivreal-role="product"><div><a style="color:inherit" href="/products/${id}">Muffins<span aria-hidden="true"></span></a></div></div>`;
 /** A standard card with Detail pages off at 1.103.2: the name is text, an overlay button opens the in-page view. */
 const standardOpener = (id) => `<div data-vivreal-role="product"><span aria-hidden="true">Muffins</span><button type="button" data-vivreal-tile-open="" aria-label="Muffins ${id}"></button></div>`;
+/** The Vitrine tile at 1.104.0 with Detail pages off (row 269): a plain article, no link, no opener. */
+const vitrinePlain = (id) => `<article class="vr-offer-tile" data-vivreal-role="offer-tile" data-vivreal-item-id="${id}" data-offer-state="flat"><div><img alt="x"/></div><button type="button">Add to cart</button><div><span>QA TEST ${id}</span></div></article>`;
+/** A standard card at 1.104.0 with Detail pages off: the name is text and nothing opens. */
+const standardPlain = () => `<div data-vivreal-role="product"><span aria-hidden="true">Muffins</span></div>`;
 
 const page = (...cards) => `<html><body><nav><a href="/shop">Shop</a><a href="/about">About</a></nav><main>${cards.join('')}</main><footer><a href="/shop/not-a-tile">x</a></footer></body></html>`;
 
@@ -39,13 +43,19 @@ test('D-116 REFUSE: a tile linking to an address that answers 404 fails (QA scra
   assert.match(tiles.shopVerdict({ shopPath: '/shop', mode: 'on', pageStatus: 200, counts: { tiles: 1, openers: 0 }, links: [{ href: '/shop/a1', status: 404 }] }).join(' '), /answers 404/);
 });
 
-test('D-116 ALLOW: Detail pages off at 1.103.2: no tile link, every tile opens in page', () => {
+test('row 269 ALLOW: Detail pages off at engine 1.104.0: no tile link and no tile opens anything', () => {
   assert.equal(typeof tiles.shopVerdict, 'function', 'shopVerdict is exported');
-  const html = page(...['a1', 'a2'].map(vitrineOpener), standardOpener('p1'));
+  const html = page(...['a1', 'a2'].map(vitrinePlain), standardPlain());
+  assert.deepEqual(tiles.tileCounts(html), { tiles: 3, openers: 0 }, 'control: three tiles read');
   assert.deepEqual(tiles.shopVerdict({ shopPath: '/shop', mode: 'off', pageStatus: 200, counts: tiles.tileCounts(html), links: [] }), []);
-  // A tile that neither links nor opens fails.
-  const dead = '<div data-vivreal-role="product"><span>Muffins</span></div>';
-  assert.match(tiles.shopVerdict({ shopPath: '/shop', mode: 'off', pageStatus: 200, counts: tiles.tileCounts(page(dead)), links: [] }).join(' '), /1 of 1 tiles open nothing/);
+});
+
+test("row 269 REFUSE: Detail pages off with 1.103.2's in-page opener fails (its Quick view added to the cart)", () => {
+  const html = page(...['a1', 'a2'].map(vitrineOpener), standardOpener('p1'));
+  assert.match(tiles.shopVerdict({ shopPath: '/shop', mode: 'off', pageStatus: 200, counts: tiles.tileCounts(html), links: [] }).join(' '), /3 of 3 tiles still open the in-page view/);
+  // One opener among plain tiles is enough to fail.
+  const mixed = page(vitrinePlain('a1'), standardOpener('p1'));
+  assert.match(tiles.shopVerdict({ shopPath: '/shop', mode: 'off', pageStatus: 200, counts: tiles.tileCounts(mixed), links: [] }).join(' '), /1 of 2 tiles still open/);
 });
 
 test('D-116 ALLOW: Detail pages on: every tile link opens its product page (200); none at all fails', () => {

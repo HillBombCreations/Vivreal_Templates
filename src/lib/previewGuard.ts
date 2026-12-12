@@ -32,6 +32,22 @@
 export const PREVIEW_NONCE_PARAM = 'vr_pv';
 export const PREVIEW_RELOADED_PARAM = 'vr_pv_r';
 export const PREVIEW_MARKER_COOKIE = 'vr_pv_on';
+
+/**
+ * Release E F376 N2: the path both preview cookies are written, deleted and
+ * cleared under. The help centre is served under a base path of vivreal.io
+ * (`SITE_BASE_PATH`, src/lib/siteBasePath.ts) while the marketing site owns the
+ * same host's root, so a `/` cookie from a help preview reached the marketing
+ * site, whose middleware then skipped its redirect step for the whole session.
+ * Scoped to the base path, the cookie stays with the app that set it; every
+ * other site has no base path and keeps `/`. Read from the build's inlined
+ * env directly (the value `src/lib/sitePath.ts` reads) so this module stays
+ * free of imports and `node --test` loads it.
+ */
+export function previewCookiePath(basePath: string): string {
+  return basePath === '' ? '/' : basePath;
+}
+export const PREVIEW_COOKIE_PATH = previewCookiePath(process.env.VIVREAL_SITE_BASE_PATH ?? '');
 export const DRAFT_META_NAME = 'vr-draft';
 
 const NONCE = /^[a-z0-9]{8,32}$/;
@@ -97,7 +113,7 @@ export const PREVIEW_BACKSTOP_SCRIPT = [
   `if(!/(^|;[ ]*)${PREVIEW_MARKER_COOKIE}=1(;|$)/.test(document.cookie))return;`,
   `if(document.querySelector('meta[name="${DRAFT_META_NAME}"]'))return;`,
   'var u=new URL(window.location.href);',
-  `if(u.searchParams.get('${PREVIEW_RELOADED_PARAM}')){document.cookie='${PREVIEW_MARKER_COOKIE}=; Path=/; Max-Age=0';return;}`,
+  `if(u.searchParams.get('${PREVIEW_RELOADED_PARAM}')){document.cookie='${PREVIEW_MARKER_COOKIE}=; Path=${PREVIEW_COOKIE_PATH}; Max-Age=0';return;}`,
   `u.searchParams.set('${PREVIEW_NONCE_PARAM}',Math.random().toString(36).slice(2,12)+'r');`,
   `u.searchParams.set('${PREVIEW_RELOADED_PARAM}','1');`,
   'window.location.replace(u.toString());',

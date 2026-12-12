@@ -110,6 +110,7 @@ test("shopper-facing copy carries no em dash and no en dash", () => {
 });
 
 test("the runtime is still declared explicitly", () => {
-  assert.match(source, /export const runtime = "edge"/);
+  // Release E: every route runs on Node, beside the one resolver (spike T13).
+  assert.match(source, /export const runtime = "nodejs"/);
   assert.match(source, /export const dynamic = "force-dynamic"/);
 });

@@ -177,7 +177,7 @@ test('REFUSE: no site origin means no organizer reference, and a non-web ticket 
 
 test('SOURCE PIN: the show route logs jsonld.event.skipped with the reason when no Event is emitted', async () => {
   const { readFileSync } = await import('node:fs');
-  const page = readFileSync(new URL('../../app/[slug]/[itemId]/page.tsx', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx', import.meta.url), 'utf8');
   const start = page.indexOf('buildShowEventJsonLd({');
   assert.ok(start > 0, 'sanity: the show arm was not found, this pin read nothing');
   const arm = page.slice(start, page.indexOf('return (', start));

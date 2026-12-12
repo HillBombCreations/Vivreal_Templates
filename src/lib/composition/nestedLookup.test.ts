@@ -1,7 +1,7 @@
 /**
  * F793 (release D, design-small-rows-D.md section 4; T-793-1, T-793-2): a search
- * page nested under another page passes its query and F648's hold, as the
- * top-level arm does. The nested arm is a route (JSX the runner cannot load), so
+ * page nested under another page passes its query, as the top-level arm does
+ * (F648's hold retired with the per-request twin, TPL-F794). The nested arm is a route (JSX the runner cannot load), so
  * its options are read from its comment-stripped source; the query reader is
  * called.
  */
@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readLookupQuery } from "./lookupQuery.ts";
 
-const ROUTE = readFileSync(new URL("../../app/[slug]/[itemId]/page.tsx", import.meta.url), "utf8")
+const ROUTE = readFileSync(new URL("../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx", import.meta.url), "utf8")
   .replace(/\/\*[\s\S]*?\*\//g, "")
   .replace(/(^|[^:])\/\/[^\n]*/g, "$1");
 
@@ -36,6 +36,7 @@ test("T-793-1 REFUSE: a nested standard page's query is undefined, so its option
   assert.equal(readLookupQuery({ q: "bread" }, { ...nestedSearch, format: "standard" }), undefined);
 });
 
-test("T-793-2: a nested search page in the update window holds its field (F648's hold reaches it)", () => {
-  assert.match(nestedCall(), /holdShopControls,/);
+test("T-793-2 (TPL-F794): a nested search page never holds its field; a query reaches its per-request twin", () => {
+  assert.match(nestedCall(), /components: liveProductsOverrides\(productQuery, \{ holdShopControls: false \}\),/);
+  assert.doesNotMatch(nestedCall(), /holdShopControls,|holdShopControls: true/);
 });

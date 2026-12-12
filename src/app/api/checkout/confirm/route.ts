@@ -1,7 +1,10 @@
+import { siteUpstreamHeaders } from "@/lib/hosting/siteUpstream";
 import { NextRequest, NextResponse } from "next/server";
+import { currentSiteAndKey } from "@/lib/site/currentSite";
 import { isOrderConfirmationId, orderCheckFromAnswer, orderCheckFromRefusal } from "../../../../lib/orderConfirmationId";
 
-export const runtime = "edge";
+// Release E (hosting design 6.3): Node, so this route reads the one site resolver's keys (an edge route cannot).
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
@@ -36,7 +39,7 @@ export const dynamic = "force-dynamic";
  * That split is the point. Everything that decides WHO GETS MAILED and WHAT
  * IT SAYS is resolved server-side from a credential this app does not hold.
  * Nothing a browser can send changes a recipient or a word of the email.
- * `siteId` comes from `SITE_ID`, an Amplify build env var, not from the body.
+ * `siteId` is the request's own site, from the site context (`currentSiteAndKey`), not from the body.
  *
  * ── AND WHY THE ANSWER IS ALWAYS SHAPED THE SAME ─────────────────────
  *
@@ -68,8 +71,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ sent: false, reason: "bad-session" }, { status: 400 });
   }
 
-  const apiKey = process.env.API_KEY;
-  const siteId = process.env.SITE_ID;
+  // T1: the site and key of this request (the one site context).
+  const { siteId, apiKey } = await currentSiteAndKey();
   const clientApiUrl =
     process.env.NEXT_PUBLIC_CLIENT_API ?? "https://client.vivreal.io";
 
@@ -87,6 +90,7 @@ export async function POST(request: NextRequest) {
       headers: {
         "Content-Type": "application/json",
         Authorization: apiKey,
+        ...(await siteUpstreamHeaders(request)),
       },
       cache: "no-store",
       body: JSON.stringify({ sessionId, siteId }),

@@ -14,9 +14,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as cart from './cartSettings.ts';
 import { CHECKOUT_SHOP_RULE, checkoutRefusal } from '../checkoutRequest.ts';
+import { cartWindowChoices } from './cartWindow.ts';
+import { choicesInput, renderCartChoices } from '../../testSupport/cartWindowRender.ts';
 
 const dialog = fs.readFileSync(new URL('../../components/Navigation/CartDialog.tsx', import.meta.url), 'utf8');
-const choicesSrc = fs.readFileSync(new URL('../../components/Navigation/CartChoices.tsx', import.meta.url), 'utf8');
+// TPL-F418: the choices are the engine's (moved whole from Templates' CartChoices); the mapper decides their props.
+const cartWindow = fs.readFileSync(new URL('./cartWindow.ts', import.meta.url), 'utf8');
 
 type Fn = (...args: unknown[]) => unknown;
 const helper = (name: string): Fn => {
@@ -120,7 +123,7 @@ test('REFUSE: rates that are not the saved shape are dropped, at most five, as C
   assert.equal(read.freeOverCents, null, 'zero is not a free-over amount');
 });
 
-test('REFUSE: a rate checkout no longer offers says so in the cart\'s words, and the pick falls back', () => {
+test('REFUSE: a rate checkout no longer offers says so in the cart\'s words, and the pick falls back', async () => {
   helper('shippingSection');
   const r = checkoutRefusal(409, 'upstream', { errorCode: 'SHIPPING_RATE_UNAVAILABLE', ownerSafe: true });
   assert.equal(r.reason, CHECKOUT_SHOP_RULE);
@@ -128,8 +131,17 @@ test('REFUSE: a rate checkout no longer offers says so in the cart\'s words, and
   assert.match(dialog, /if \(err\.code === "SHIPPING_RATE_UNAVAILABLE"\) setPickedRate\(null\);/);
   // Release C (F642): the extras gain the Square answers beside these (cartAsks.questions.test.ts).
   assert.match(dialog, /extras: \{\s*\.\.\.checkoutExtras\(checkoutChoice\(\{ settings, choices, kind, note, pickupAt, zip, deliveryOn: deliveryDay, shipRateId \}\)\),/);
-  const rates = choicesSrc.indexOf('{shipping.show === "rates" ? (');
-  const free = choicesSrc.indexOf('{shipping.show === "free" ? (');
-  assert.ok(rates > 0 && free > 0, 'the cart draws the list and the free line from the section');
-  assert.match(choicesSrc, /aria-checked=\{shipRateId === rate\.id\}/);
+  assert.match(cartWindow, /shipping: shippingFor\(input\.shipping\),/);
+  const rates = [
+    { id: 'standard', name: 'Standard', amountCents: 600, estimate: '3 to 5 days' },
+    { id: 'express', name: 'Express', amountCents: 1500, estimate: null },
+  ];
+  const draw = (shipping: Parameters<typeof cartWindowChoices>[0]['shipping'], shipRateId: string | null) =>
+    renderCartChoices(cartWindowChoices(choicesInput({ choices: ['ship', 'pickup'], kind: 'ship', shipping, shipRateId })));
+  const list = await draw({ show: 'rates', rates }, 'express');
+  assert.ok(list.includes('Choose shipping') && list.includes('3 to 5 days') && list.includes('$6') && list.includes('$15'), 'the list, with each price');
+  assert.match(list, /aria-checked="true"[^>]*>(?:(?!<button)[\s\S])*Express/, 'the picked rate is checked');
+  assert.match(list, /aria-checked="false"[^>]*>(?:(?!<button)[\s\S])*Standard/);
+  const free = await draw({ show: 'free' }, null);
+  assert.ok(free.includes('Free shipping') && !free.includes('Choose shipping'), 'the free line from the section');
 });

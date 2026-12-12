@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
+import { currentSiteAndKey } from "@/lib/site/currentSite";
 import { subscribeUser } from "@/lib/api/subscribe";
 import { SUBSCRIBE_REJECTED_MESSAGE, buildSubscribeRejectionCapture } from "@/lib/api/errorCapture";
 import { createCaptureThrottle } from "@/lib/api/captureThrottle";
 import { captureWithoutRequestPayload } from "@/lib/api/scrubbedCapture";
 import { mergeAttributionFields } from "@/lib/leadAttribution";
 import { isValidEmail } from "@/lib/emailShape";
+import { parkedSignupResponse } from "@/lib/parked/signup";
+import { PARKED_HOST_HEADER } from "@/lib/hosting/gate";
 
 /**
  * Sanitize optional extra subscriber attributes (e.g. the footer newsletter's
@@ -45,11 +48,16 @@ async function reportRejection(details: {
   if (!gate.capture) return;
   await captureWithoutRequestPayload(
     SUBSCRIBE_REJECTED_MESSAGE,
-    buildSubscribeRejectionCapture({ ...details, siteId: process.env.SITE_ID, suppressed: gate.suppressed }),
+    buildSubscribeRejectionCapture({ ...details, siteId: (await currentSiteAndKey()).siteId, suppressed: gate.suppressed }),
   );
 }
 
 export async function POST(req: Request) {
+  // PARK-TPL-3 (R-PARK 3.4): a parked host's signup. The marker is set by the middleware alone,
+  // after deleting any incoming copy, and only for a parked entry; every other host keeps the
+  // site's own subscribe below and never reaches the parked queue.
+  const parkedHost = req.headers.get(PARKED_HOST_HEADER);
+  if (parkedHost !== null) return parkedSignupResponse(req, parkedHost);
   try {
     const { email, collectionId, fields } = await req.json();
 
@@ -93,7 +101,7 @@ export async function POST(req: Request) {
     // `vr_attr` (i.e. every customer site in the fleet, where the cookie does
     // not exist) produces a byte-identical payload to today's.
     const cookieHeader = req.headers.get("cookie");
-    const attributedFields = mergeAttributionFields(sanitizeFields(fields), cookieHeader, process.env.SITE_ID);
+    const attributedFields = mergeAttributionFields(sanitizeFields(fields), cookieHeader, (await currentSiteAndKey()).siteId);
 
     const result = await subscribeUser(address, collectionId, attributedFields);
     if (!result.ok) {

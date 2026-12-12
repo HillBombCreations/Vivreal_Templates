@@ -4,23 +4,25 @@
 //
 // Preloaded into every test process: `npm test` runs `node --import
 // ./scripts/aws-test-guard.mjs --test ...`, and node hands `--import` to each
-// test file's child process. `scripts/fleet-build.test.mjs`, the one test
-// beside this repo's one AWS door, also imports it first, so a bare
-// `node --test scripts/fleet-build.test.mjs` is guarded too.
+// test file's child process.
 //
-// The door: `scripts/fleet-build.mjs` `createAwsCliClient`, which runs the
-// AWS CLI (`execFile("aws", ...)`) with credentials from the environment.
-// This repo has no AWS SDK dependency. Two layers:
+// The doors (release E): the shared server's AWS SDK clients
+// (`src/lib/hosting/resolver.ts` and `edgeSecret.ts` for Secrets Manager,
+// `floorStore.ts` for S3, `src/lib/parked/signup.ts` for DynamoDB and SQS),
+// which take credentials from the default chain. The AWS CLI door
+// (`scripts/fleet-build.mjs`) went with the per-site fan-out. Two layers:
 //  1. Fake credentials. The machine's own profile, session and role
 //     variables are removed, the credential and config files point at a path
 //     that does not exist, the instance metadata lookup is off, and the key
-//     pair is one AWS refuses. A child process inherits all of it, so even a
-//     call that slips past layer 2 cannot act as anyone.
+//     pair is one AWS refuses. The SDK's default chain reads the environment
+//     first, so an SDK client built in a test resolves the fake key, and a
+//     child process inherits all of it, so a call that slips past cannot act
+//     as anyone.
 //  2. Refusal. Starting the AWS CLI through `node:child_process` throws
-//     before any process starts. A test that needs the CLI hands
-//     `runFleetBuild` a stub client, as `fleet-build.test.mjs` does.
+//     before any process starts, so a script or test that shells out to it
+//     cannot reach a real account either.
 //
-// Only test processes load this. `fleet-build.mjs` itself never does.
+// Only test processes load this. The server never does.
 //
 // F160 (release C): it also loads the network half, `network-test-guard.mjs`,
 // so the one preload refuses any connection off this machine as well.

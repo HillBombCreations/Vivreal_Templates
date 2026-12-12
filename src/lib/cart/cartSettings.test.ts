@@ -24,12 +24,16 @@ import {
 } from './cartSettings.ts';
 import { CHECKOUT_SHOP_RULE, checkoutRefusal } from '../checkoutRequest.ts';
 import * as cartSettingsModule from './cartSettings.ts';
+import { cartWindowChoices } from './cartWindow.ts';
+import { buttonTagBefore, choicesInput, drawCart, renderCartChoices } from '../../testSupport/cartWindowRender.ts';
 // The renderer's REAL pickup rule, by relative path: the package entry imports next/link.
 import { pickupWindows } from '../../../node_modules/@hillbombcreations/site-renderer/dist/lib/pickupWindows.js';
 
 const dialog = fs.readFileSync(new URL('../../components/Navigation/CartDialog.tsx', import.meta.url), 'utf8');
+// TPL-F418: the drawing is the engine's window; Templates' mapper decides each part's props.
+const cartWindow = fs.readFileSync(new URL('./cartWindow.ts', import.meta.url), 'utf8');
 
-test('REFUSE: absent settings are today\'s cart, word for word', () => {
+test('REFUSE: absent settings are today\'s cart, word for word', async () => {
   const s = readCartSettings(undefined);
   assert.deepEqual(
     { title: s.title, emptyText: s.emptyText, checkoutLabel: s.checkoutLabel },
@@ -46,9 +50,16 @@ test('REFUSE: absent settings are today\'s cart, word for word', () => {
   for (const word of [CART_DEFAULTS.title, CART_DEFAULTS.emptyText, CART_DEFAULTS.checkoutLabel]) {
     assert.ok(!dialog.includes(`>${word}<`), `"${word}" is no longer hard-coded in the dialog`);
   }
-  assert.match(dialog, /\{settings\.title\}/);
-  assert.match(dialog, /\{settings\.emptyText\}/);
-  assert.match(dialog, /\{settings\.checkoutLabel\}/);
+  assert.match(cartWindow, /title: state\.settings\.title,/);
+  assert.match(cartWindow, /emptyText: state\.settings\.emptyText,/);
+  assert.match(cartWindow, /checkoutLabel: state\.settings\.checkoutLabel,/);
+  // The engine's window draws them: the defaults, and an owner's own words in their place.
+  const html = await drawCart();
+  assert.ok(html.includes('>Your cart<') && html.includes('>Proceed to checkout<'));
+  assert.ok((await drawCart({ lines: [] })).includes('>Your cart is empty<'));
+  const own = await drawCart({ settings: readCartSettings({ title: 'Your bag', emptyText: 'Nothing here yet', checkoutLabel: 'Pay now' }) });
+  assert.ok(own.includes('>Your bag<') && own.includes('>Pay now<'));
+  assert.ok(!own.includes('>Your cart<') && !own.includes('>Proceed to checkout<'), 'no default beside the owner\'s words');
 });
 
 test('ALLOW: custom words are read; REFUSE: an empty or over-long word falls back', () => {
@@ -64,20 +75,28 @@ test('ALLOW: custom words are read; REFUSE: an empty or over-long word falls bac
   assert.equal(readCartSettings('junk').title, 'Your cart');
 });
 
-test('REFUSE: under the minimum the button stays disabled; ALLOW: exactly at it', () => {
+test('REFUSE: under the minimum the button stays disabled; ALLOW: exactly at it', async () => {
   assert.equal(minimumLine(15, 20), 'Minimum order $20. Add $5 more.');
   assert.equal(minimumLine(19.99, 20), 'Minimum order $20. Add $0.01 more.');
   assert.equal(minimumLine(20, 20), null);
   assert.equal(minimumLine(0.1 + 0.2, 0.3), null, 'compared in cents, not floats');
   assert.equal(minimumLine(5, null), null);
   assert.match(dialog, /const belowMinimum = minimumLine\(total, settings\.minimumOrder\);/, 'on the total after the code');
-  assert.match(dialog, /disabled=\{!itemsArray\.length \|\| loadingCheckout \|\| Boolean\(belowMinimum\) \|\| choiceMissing\}/);
+  assert.match(dialog, /belowMinimum,\n/, 'the dialog hands its minimum line to the window');
+  assert.match(cartWindow, /belowMinimum: state\.belowMinimum,/);
+  const below = await drawCart({ belowMinimum: minimumLine(15, 20) });
+  assert.match(buttonTagBefore(below, '>Proceed to checkout<'), /\bdisabled=""/, 'Checkout is off below the minimum');
+  assert.ok(below.includes('Minimum order $20. Add $5 more.'));
+  assert.doesNotMatch(buttonTagBefore(await drawCart({ belowMinimum: minimumLine(20, 20) }), '>Proceed to checkout<'), /\bdisabled=""/, 'on at it');
 });
 
-test('ALLOW: the promo box hides when switched off', () => {
+test('ALLOW: the promo box hides when switched off', async () => {
   assert.equal(readCartSettings({ showPromo: false }).showPromo, false);
   // F426 D4 (release C): the dialog asks one rule, the switch AND the plan.
-  assert.match(dialog, /\{itemsArray\.length > 0 && showsPromoBox\(settings, siteData\?\.tier\) \? \(/);
+  assert.match(dialog, /showsPromo: showsPromoBox\(settings, siteData\?\.tier\),/);
+  assert.match(cartWindow, /\.\.\.\(state\.showsPromo \? \{ onApplyCode: on\.onApplyCode, onRemoveCode: on\.onRemoveCode \} : \{\}\)/);
+  assert.ok(!(await drawCart({ showsPromo: false })).includes('Promo code'), 'no box when the rule says no');
+  assert.ok((await drawCart({ showsPromo: true })).includes('Promo code'), 'control: the box when it says yes');
 });
 
 test('ALLOW: a pickup time and a note ride checkout; the note is cleaned and capped', () => {
@@ -104,7 +123,7 @@ test('REFUSE: checkout never forwards a fee, and nothing without a site id', () 
   assert.match(route, /\.\.\.extras,/);
 });
 
-test('ALLOW: the cart shows the server\'s delivery words and total line; REFUSE: malformed answers show nothing', () => {
+test('ALLOW: the cart shows the server\'s delivery words and total line; REFUSE: malformed answers show nothing', async () => {
   const inArea = readDeliveryQuote({ lines: [], delivery: { inArea: true, feeCents: 500, freeOverCents: 4000, minimumCents: null, waived: false, words: 'We deliver to 60614. Delivery $5.' } });
   assert.equal(inArea?.words, 'We deliver to 60614. Delivery $5.');
   assert.equal(deliveryTotalLine(inArea), 'Delivery $5');
@@ -113,9 +132,11 @@ test('ALLOW: the cart shows the server\'s delivery words and total line; REFUSE:
   assert.equal(deliveryTotalLine(out), null);
   assert.equal(readDeliveryQuote({ delivery: { inArea: 'yes', words: 'x' } }), null);
   assert.equal(readDeliveryQuote({ lines: [] }), null);
-  const choices = fs.readFileSync(new URL('../../components/Navigation/CartChoices.tsx', import.meta.url), 'utf8');
   // F54 L-10 D6 moved the "Pickup is available." rule into deliveryAnswerLine (f54Cart.test.ts pins it).
-  assert.match(choices, /\{deliveryAnswerLine\(delivery, choices\.includes\("pickup"\)\)\}/);
+  assert.match(cartWindow, /deliveryAnswer: input\.delivery \? deliveryAnswerLine\(input\.delivery, input\.choices\.includes\("pickup"\)\) : null,/);
+  const drawn = await renderCartChoices(cartWindowChoices(choicesInput({ choices: ['delivery'], kind: 'delivery', zip: '60614', delivery: inArea })));
+  assert.ok(drawn.includes('We deliver to 60614. Delivery $5.'), 'the server\'s words, drawn');
+  assert.ok(!(await renderCartChoices(cartWindowChoices(choicesInput({ choices: ['delivery'], kind: 'delivery', zip: '60614', delivery: null })))).includes('We deliver to'));
 });
 
 test('ALLOW: once saved, pickup and delivery are offered together only when Local delivery is on and shown', () => {
@@ -173,13 +194,14 @@ test('ALLOW (B3): Pickup works when chosen, with a time when pickup times are on
   assert.equal(currentKind(['pickup'], 'delivery'), 'pickup', 'a pick no longer offered falls back to the default');
 });
 
-test('REFUSE (review note 2): pickup times on with none offered says so and blocks, never a doomed checkout', () => {
+test('REFUSE (review note 2): pickup times on with none offered says so and blocks, never a doomed checkout', async () => {
   const settings = readCartSettings({ pickup: { on: true } });
   assert.equal(choiceBlock({ settings, kind: 'pickup', pickupOffered: false, pickupAt: null, deliveryInArea: false }), 'no-pickup-times');
   assert.equal(NO_PICKUP_TIMES, 'No pickup times right now.');
-  const choicesSrc = fs.readFileSync(new URL('../../components/Navigation/CartChoices.tsx', import.meta.url), 'utf8');
-  assert.match(choicesSrc, /\{noPickupTimes \? \(/);
-  assert.match(dialog, /noPickupTimes=\{blocked === "no-pickup-times"\}/);
+  assert.ok((await renderCartChoices(cartWindowChoices(choicesInput({ noPickupTimes: true })))).includes(NO_PICKUP_TIMES));
+  assert.ok(!(await renderCartChoices(cartWindowChoices(choicesInput({ noPickupTimes: false })))).includes(NO_PICKUP_TIMES), 'control');
+  assert.match(dialog, /noPickupTimes: blocked === "no-pickup-times",/);
+  assert.match(cartWindow, /checkoutDisabled: state\.choiceMissing,/, 'the block keeps Checkout off');
 });
 
 test('REFUSE: a shop rule keeps the cart open with its own words; an unknown code does not pass', () => {
@@ -247,7 +269,8 @@ test('REFUSE (F426 D4): a Free or Basic shop, or one with no known plan, draws n
 
 // F429 part 2 (release C; QR-18 2b; walk D-12): the pickup day row offers only
 // days with a time left, read off the renderer's real `pickupWindows`.
-const choices = fs.readFileSync(new URL('../../components/Navigation/CartChoices.tsx', import.meta.url), 'utf8');
+// TPL-F418: the days are read in the dialog now (CartChoices moved whole into the engine).
+const choices = dialog;
 
 function offeredDays(): <T extends { times: readonly unknown[] }>(days: readonly T[]) => T[] {
   const ns = cartSettingsModule as unknown as Record<string, unknown>; // named exports, checked below

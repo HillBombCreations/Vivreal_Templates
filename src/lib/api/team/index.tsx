@@ -1,15 +1,16 @@
 import 'server-only';
 import type { TeamData, CMSTeamData } from '@/types/Team';
 import { clientFetchCached, SITE_CACHE_TTL_SECONDS } from '@/lib/api/client';
+import { collectionFloor } from '@/lib/api/floor/storefrontCollections';
 import { collectionTags } from '@/lib/api/cacheTags';
 import { readOrDegrade } from '@/lib/api/degradedRead';
 import { readRichTextImageUrls } from '@/lib/api/richTextImageUrls';
 import { getSignedUrl, getSrcSet } from '@/lib/api/media';
 import { withRecordDate } from '@/lib/api/recordDate';
 import { cmsSlugField } from '@/lib/detail/readableSegment';
+import { currentSiteId } from '@/lib/site/currentSite';
 
 const TEAMMEMBERS_ID = process.env.TEAMMEMBERS_ID || '';
-const SITE_ID = process.env.SITE_ID || '';
 
 interface PaginatedResponse<T> {
   items: T[];
@@ -25,19 +26,22 @@ interface PaginatedResponse<T> {
  * `clientFetchSafe`, so a detail render always re-hit VR_Client_API (billing
  * the customer's quota for crawler traffic) and carried no cache tag, leaving
  * a Studio edit to a team member with nothing to invalidate. It now shares the
- * `collection:<id>` + `site:<id>` tags every other collection read uses, so
- * `POST /api/revalidate` drops it on `content.*`/`collection.*`.
+ * `collection:<id>` + `site:<id>` tags every other collection read uses
+ * (release E: a save bumps the site version, which every content read carries as `v=`).
  *
  * `collectionId` comes from the page's Studio binding (`getPageCollectionId`),
  * not from a query string, so the cache key space is bounded by site config.
  */
 export async function getTeamMembersRead(
-  collectionId?: string
+  collectionId: string | undefined,
+  storefront: ReadonlySet<string>
 ): Promise<{ members: TeamData[]; degraded: boolean; fromFloor: boolean; richTextImageUrls: Record<string, string> }> {
   const id = collectionId || TEAMMEMBERS_ID;
   // No roster collection configured. An answer, not a silence: this page's
   // member URLs genuinely address nothing.
   if (!id) return { members: [], degraded: false, fromFloor: false, richTextImageUrls: {} };
+  // T1: the current site, from the one site context.
+  const siteId = await currentSiteId();
   const { value: res, degraded, fromFloor } = await readOrDegrade<PaginatedResponse<CMSTeamData>>(
     () => ({ items: [], totalCount: 0 }),
     (fallback) =>
@@ -46,7 +50,10 @@ export async function getTeamMembersRead(
         fallback,
         SITE_CACHE_TTL_SECONDS,
         undefined,
-        collectionTags(SITE_ID, id)
+        collectionTags(siteId, id),
+        // Owner decision 2 (F-TPL-5): a storefront's collection is never
+        // floored, whichever reader reads it (../floor/storefrontCollections.ts).
+        collectionFloor(storefront, id)
       )
   );
 
@@ -77,6 +84,6 @@ export async function getTeamMembersRead(
  * a degraded roster read made `teamMembers.find(...)` miss, and that miss was a
  * real 404 on a live member.
  */
-export async function getTeamMembers(collectionId?: string): Promise<TeamData[]> {
-  return (await getTeamMembersRead(collectionId)).members;
+export async function getTeamMembers(collectionId: string | undefined, storefront: ReadonlySet<string>): Promise<TeamData[]> {
+  return (await getTeamMembersRead(collectionId, storefront)).members;
 }

@@ -46,17 +46,23 @@ test('ALLOW: a request forwards to Client API with the site key and only the val
 });
 
 test('ALLOW: the visitor\'s address rides to Client so its per-visitor limit is per visitor', async () => {
+  // Release E (TPL-F416-1): the route hands in the site's upstream headers (src/lib/hosting/siteUpstream.ts),
+  // the signed visitor token with the address it read from CloudFront-Viewer-Address alone
+  // (viewerToken.test.ts); the proxy forwards them as they are, and the site key stays its own.
   const { calls, fetchImpl } = spy();
-  await handleBookingRoute('request', post(REQUEST, { 'cloudfront-viewer-address': '[2001:db8::7]:443', 'x-forwarded-for': '10.0.0.1' }), ENV, fetchImpl);
-  assert.equal(calls[0].init.headers['x-forwarded-for'], '2001:db8::7', 'CloudFront viewer address wins, unbracketed, port dropped');
-  await handleBookingRoute('request', post(REQUEST, { 'x-forwarded-for': '203.0.113.9' }), ENV, fetchImpl);
-  assert.equal(calls[1].init.headers['x-forwarded-for'], '203.0.113.9');
+  const upstreamHeaders = { 'x-vivreal-viewer': 'v1.visitor-token', 'x-forwarded-for': '2001:db8::7', Authorization: 'not-the-key' };
+  await handleBookingRoute('request', post(REQUEST, { 'x-forwarded-for': '10.0.0.1' }), { ...ENV, upstreamHeaders }, fetchImpl);
+  assert.equal(calls[0].init.headers['x-forwarded-for'], '2001:db8::7', 'the address the token signs, never the visitor\'s own header');
+  assert.equal(calls[0].init.headers['x-vivreal-viewer'], 'v1.visitor-token');
+  assert.equal(calls[0].init.headers.Authorization, 'site-key-123', 'the site key is never replaced');
 });
 
-test('REFUSE: with no visitor address no header is invented', async () => {
+test('REFUSE: with no visitor address no header is invented, and the visitor\'s own header never rides', async () => {
   const { calls, fetchImpl } = spy();
   await handleBookingRoute('request', post(REQUEST), ENV, fetchImpl);
   assert.equal('x-forwarded-for' in calls[0].init.headers, false);
+  await handleBookingRoute('request', post(REQUEST, { 'x-forwarded-for': '203.0.113.9', 'cloudfront-viewer-address': '203.0.113.9:443' }), ENV, fetchImpl);
+  assert.equal('x-forwarded-for' in calls[1].init.headers, false, 'the proxy reads no address header itself');
 });
 
 test('REFUSE: a filled honeypot is answered as sent and never forwarded', async () => {

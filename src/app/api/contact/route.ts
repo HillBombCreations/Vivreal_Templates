@@ -1,4 +1,6 @@
+import { siteUpstreamHeaders } from "@/lib/hosting/siteUpstream";
 import { NextRequest, NextResponse } from "next/server";
+import { currentSiteAndKey } from "@/lib/site/currentSite";
 import * as Sentry from "@sentry/nextjs";
 import { upstreamErrorForVisitor } from "@/lib/upstreamErrorText";
 import { mergeAttributionCustomFields } from "@/lib/leadAttribution";
@@ -13,6 +15,8 @@ import { createCaptureThrottle } from "@/lib/api/captureThrottle";
 import {
   classifyContactForm,
   isBlankText,
+  isMessageOptional,
+  listIdToForward,
   messageToForward,
   missingRequiredContactFields,
   withFormTypeMarker,
@@ -20,7 +24,8 @@ import {
   type RequiredContactField,
 } from "@/lib/contactSubmission";
 
-export const runtime = "edge";
+// Release E (hosting design 6.3): Node, so this route reads the one site resolver's keys (an edge route cannot).
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 interface ContactPayload {
@@ -62,6 +67,13 @@ interface ContactPayload {
    * BEFORE the renderer bump ships (deploy-order note in the plan).
    */
   company_website?: string;
+  /**
+   * Release E, F933: `false` (the JSON boolean only) when the form's settings
+   * make the message optional; see `isMessageOptional`.
+   */
+  messageRequired?: unknown;
+  /** Release E, F828: the form section's bound list; see `listIdToForward`. */
+  listId?: unknown;
   /** F607: accepted from an older form and type-checked, never forwarded (see `siteName`). */
   branding?: {
     primary?: string;
@@ -86,7 +98,7 @@ const CONTACT_REJECTION_CAPTURES = createCaptureThrottle();
  * the caller knows to flush it before the response: this route runs on the
  * edge, and Amplify can freeze the instance the moment the response is sent.
  */
-function captureRejection(details: {
+function captureRejection(siteId: string, details: {
   formType: ContactFormType;
   stage: "missing-fields" | "upstream-rejected";
   missingFields?: readonly RequiredContactField[];
@@ -102,12 +114,14 @@ function captureRejection(details: {
   if (!gate.capture) return false;
   Sentry.captureMessage(
     CONTACT_REJECTED_MESSAGE,
-    buildContactRejectionCapture({ ...details, siteId: process.env.SITE_ID, suppressed: gate.suppressed }),
+    buildContactRejectionCapture({ ...details, siteId, suppressed: gate.suppressed }),
   );
   return true;
 }
 
 export async function POST(request: NextRequest) {
+  // T1: the site and key of this request (the one site context).
+  const { siteId, apiKey } = await currentSiteAndKey();
   let body: ContactPayload;
   try {
     body = (await request.json()) as ContactPayload;
@@ -123,11 +137,13 @@ export async function POST(request: NextRequest) {
   // arrive with a blank message and is accepted. A plain contact message still
   // needs one. See `@/lib/contactSubmission`.
   const formType = classifyContactForm(body.customFields);
-  const missingFields = missingRequiredContactFields(body, formType);
+  // Release E, F933: a message-optional form (the boolean only) may send none.
+  const messageOptional = isMessageOptional(body);
+  const missingFields = missingRequiredContactFields(body, formType, { messageOptional });
   if (missingFields.length > 0) {
     // A refused submission is a lost lead, so it reaches Sentry (by field
     // name, never value). A filled honeypot is a bot, not a lead: no capture.
-    if (isBlankText(body.company_website) && captureRejection({ formType, stage: "missing-fields", missingFields })) {
+    if (isBlankText(body.company_website) && captureRejection(siteId, { formType, stage: "missing-fields", missingFields })) {
       await Sentry.flush(1500);
     }
     return NextResponse.json(
@@ -137,7 +153,8 @@ export async function POST(request: NextRequest) {
   }
   // VR_Client_API refuses an empty `message` (`Joi.string().required()`), so a
   // migration request with no notes sends a fixed sentence instead.
-  const message = messageToForward(body.message);
+  const message = messageToForward(body.message, { messageOptional });
+  const listId = listIdToForward(body.listId);
 
   // review-templates-184.md P2-1: `resolveContactRecipient()` runs
   // `body.siteName?.trim()`, which throws a TypeError on a non-string value
@@ -203,7 +220,7 @@ export async function POST(request: NextRequest) {
         recipientLookupFailed = true;
         Sentry.captureMessage(
           CONTACT_RECIPIENT_FAILURE_MESSAGE,
-          buildContactRecipientFailureCapture({ siteId: process.env.SITE_ID, reason }),
+          buildContactRecipientFailureCapture({ siteId, reason }),
         );
       },
     });
@@ -242,12 +259,11 @@ export async function POST(request: NextRequest) {
       mergeAttributionCustomFields(
         body.customFields,
         request.headers.get("cookie"),
-        process.env.SITE_ID,
+        siteId,
       ),
       formType,
-      process.env.SITE_ID,
+      siteId,
     );
-    const apiKey = process.env.API_KEY;
     const clientApiUrl =
       process.env.NEXT_PUBLIC_CLIENT_API ?? "https://client.vivreal.io";
 
@@ -256,6 +272,7 @@ export async function POST(request: NextRequest) {
       headers: {
         "Content-Type": "application/json",
         Authorization: apiKey ?? "",
+        ...(await siteUpstreamHeaders(request)),
       },
       // F607 (release C, SW-C3): no `siteName` and no `customHtml`. The owner's
       // email takes the business name, logo and colours from the stored
@@ -279,10 +296,14 @@ export async function POST(request: NextRequest) {
         // that today exist only inside the email HTML. `JSON.stringify`
         // drops an `undefined` value, so an absent SITE_ID/customFields
         // simply omits the key rather than sending a null placeholder.
-        siteId: process.env.SITE_ID || undefined,
+        siteId: siteId || undefined,
         customFields,
         // Task 14 item 4b — forward the honeypot verbatim when present.
         company_website: body.company_website,
+        // Release E, TPL-CONTACT-BODY (F933, F828): each key only when it
+        // holds, so a form not set so sends exactly what it did before.
+        ...(messageOptional ? { messageRequired: false } : {}),
+        ...(listId ? { listId } : {}),
       }),
     });
 
@@ -292,7 +313,7 @@ export async function POST(request: NextRequest) {
       // VR_Client_API answers 2xx whenever it stored the submission, so a
       // non-2xx means nothing was kept. Status only: its error body can quote
       // the value it refused.
-      if (captureRejection({ formType, stage: "upstream-rejected", upstreamStatus: res.status })) {
+      if (captureRejection(siteId, { formType, stage: "upstream-rejected", upstreamStatus: res.status })) {
         flushPromise = Sentry.flush(1500);
       }
       return NextResponse.json(

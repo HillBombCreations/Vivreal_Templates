@@ -7,7 +7,7 @@
     "dev": "next dev --turbopack",
     "dev:linked": "node ../vivreal-site-renderer/scripts/dev-sync.js && next dev --turbopack",
     "prebuild": "node checks/assert-no-renderer-overlay.mjs",
-    "build": "node scripts/build-with-snapshot.mjs",
+    "build": "node scripts/build.mjs",
     "start": "next start",
     "lint": "eslint",
     "pretest": "node checks/assert-no-renderer-overlay.mjs",
@@ -15,7 +15,11 @@
     "check:free-year": "node --experimental-strip-types --test checks/freeYearPackage.test.ts"
   },
   "dependencies": {
-    "@hillbombcreations/site-renderer": "1.103.5",
+    "@aws-sdk/client-dynamodb": "3.1185.0",
+    "@aws-sdk/client-s3": "3.1185.0",
+    "@aws-sdk/client-secrets-manager": "3.1185.0",
+    "@aws-sdk/client-sqs": "3.1185.0",
+    "@hillbombcreations/site-renderer": "1.106.2",
     "@lottiefiles/react-lottie-player": "^3.6.0",
     "@radix-ui/react-accordion": "^1.2.12",
     "@radix-ui/react-alert-dialog": "^1.1.15",
@@ -84,6 +88,10 @@
   "overrides": {
     "next": {
       "postcss": "^8.5.10"
+    },
+    "glob": {
+      ".": "14.0.6",
+      "minimatch": "11.0.10"
     }
   }
 }

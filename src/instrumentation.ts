@@ -1,5 +1,6 @@
 import { isSentryReportingEnabled, resolveSentryEnvironment } from "@/lib/sentry/reportingGate";
 import { scrubBreadcrumbCredentials, scrubServerEvent } from "@/lib/sentry/scrubCredentials";
+import { currentSiteMode } from "@/lib/hosting/siteMode";
 import { allowOnlyHeartbeat, HEARTBEAT_FLUSH_MS, HEARTBEAT_MESSAGE, HEARTBEAT_SERVICE } from "@/lib/sentry/heartbeat";
 
 // V7.319: the same environment gate as the browser (src/instrumentation-client.ts).
@@ -15,6 +16,20 @@ const sentryEnabled = isSentryReportingEnabled({
 
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
+    // Release E TPL-FLEET-CRED: the shared server reads its fleet credential before it takes any
+    // request, and a short, empty or unreadable one stops the start (src/lib/hosting/resolver.ts).
+    // The line names the error's class and reason only, never the value.
+    if (currentSiteMode() === "shared" && process.env.NEXT_PHASE !== "phase-production-build") {
+      const { loadFleetCredential } = await import("@/lib/hosting/resolver");
+      try {
+        await loadFleetCredential();
+      } catch (err) {
+        // Our own two errors carry a reason and never a value; anything else (an SDK error) by class only.
+        const reason = err instanceof Error ? (err.name.startsWith("Fleet") ? `${err.name}: ${err.message}` : err.name) : typeof err;
+        console.error(`[siteServer] start refused: ${reason}`);
+        process.exit(1);
+      }
+    }
     const Sentry = await import("@sentry/nextjs");
     const client = Sentry.init({
       dsn: process.env.NEXT_PUBLIC_SENTRY_DSN,

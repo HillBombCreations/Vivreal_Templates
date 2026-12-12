@@ -97,7 +97,7 @@ test("REFUSE: no unconfirmed line says the order does not exist, congratulates, 
 });
 
 // F48: the back-link is `shopHrefFrom(findShopPage(siteData.pageConfigs))`
-// (`app/[slug]/page.tsx`, pinned in ConfirmedOrderGate.test.ts). The renderer's
+// (`app/sr/[site]/[v]/[slug]/page.tsx`, pinned in ConfirmedOrderGate.test.ts). The renderer's
 // barrel cannot load under `node --test`, so its `findShopPage` is read from the
 // INSTALLED, pinned build by file URL, and composed here exactly as the page does.
 type FindShopPage = (pages: readonly (ShopPage & { format?: string; blocks?: unknown })[] | undefined | null) => ShopPage | undefined;

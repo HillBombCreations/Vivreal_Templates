@@ -5,10 +5,9 @@ import type { SiteData } from '@/types/SiteData';
  * site snapshot gives us anything.
  *
  * Since the render floor (vivreal-hq docs/bugs/site-first-read-fallback), a
- * failed or empty siteDetails read is answered from the snapshot the deploy
- * build wrote (`../snapshot/floor.ts`), so this constant is reached only when
- * that file is missing from the deployment (`site.snapshot.missing`) or holds
- * no siteDetails entry. Everything below describes that remaining case.
+ * failed or empty siteDetails read is answered from the site's floor copy
+ * (`../floor/siteFloor.ts`), so this constant is reached only when the server
+ * has no floor store or the floor holds no siteDetails copy for this version. Everything below describes that remaining case.
  *
  * Lives in its own plain `.ts` module (not `./index.tsx`, which is `server-only`
  * and carries JSX and so cannot be loaded by the plain-Node test runner) purely
@@ -17,8 +16,8 @@ import type { SiteData } from '@/types/SiteData';
 export const FALLBACK_SITE_DATA: SiteData = {
   // FAIL CLOSED on an upstream outage.
   //
-  // ISR migration Phase 3 changed the blast radius of this constant on a site
-  // that has opted into `SITE_RENDER_MODE=isr`, and the change is worth stating
+  // ISR migration Phase 3 changed the blast radius of this constant on an ISR
+  // site (every site's `/sr/` pages since release E), and the change is worth stating
   // rather than discovering. `robots.tsx` used to be `force-dynamic`, so this
   // was re-evaluated on EVERY request and an outage's effect ended the moment
   // the outage did. Under ISR a render built from this fallback used to be

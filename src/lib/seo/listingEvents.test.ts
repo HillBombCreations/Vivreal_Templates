@@ -99,7 +99,7 @@ function serve(page: Record<string, unknown>, origin: string | null = ORIGIN) {
   const input = inputFor(page);
   const html = renderToStaticMarkup(createElement('div', null, composition.composePage(input as Parameters<typeof composition.composePage>[0])));
   const rows = eventRows(input.page, input.data, { ...input.options, pages: input.pages, isHome: input.isHome }) as Row[];
-  const events = buildListingEventsJsonLd(rows, { origin, pagePath: '/markets', timezone: PHOENIX, organizationId: `${ORIGIN}/#organization`, page: input.page }) as Event[];
+  const events = buildListingEventsJsonLd(rows, { origin, pagePath: '/markets', timezone: PHOENIX, organizationId: `${ORIGIN}/#organization` }) as Event[];
   return { html, rows, events };
 }
 
@@ -239,9 +239,9 @@ test('REFUSE: a drawn row with no street in its own place has no Event, and the 
 test('REFUSE: a day stored as midnight on the shop clock is a date, never a midnight start', () => {
   const { buildListingEventsJsonLd } = helpers();
   const row = (instant: string): Row => ({ blockId: 'blk_agenda', name: 'Friday Night Standup', start: { instant, timeZone: 'America/Chicago' }, place: 'Uptown Taproom: 1265 W Wilson Ave', anchor: 'item-a1', detailUrl: '/shows/friday' });
-  const [midnight] = buildListingEventsJsonLd([row('2026-07-24T05:00:00.000Z')], { origin: ORIGIN, pagePath: '/shows', page: { blocks: [] } }) as Event[];
+  const [midnight] = buildListingEventsJsonLd([row('2026-07-24T05:00:00.000Z')], { origin: ORIGIN, pagePath: '/shows' }) as Event[];
   assert.equal(midnight.startDate, '2026-07-24', 'the day the card draws');
-  const [evening] = buildListingEventsJsonLd([row('2026-07-25T00:00:00.000Z')], { origin: ORIGIN, pagePath: '/shows', page: { blocks: [] } }) as Event[];
+  const [evening] = buildListingEventsJsonLd([row('2026-07-25T00:00:00.000Z')], { origin: ORIGIN, pagePath: '/shows' }) as Event[];
   assert.equal(evening.startDate, '2026-07-24T19:00:00-05:00', 'control: a real time is kept, in the shop zone');
   assert.equal(midnight.url, `${ORIGIN}/shows/friday`);
 });
@@ -252,7 +252,7 @@ test('REFUSE: no durable origin, no Events; ALLOW: at most 50 on a page', () => 
   const many: Row[] = Array.from({ length: 60 }, (_, i) => ({
     blockId: 'blk_schedule', name: `Stop ${i}`, start: { instant: `${YEAR}-04-01T15:00:00.000Z` }, place: `${100 + i} N Central Ave`, anchor: `item-r${i}`, detailUrl: null,
   }));
-  const events = buildListingEventsJsonLd(many, { origin: ORIGIN, pagePath: '/', timezone: PHOENIX, page: { blocks: [] } }) as Event[];
+  const events = buildListingEventsJsonLd(many, { origin: ORIGIN, pagePath: '/', timezone: PHOENIX }) as Event[];
   assert.equal(events.length, 50);
   assert.equal(events[0].url, `${ORIGIN}/#item-r0`, 'the home page anchors off the bare origin');
 });
@@ -272,8 +272,8 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
 
 test('SOURCE: each composed render site gives eventRows the exact input it gives composePage', () => {
   const sites: Array<[string, RegExp, RegExp]> = [
-    [path.join('app', 'page.tsx'), /composePage\(composeInput\)/, /pageListingEventsJsonLd\(siteData, composeInput, "\/"\)/],
-    [path.join('app', '[slug]', 'page.tsx'), /composePage\(composeInput\)/, /pageListingEventsJsonLd\(siteData, composeInput, `\/\$\{composedPage\.slug \?\? ""\}`\)/],
+    [path.join('app', 'sr', '[site]', '[v]', 'page.tsx'), /composePage\(composeInput\)/, /pageListingEventsJsonLd\(siteData, composeInput, "\/"\)/],
+    [path.join('app', 'sr', '[site]', '[v]', '[slug]', 'page.tsx'), /composePage\(composeInput\)/, /pageListingEventsJsonLd\(siteData, composeInput, `\/\$\{composedPage\.slug \?\? ""\}`\)/],
     [path.join('lib', 'renderComposedPage.tsx'), /composePage\(composeInput\)/, /pageListingEventsJsonLd\(siteData, composeInput, `\/\$\{composedPage\.slug \?\? ''\}`\)/],
   ];
   for (const [file, composed, marked] of sites) {
@@ -294,7 +294,7 @@ test('SOURCE: the show detail arm and the listing builder are the only Event bui
   const files = sourceFiles(SRC);
   assert.ok(files.length > 200, `positive control: read ${files.length} source files`);
   const builderCalls = files.flatMap((f) => (fs.readFileSync(f, 'utf8').match(/(?<!function )buildShowEventJsonLd\(/g) ?? []).map(() => path.relative(SRC, f)));
-  assert.deepEqual(builderCalls.sort(), [path.join('app', '[slug]', '[itemId]', 'page.tsx'), path.join('components', 'JsonLd', 'eventSchema.ts')].sort());
+  assert.deepEqual(builderCalls.sort(), [path.join('app', 'sr', '[site]', '[v]', '[slug]', '[itemId]', 'page.tsx'), path.join('components', 'JsonLd', 'eventSchema.ts')].sort());
   const listingCallers = files.filter((f) => /buildListingEventsJsonLd\(/.test(fs.readFileSync(f, 'utf8')) && !f.endsWith('eventSchema.ts')).map((f) => path.relative(SRC, f));
   assert.deepEqual(listingCallers, [path.join('lib', 'seo', 'listingEvents.ts')]);
 });

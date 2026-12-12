@@ -10,7 +10,7 @@ import { stripComments } from "../../lib/source/stripComments.ts";
  */
 const componentSrc = fs.readFileSync(new URL("./ConfirmedOrderGate.tsx", import.meta.url), "utf8");
 const component = stripComments(componentSrc);
-const page = stripComments(fs.readFileSync(new URL("../../app/[slug]/page.tsx", import.meta.url), "utf8"));
+const page = stripComments(fs.readFileSync(new URL("../../app/sr/[site]/[v]/[slug]/page.tsx", import.meta.url), "utf8"));
 
 test("comment stripping did not eat the code (control)", () => {
   assert.ok(component.includes("export default function ConfirmedOrderGate"));

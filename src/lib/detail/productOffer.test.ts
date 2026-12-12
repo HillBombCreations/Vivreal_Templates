@@ -396,7 +396,7 @@ const source = (relative: string): string =>
   readFileSync(new URL(relative, import.meta.url), 'utf8');
 
 test('SOURCE PIN: the route reads product fields for the RENDERED variant', () => {
-  const whole = source('../../app/[slug]/[itemId]/page.tsx');
+  const whole = source('../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx');
   const start = whole.indexOf('const offerVariant = offerVariantKey(');
   assert.ok(start > 0, 'sanity: the variant resolution was not found, this pin read nothing');
   const arm = whole.slice(start, whole.indexOf('const productJsonLd', start));
@@ -420,7 +420,7 @@ test('SOURCE PIN: availability is resolved at the SAME variant as the price', ()
   // An aggregate here would pair a whole-product "in stock" with one variant's
   // price, which stops being jointly true the moment that variant is the sold
   // out one.
-  const whole = source('../../app/[slug]/[itemId]/page.tsx');
+  const whole = source('../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx');
   const start = whole.indexOf('const productStock =');
   assert.ok(start > 0, 'sanity: the stock resolution was not found');
   const block = whole.slice(start, start + 400);

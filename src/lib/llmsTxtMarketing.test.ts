@@ -1,4 +1,5 @@
-import { test, afterEach } from 'node:test';
+import { test, afterEach, mock } from 'node:test';
+import { giveSite } from '../testSupport/giveSite.ts';
 import assert from 'node:assert/strict';
 import { MARKETING_LLMS_LINES, withMarketingLlmsSection } from './llmsTxtMarketing.ts';
 import { fetchLlmsTxt } from './llmsTxtProxy.ts';
@@ -57,8 +58,7 @@ test('control: the retired check fires on the upstream text the audit flagged', 
 });
 
 test('ALLOW: the proxy appends the section on vivreal.io for a 200', async () => {
-  process.env.API_KEY = 'k';
-  process.env.SITE_ID = VIVREAL_MARKETING_SITE_ID;
+  giveSite(mock, { siteId: VIVREAL_MARKETING_SITE_ID, credentials: { apiKey: 'k' } });
   stubUpstream(UPSTREAM, 200);
   const result = await fetchLlmsTxt();
   assert.equal(result.status, 200);
@@ -66,12 +66,11 @@ test('ALLOW: the proxy appends the section on vivreal.io for a 200', async () =>
 });
 
 test('REFUSE: the proxy passes a customer body, and any non-200, through untouched', async () => {
-  process.env.API_KEY = 'k';
-  process.env.SITE_ID = CUSTOMER_SITE_ID;
+  giveSite(mock, { siteId: CUSTOMER_SITE_ID, credentials: { apiKey: 'k' } });
   stubUpstream(UPSTREAM, 200);
   assert.equal((await fetchLlmsTxt()).body, UPSTREAM);
 
-  process.env.SITE_ID = VIVREAL_MARKETING_SITE_ID;
+  giveSite(mock, { siteId: VIVREAL_MARKETING_SITE_ID });
   stubUpstream('Site not found.', 404);
   const missing = await fetchLlmsTxt();
   assert.equal(missing.status, 404);

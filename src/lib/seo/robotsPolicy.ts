@@ -14,7 +14,7 @@ import { resolveSiteOrigin, resolveSitePublicBase } from '../og/siteOrigin.ts';
  * `next.config.ts` checks and inlines into every bundle at BUILD time as
  * `VIVREAL_SITE_PATH_SITES`. Never read from the run-time environment: Amplify
  * compute gets only the names its stored buildSpec copies (CLAUDE.md, the
- * `SITE_RENDER_MODE` trap). Empty on every site that does not set it.
+ * stored-buildSpec trap). Empty on every site that does not set it.
  */
 export const SITE_PATH_SITES: readonly string[] = (process.env.VIVREAL_SITE_PATH_SITES ?? '').split(',').filter((entry) => entry !== '');
 

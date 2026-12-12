@@ -57,7 +57,7 @@ function withJobPermissions(permissionsBlock) {
 
 // --- The repository as it stands -------------------------------------------
 
-test("this repo: parses every workflow, finds exactly the two allowed id-token workflows, reports clean", () => {
+test("this repo: parses every workflow, finds exactly the allowed id-token workflow, reports clean", () => {
   const result = auditWorkflowDir(WORKFLOW_DIR);
   // Assert we parsed something before trusting an empty findings list.
   assert.ok(result.parsed.length >= 3, `parsed only ${result.parsed.length} workflow(s)`);
@@ -89,13 +89,13 @@ test("REFUSE: id-token: write added to free-year-package-check.yml (plan must-fa
   const result = auditWorkflow("free-year-package-check.yml", text);
   assert.equal(result.requestsIdToken, true);
   assert.equal(result.findings.length, 1);
-  assert.match(result.findings[0], /free-year-package-check\.yml.*only promote-stable\.yml and demo-catchup\.yml/);
+  assert.match(result.findings[0], /free-year-package-check\.yml.*only promote-stable\.yml may/);
 });
 
 test("REFUSE: the same plant, run through the directory audit on a local copy of the workflows", () => {
   const dir = mkdtempSync(join(tmpdir(), "wf-plant-"));
   try {
-    for (const name of ["promote-stable.yml", "demo-catchup.yml", "free-year-package-check.yml"]) {
+    for (const name of ["promote-stable.yml", "free-year-package-check.yml"]) {
       writeFileSync(join(dir, name), realWorkflow(name));
     }
     writeFileSync(
@@ -103,7 +103,7 @@ test("REFUSE: the same plant, run through the directory audit on a local copy of
       plant(realWorkflow("free-year-package-check.yml"), /^permissions:\r?\n/m, "permissions:\n  id-token: write\n"),
     );
     const result = auditWorkflowDir(dir);
-    assert.equal(result.parsed.length, 3);
+    assert.equal(result.parsed.length, 2);
     assert.equal(result.findings.length, 1);
     assert.match(result.findings[0], /free-year-package-check\.yml/);
   } finally {
@@ -117,23 +117,29 @@ test("ALLOW: free-year-package-check.yml as it is requests no id-token", () => {
   assert.deepEqual(result.findings, []);
 });
 
-// --- Plan case 2: pull_request_target added to a copy of demo-catchup.yml ---
+// --- Plan case 2: pull_request_target added to a copy of promote-stable.yml ---
 
-test("REFUSE: pull_request_target added to demo-catchup.yml (plan must-fail case 2)", () => {
-  const text = plant(realWorkflow("demo-catchup.yml"), /^on:\r?\n/m, "on:\n  pull_request_target:\n");
-  const result = auditWorkflow("demo-catchup.yml", text);
+test("REFUSE: pull_request_target added to promote-stable.yml (plan must-fail case 2)", () => {
+  const text = plant(realWorkflow("promote-stable.yml"), /^on:\r?\n/m, "on:\n  pull_request_target:\n");
+  const result = auditWorkflow("promote-stable.yml", text);
   assert.equal(result.requestsIdToken, true);
   assert.equal(result.findings.length, 1);
-  assert.match(result.findings[0], /demo-catchup\.yml.*pull_request_target/);
+  assert.match(result.findings[0], /promote-stable\.yml.*pull_request_target/);
 });
 
 test("REFUSE: the same copy under another file name reports both rules", () => {
-  const text = plant(realWorkflow("demo-catchup.yml"), /^on:\r?\n/m, "on:\n  pull_request_target:\n");
-  const result = auditWorkflow("demo-catchup-copy.yml", text);
+  const text = plant(realWorkflow("promote-stable.yml"), /^on:\r?\n/m, "on:\n  pull_request_target:\n");
+  const result = auditWorkflow("promote-stable-copy.yml", text);
   assert.equal(result.findings.length, 2);
 });
 
-test("ALLOW: demo-catchup.yml and promote-stable.yml as they are", () => {
+test("REFUSE: demo-catchup.yml, removed with the per-site fan-out, may no longer request id-token", () => {
+  const result = auditWorkflow("demo-catchup.yml", realWorkflow("promote-stable.yml"));
+  assert.equal(result.findings.length, 1);
+  assert.match(result.findings[0], /demo-catchup\.yml.*only promote-stable\.yml may/);
+});
+
+test("ALLOW: promote-stable.yml as it is", () => {
   for (const name of ID_TOKEN_WORKFLOWS) {
     const result = auditWorkflow(name, realWorkflow(name));
     assert.equal(result.requestsIdToken, true, `${name} should be seen requesting id-token`);
@@ -218,7 +224,7 @@ test("ALLOW: workflow_dispatch, schedule and push on an allowed file", () => {
     "on:\n  schedule:\n    - cron: '0 0 * * 0'",
     "on: [push, workflow_dispatch]",
   ]) {
-    assert.deepEqual(auditWorkflow("demo-catchup.yml", withWorkflowPermissions(ALLOWED_PERMS, on)).findings, [], on);
+    assert.deepEqual(auditWorkflow("promote-stable.yml", withWorkflowPermissions(ALLOWED_PERMS, on)).findings, [], on);
   }
 });
 

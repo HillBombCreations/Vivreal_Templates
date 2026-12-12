@@ -93,10 +93,11 @@ test('[TP-13 REFUSE] no source file under src writes a bare site fetch or Locati
   }
   console.log(`sitePathCoverage: ${files.length} files, ${wrappedFetches} wrapped fetches, ${wrappedLocations} wrapped Locations`);
   assert.deepEqual(all, []);
-  // The 13 own-route fetches of design-help-path.md 2.5, and the five
+  // The 13 own-route fetches of design-help-path.md 2.5 plus the parked page's
+  // signup (release E PARK-TPL-3), and the five
   // hand-built Locations (favicon, llms.txt, MCP connect, preview enable and
   // disable). A count that drops means a site was unwrapped or deleted.
-  assert.equal(wrappedFetches, 13);
+  assert.equal(wrappedFetches, 14);
   assert.equal(wrappedLocations, 5);
 });
 

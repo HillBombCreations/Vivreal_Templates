@@ -37,11 +37,28 @@ export interface FakeNode {
   insertBefore(el: FakeElement, ref: FakeElement | null): FakeElement;
 }
 
+/** One cookie as a browser holds it when `installDom({ cookieScopes: true })`. */
+export interface ScopedCookie {
+  name: string;
+  /** The `Domain` it was set with, lowercased without its leading dot; null for a host-only cookie. */
+  domain: string | null;
+  value: string;
+  /** The exact string the page assigned to `document.cookie` to set it. */
+  raw: string;
+}
+
 export interface DomHarness {
   /** Every element appended anywhere in the document, in insertion order. */
   scripts(): FakeElement[];
   /** Decoded `document.cookie` value for `name`, or null. */
   cookie(name: string): string | null;
+  /** Every string assigned to `document.cookie`, in order, deletes included. */
+  cookieWrites(): string[];
+  /**
+   * The cookies named `name` the browser holds, one per scope (host-only and
+   * each domain). Only with `cookieScopes: true`; empty otherwise.
+   */
+  cookieScopes(name: string): ScopedCookie[];
   setUrl(pathAndQuery: string): void;
   setHostname(hostname: string): void;
   setProtocol(protocol: string): void;
@@ -93,6 +110,14 @@ export function installDom(opts?: {
   hostname?: string;
   protocol?: string;
   path?: string;
+  /**
+   * Hold cookies per scope, as a browser does: a host-only cookie and a
+   * `Domain=` cookie of the same name are two cookies, a delete removes only
+   * the scope it names, and a `Domain` the page's host is not inside is
+   * refused. Off by default, so every existing test keeps the one-jar
+   * behaviour it was written against.
+   */
+  cookieScopes?: boolean;
 }): DomHarness {
   const g = globalThis as Globals;
   // `globalThis.navigator` is an accessor (getter-only) on Node 22, so a plain
@@ -110,6 +135,8 @@ export function installDom(opts?: {
     });
 
   const jar = new Map<string, string>();
+  const scoped = new Map<string, ScopedCookie>();
+  const writes: string[] = [];
   const appended: FakeElement[] = [];
   const storage = new Map<string, string>();
   const session = new Map<string, string>();
@@ -165,13 +192,33 @@ export function installDom(opts?: {
   body.appendChild(anchorScript);
   appended.length = 0; // the anchor is scaffolding, not a tag under test
 
+  /** The scoped jar's setter: a browser's domain-match and per-scope delete, nothing more. */
+  function setScoped(raw: string, name: string, value: string, attrs: string[], expired: boolean) {
+    const domainAttr = attrs.map((a) => /^Domain=(.+)$/i.exec(a)).find(Boolean);
+    const domain = domainAttr ? domainAttr[1].trim().toLowerCase().replace(/^\./, '') : null;
+    const host = location.hostname.toLowerCase();
+    if (domain !== null && host !== domain && !host.endsWith(`.${domain}`)) return; // refused, as a browser does
+    const key = `${name}\n${domain ?? ''}`;
+    if (expired) {
+      scoped.delete(key);
+      return;
+    }
+    scoped.set(key, { name, domain, value, raw });
+  }
+
   const document = {
     get cookie(): string {
+      if (opts?.cookieScopes) {
+        return Array.from(scoped.values())
+          .map((c) => `${c.name}=${c.value}`)
+          .join('; ');
+      }
       return Array.from(jar.entries())
         .map(([k, v]) => `${k}=${v}`)
         .join('; ');
     },
     set cookie(raw: string) {
+      writes.push(raw);
       const parts = raw.split(';').map((s) => s.trim());
       const pair = parts[0] ?? '';
       const attrs = parts.slice(1);
@@ -180,6 +227,10 @@ export function installDom(opts?: {
       const name = pair.slice(0, eq);
       const value = pair.slice(eq + 1);
       const maxAge = attrs.map((a) => /^Max-Age=(-?\d+)$/i.exec(a)).find(Boolean);
+      if (opts?.cookieScopes) {
+        setScoped(raw, name, value, attrs, Boolean(maxAge && Number(maxAge[1]) <= 0));
+        return;
+      }
       if (maxAge && Number(maxAge[1]) <= 0) {
         jar.delete(name);
         return;
@@ -246,9 +297,13 @@ export function installDom(opts?: {
   return {
     scripts: () => appended.slice(),
     cookie: (name: string) => {
-      const raw = jar.get(name);
+      const raw = opts?.cookieScopes
+        ? Array.from(scoped.values()).find((c) => c.name === name)?.value
+        : jar.get(name);
       return raw === undefined ? null : decodeURIComponent(raw);
     },
+    cookieWrites: () => writes.slice(),
+    cookieScopes: (name: string) => Array.from(scoped.values()).filter((c) => c.name === name),
     setUrl: applyUrl,
     setHostname: (hostname: string) => {
       location.hostname = hostname;

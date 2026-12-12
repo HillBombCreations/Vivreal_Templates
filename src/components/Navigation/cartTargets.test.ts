@@ -1,38 +1,36 @@
 /**
  * F813 (release D, backlog F813; design-f749-seasonal-products.md 15 F-3): the
  * cart's Remove item and its Remove from cart button are 44 px (PH-5). The cart
- * panel's Close is F772's (cardDialogs.test.ts). Read from the comment-stripped
- * source, as CartDialog.test.ts reads it (a `use client` module the runner
- * cannot load).
+ * panel's Close is F772's (cardDialogs.test.ts). TPL-F418: the cart is the
+ * engine's window, drawn here from Templates' mapper (src/lib/cart/cartWindow.ts),
+ * so the buttons are read as the engine draws them.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { buttonTagBefore, classTokens, drawCart } from "../../testSupport/cartWindowRender.ts";
 
-const code = readFileSync(new URL("./CartDialog.tsx", import.meta.url), "utf8")
-  .replace(/\{\s*\/\*[\s\S]*?\*\/\s*\}/g, "")
-  .replace(/\/\*[\s\S]*?\*\//g, "")
-  .replace(/(^|[^:])\/\/[^\n]*/g, "$1");
+/** A cart with a line checkout refused, so both buttons are drawn. */
+const refusedCart = () =>
+  drawCart({ refused: { headline: "This item is not for sale right now.", lines: [{ name: "Sourdough loaf" }], onRemove: () => {} } });
 
-/** The class list of the nearest `<button` before `marker` (its aria-label, or its text). */
-function buttonClass(marker: RegExp): string {
-  const at = code.search(marker);
-  assert.ok(at > -1, `no ${marker} in the cart`);
-  const start = code.lastIndexOf("<button", at);
-  assert.ok(start > -1, `no button before ${marker}`);
-  const cls = /className="([^"]+)"/.exec(code.slice(start, at));
-  assert.ok(cls, `the button for ${marker} has a static class list`);
-  return cls[1];
+async function buttons(): Promise<{ remove: string[]; removeRefused: string[] }> {
+  const html = await refusedCart();
+  return {
+    remove: classTokens(buttonTagBefore(html, 'aria-label="Remove item"')),
+    removeRefused: classTokens(buttonTagBefore(html, ">Remove from cart<")),
+  };
 }
 
-test("F813 ALLOW: Remove item is 44 by 44 and Remove from cart 44 tall", () => {
-  const remove = buttonClass(/aria-label="Remove item"/);
-  assert.match(remove, /\bh-11\b/);
-  assert.match(remove, /\bw-11\b/);
-  assert.match(buttonClass(/\{REMOVE_UNAVAILABLE_LABEL\}/), /\bh-11\b/);
+test("F813 ALLOW: Remove item is 44 by 44 and Remove from cart 44 tall", async () => {
+  const { remove, removeRefused } = await buttons();
+  assert.ok(remove.includes("h-11") && remove.includes("w-11"), remove.join(" "));
+  assert.ok(removeRefused.includes("h-11"), removeRefused.join(" "));
 });
 
-test("F813 REFUSE: neither is 32 px (h-8) any more", () => {
-  assert.doesNotMatch(buttonClass(/aria-label="Remove item"/), /\bh-8\b|\bw-8\b/);
-  assert.doesNotMatch(buttonClass(/\{REMOVE_UNAVAILABLE_LABEL\}/), /\bh-8\b/);
+test("F813 REFUSE: neither is 32 px (h-8) any more", async () => {
+  const { remove, removeRefused } = await buttons();
+  assert.ok(!remove.includes("h-8") && !remove.includes("w-8"));
+  assert.ok(!removeRefused.includes("h-8"));
+  // Control: the class reader sees a 32 px button when one is drawn.
+  assert.deepEqual(classTokens('<button class="h-8 w-8">'), ["h-8", "w-8"]);
 });

@@ -23,6 +23,21 @@ import { withSitePath } from '@hillbombcreations/site-renderer/bindings';
  * convention links, byte for byte. The type and sizes are the routes' own
  * (`src/app/icon.tsx` 32 by 32, `src/app/apple-icon.tsx` 180 by 180, PNG).
  */
+/**
+ * Release E (hosting design 6.3): the root icon routes, declared in `metadata.icons` so every page under
+ * `/sr/[site]/[v]` links `/icon` and `/apple-icon` at the root, where the dynamic, request-scoped
+ * routes answer for the host (never an `/sr/` or `/_h/` address in a head link). A site's own
+ * favicon, when it has one, is kept.
+ */
+export const ROOT_ICON_LINKS: Metadata['icons'] = {
+  icon: [{ url: '/icon', type: 'image/png', sizes: '32x32' }],
+  apple: [{ url: '/apple-icon', type: 'image/png', sizes: '180x180' }],
+};
+
+export function withRootIconLinks(metadata: Metadata): Metadata {
+  return metadata.icons ? metadata : { ...metadata, icons: ROOT_ICON_LINKS };
+}
+
 export function basePathIcons(basePath: string): Metadata['icons'] | undefined {
   if (!basePath) return undefined;
   return {

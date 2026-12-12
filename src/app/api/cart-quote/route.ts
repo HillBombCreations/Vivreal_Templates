@@ -1,10 +1,13 @@
+import { siteUpstreamHeaders } from "@/lib/hosting/siteUpstream";
 import { NextRequest, NextResponse } from "next/server";
+import { currentSiteAndKey } from "@/lib/site/currentSite";
 import { redactSecrets } from "@/lib/log/redact";
 import { isCartQuoteRequestLine } from "@/lib/cartQuote";
 import { cleanZip } from "@/lib/cart/cartSettings";
 import { checkoutSiteId } from "@/lib/checkoutRequest";
 
-export const runtime = "edge";
+// Release E (hosting design 6.3): Node, so this route reads the one site resolver's keys (an edge route cannot).
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
@@ -41,16 +44,18 @@ export async function POST(request: NextRequest) {
   // never read. Upstream answers `delivery` beside the lines.
   const rawFulfilment = (body as { fulfilment?: { kind?: unknown; zip?: unknown } } | null)?.fulfilment;
   const zip = rawFulfilment?.kind === "delivery" && typeof rawFulfilment.zip === "string" ? cleanZip(rawFulfilment.zip) : null;
-  const siteId = checkoutSiteId(process.env.SITE_ID);
+  // T1: the site and key of this request (the one site context).
+  const current = await currentSiteAndKey();
+  const siteId = checkoutSiteId(current.siteId);
   const delivery = zip && siteId ? { siteId, fulfilment: { kind: "delivery", zip } } : {};
 
-  const apiKey = process.env.API_KEY;
+  const apiKey = current.apiKey;
   const clientApiUrl = process.env.NEXT_PUBLIC_CLIENT_API ?? "https://client.vivreal.io";
 
   try {
     const res = await fetch(`${clientApiUrl}/tenant/cartQuote`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: apiKey ?? "" },
+      headers: { "Content-Type": "application/json", Authorization: apiKey ?? "", ...(await siteUpstreamHeaders(request)) },
       body: JSON.stringify({
         cartLineItems: cartLineItems.map((l) => ({ price: l.price, quantity: l.quantity })),
         ...delivery,

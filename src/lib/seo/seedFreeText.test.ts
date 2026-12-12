@@ -58,7 +58,7 @@ test('ALLOW (W25f-1): a real description is stripped and cut exactly as before',
   for (const empty of [undefined, null, '', 7, { text: 'a' }]) assert.equal(seedFreeText(empty, 500), undefined);
 });
 
-const page = fs.readFileSync(new URL('../../app/[slug]/[itemId]/page.tsx', import.meta.url), 'utf8');
+const page = fs.readFileSync(new URL('../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx', import.meta.url), 'utf8');
 
 test('REFUSE (W25f-1): every detail description site in the item route goes through seedFreeText', () => {
   const sites = [
@@ -82,10 +82,11 @@ test('REFUSE (W25f-1): no site uses the seed rule as a yes/no check and then pub
 // so no metadata site may call the renderer's rule directly.
 test('REFUSE (F-1): no metadata module calls withoutSeedCopy directly', () => {
   const modules = [
-    '../../app/[slug]/[itemId]/page.tsx',
+    '../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx',
     './detailItemMetaText.ts',
     './productItemMeta.ts',
-    './pageMetaText.ts',
+    // Release E, SEO-E: the page and home summaries left pageMetaText.ts for the engine's searchTextFor,
+    // which drops kit seed copy and disclosure-only values itself (its realWords rung).
     '../../components/JsonLd/schema.ts',
   ];
   for (const rel of modules) {

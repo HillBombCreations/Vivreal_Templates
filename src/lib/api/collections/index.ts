@@ -7,17 +7,18 @@
 import 'server-only';
 
 import { clientFetchCached, SITE_CACHE_TTL_SECONDS } from '../client';
+import type { CollectionFloor } from '../floor/storefrontCollections';
 import { collectionTags, integrationTags } from '../cacheTags';
 import { readOrDegrade } from '../degradedRead';
 import { readRichTextImageUrls } from '../richTextImageUrls';
 import { toContentItem } from './mapItem';
-import { readAllPages } from '../readAllPages';
+import { currentSiteId } from '../../site/currentSite';
+import { readAllListPages } from '../readAllPages';
 import { collectionObjectsPath, integrationObjectsPath, type ListReadOpts } from '../readPaths';
 import { isSocialPostPlatform, toSocialPostItems } from './socialPost';
 import { canonicalIntegrationType } from './socialBand';
 import type { ContentItem } from '@/types/ContentItem';
 
-const SITE_ID = process.env.SITE_ID || '';
 
 /* ------------------------------------------------------------------ */
 /*  Shared types                                                       */
@@ -133,13 +134,18 @@ function unwrap(raw: PaginatedResponse | Record<string, unknown>[]): {
  *
  * @param collectionId - The MongoDB _id of the collection group
  * @param opts         - Pagination, sort, search, and filter options
+ * @param read         - The floor decision, required so no caller can forget
+ *                       it: `collectionFloorFor(pages, id)` (owner decision 2)
  */
 export async function getCollectionItems(
   collectionId: string,
-  opts?: FetchOpts
+  opts: FetchOpts | undefined,
+  read: CollectionFloor
 ): Promise<FetchResult> {
   // The path comes from the one builder the build's fill pass also uses, so
   // the snapshot key and the runtime key cannot differ (../readPaths.ts).
+  // T1: the current site, from the one site context.
+  const siteId = await currentSiteId();
   const { value: raw, degraded, fromFloor } = await readOrDegrade<PaginatedResponse>(
     emptyPage,
     (fallback) =>
@@ -148,7 +154,11 @@ export async function getCollectionItems(
         fallback,
         SITE_CACHE_TTL_SECONDS,
         undefined,
-        collectionTags(SITE_ID, collectionId)
+        collectionTags(siteId, collectionId),
+        // Owner decision 2: a storefront's collection (a resale shop's list and
+        // prices) is never kept on the floor nor answered from it. The caller
+        // decides from the site's pages (../floor/storefrontRead.ts, F-TPL-5).
+        { floor: read.floor }
       )
   );
 
@@ -169,26 +179,11 @@ export async function getCollectionItems(
  * an item the page list names is an item its address resolves, however long
  * the list. See `../readAllPages.ts`.
  */
-export async function getAllCollectionItems(collectionId: string): Promise<FetchResult & { truncated: boolean }> {
-  const richTextImageUrls: Record<string, string> = {};
-  let sourceCount = 0;
-  let fromFloor = false;
-  const all = await readAllPages<ContentItem>(async (skip, limit) => {
-    const page = await getCollectionItems(collectionId, { limit, skip });
-    Object.assign(richTextImageUrls, page.richTextImageUrls);
-    sourceCount += page.sourceCount;
-    fromFloor ||= page.fromFloor;
-    return { items: page.items, totalCount: page.totalCount, degraded: page.degraded };
-  });
-  return {
-    items: all.items,
-    totalCount: all.totalCount,
-    sourceCount,
-    degraded: all.degraded,
-    fromFloor,
-    richTextImageUrls,
-    truncated: all.truncated,
-  };
+export async function getAllCollectionItems(
+  collectionId: string,
+  read: CollectionFloor
+): Promise<FetchResult & { truncated: boolean }> {
+  return readAllListPages<ContentItem>((skip, limit) => getCollectionItems(collectionId, { limit, skip }, read));
 }
 
 /**
@@ -215,8 +210,8 @@ export async function getAllCollectionItems(collectionId: string): Promise<Fetch
  * refs that were read to establish that.
  *
  * The cache tag is built from the SAME canonical value, so a read and the
- * `integration:<type>` tag `/api/revalidate` computes from a webhook's stored
- * type agree on one spelling. Two spellings would not fail either: the edit
+ * `integration:<type>` tag the (release E: removed) revalidate webhook computed
+ * from a stored type agree on one spelling. Two spellings would not fail either: the edit
  * would simply stay invisible until the TTL expired, which is the drift
  * `./cacheTags.ts` exists to make impossible.
  *
@@ -228,6 +223,8 @@ export async function getIntegrationItems(
   opts?: FetchOpts
 ): Promise<FetchResult> {
   const storedType = canonicalIntegrationType(type);
+  // T1: the current site, from the one site context.
+  const siteId = await currentSiteId();
 
   const { value: raw, degraded, fromFloor } = await readOrDegrade<PaginatedResponse>(
     emptyPage,
@@ -237,7 +234,7 @@ export async function getIntegrationItems(
         fallback,
         SITE_CACHE_TTL_SECONDS,
         undefined,
-        integrationTags(SITE_ID, storedType)
+        integrationTags(siteId, storedType)
       )
   );
 

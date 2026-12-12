@@ -6,29 +6,38 @@
  * up the fields keep their 14 px, as the renderer's own fields do
  * (`text-base md:text-sm`).
  *
- * The cart files are `use client` React modules the plain-Node runner cannot
- * load, so this reads their comment-stripped source, as CartDialog.test.ts does.
+ * TPL-F418: the cart is the engine's window, drawn from Templates' mapper
+ * (src/lib/cart/cartWindow.ts), so this reads the fields of that window as the
+ * engine draws it, in the two cart states that between them hold every field:
+ * Delivery chosen (a question's answer, the promo code, the ZIP, the note) and
+ * Pickup chosen with a time to pick (the pickup time).
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import { stripComments } from "../../lib/source/stripComments.ts";
+import { cartWindowChoices, type CartChoicesInput } from "../../lib/cart/cartWindow.ts";
+import { readCartSettings } from "../../lib/cart/cartSettings.ts";
+import { classTokens, choicesInput, drawCart } from "../../testSupport/cartWindowRender.ts";
 
-const FILES = ["CartDialog.tsx", "CartChoices.tsx"];
+const SETTINGS = readCartSettings({ note: { on: true, label: "A note for the shop" }, pickup: { on: true } });
+const PICKUP_DAYS = [{ date: "2026-12-10", times: [{ start: "2026-12-10T16:00:00.000Z", label: "10:00 AM" }] }] as unknown as CartChoicesInput["pickupDays"]; // the fields the engine's picker reads
 
-/** Every input, select and textarea in a source, with its class tokens (a template literal's static part). */
-function fields(source: string): Array<{ tag: string; tokens: string[] }> {
-  const out: Array<{ tag: string; tokens: string[] }> = [];
-  for (const m of source.matchAll(/<(input|select|textarea)\b/g)) {
-    // The tag's attributes run to the next element: an arrow handler's `=>`
-    // holds a `>`, so the tag's own end cannot be found by the first `>`.
-    const next = source.indexOf("<", m.index + 1);
-    const attributes = source.slice(m.index, next === -1 ? undefined : next);
-    // A tick box takes no typing, so a phone never zooms into it.
-    if (/type="(checkbox|radio)"/.test(attributes)) continue;
-    const cls = /className=(?:"([^"]*)"|\{`([^`]*)`\})/.exec(attributes);
-    const raw = cls ? (cls[1] ?? cls[2] ?? "") : "";
-    out.push({ tag: m[1], tokens: raw.replace(/\$\{[^}]*\}/g, " ").split(/\s+/).filter(Boolean) });
+/** The cart drawn with one Square question, the promo box and the choices for `kind`. */
+function cartWith(kind: "delivery" | "pickup"): Promise<string> {
+  return drawCart({
+    settings: SETTINGS,
+    showsPromo: true,
+    questions: [{ productId: "cookies", question: "Which cookies go in your box?", required: true, maxLength: 255 }],
+    choices: cartWindowChoices(choicesInput({ settings: SETTINGS, choices: ["pickup", "delivery"], kind, pickupDays: PICKUP_DAYS })),
+  });
+}
+
+/** Every input, select and textarea in the drawing, with its class tokens; a tick box takes no typing. */
+function fields(html: string): Array<{ tag: string; name: string; tokens: string[] }> {
+  const out: Array<{ tag: string; name: string; tokens: string[] }> = [];
+  for (const m of html.matchAll(/<(input|select|textarea)\b[^>]*>/g)) {
+    if (/type="(checkbox|radio)"/.test(m[0])) continue;
+    const name = /(?:aria-label|placeholder|id)="([^"]*)"/.exec(m[0])?.[1] ?? "";
+    out.push({ tag: m[1], name, tokens: classTokens(m[0]) });
   }
   return out;
 }
@@ -37,32 +46,32 @@ function fields(source: string): Array<{ tag: string; tokens: string[] }> {
 const SIZES = ["text-xs", "text-sm", "text-base", "text-lg", "text-xl"];
 const phoneSize = (tokens: string[]) => tokens.find((t) => SIZES.includes(t));
 
-const cartFields = FILES.flatMap((file) =>
-  fields(stripComments(fs.readFileSync(new URL(`./${file}`, import.meta.url), "utf8"))).map((f) => ({ file, ...f })),
-);
+async function cartFields() {
+  return [...fields(await cartWith("delivery")), ...fields(await cartWith("pickup")).filter((f) => f.tag === "select")];
+}
 
-test("CONTROL: the scan finds the cart's fields (a question's answer, promo code, ZIP, pickup time, note)", () => {
-  assert.deepEqual(cartFields.map((f) => `${f.file}:${f.tag}`), [
-    "CartDialog.tsx:input",
-    "CartDialog.tsx:input",
-    "CartChoices.tsx:input",
-    "CartChoices.tsx:select",
-    "CartChoices.tsx:textarea",
+test("CONTROL: the drawing holds the cart's fields (a question's answer, ZIP, note, promo code, pickup time)", async () => {
+  assert.deepEqual((await cartFields()).map((f) => `${f.tag}:${f.name}`), [
+    "input:vr-cart-answer-cookies",
+    "input:Your ZIP",
+    "textarea:vr-cart-note",
+    "input:Enter code",
+    "select:Pickup time",
   ]);
   assert.equal(phoneSize(["h-10", "text-sm", "md:text-base"]), "text-sm", "the scan reads the unprefixed size");
 });
 
-test("ALLOW (F432): every cart field is 16 px on a phone and 14 px from the md width up", () => {
-  for (const f of cartFields) {
-    assert.equal(phoneSize(f.tokens), "text-base", `${f.file} ${f.tag}`);
-    assert.ok(f.tokens.includes("md:text-sm"), `${f.file} ${f.tag} keeps 14 px at md and up`);
+test("ALLOW (F432): every cart field is 16 px on a phone and 14 px from the md width up", async () => {
+  for (const f of await cartFields()) {
+    assert.equal(phoneSize(f.tokens), "text-base", `${f.tag} ${f.name}`);
+    assert.ok(f.tokens.includes("md:text-sm"), `${f.tag} ${f.name} keeps 14 px at md and up`);
   }
 });
 
-test("REFUSE (F432): no cart field is under 16 px on a phone", () => {
-  for (const f of cartFields) {
+test("REFUSE (F432): no cart field is under 16 px on a phone", async () => {
+  for (const f of await cartFields()) {
     const size = phoneSize(f.tokens);
-    assert.ok(size !== "text-xs" && size !== "text-sm", `${f.file} ${f.tag} is ${size} on a phone, so tapping it zooms the page`);
-    assert.ok(size !== undefined, `${f.file} ${f.tag} names its size`);
+    assert.ok(size !== "text-xs" && size !== "text-sm", `${f.tag} ${f.name} is ${size} on a phone, so tapping it zooms the page`);
+    assert.ok(size !== undefined, `${f.tag} ${f.name} names its size`);
   }
 });

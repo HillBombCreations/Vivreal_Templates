@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as invalidation from './cacheInvalidation.ts';
 import { siteDetailsPath } from './api/readPaths.ts';
-import { readCachedWithFloor, type FloorSeamDeps } from './api/snapshot/seam.ts';
+import { readCachedWithFloor, type FloorSeamDeps } from './api/floor/seam.ts';
 import { createFailureMemo } from './api/failureMemo.ts';
 import { createAwakeStopwatchFactory, startAwakeTimeout } from './awakeTimeout.ts';
-import { floorHarness, snapshotOf } from './api/snapshot/testSupport.ts';
-import { isFloorValue, markFloorValue } from './api/snapshot/floorValue.ts';
+import { floorHarness } from './api/floor/testSupport.ts';
+import { isFloorValue, markFloorValue } from './api/floor/floorValue.ts';
 import { DegradedUpstreamError, refuseNegativeClaimFromFloor } from './api/siteData/degraded.ts';
 
 /**
@@ -21,8 +21,8 @@ import { DegradedUpstreamError, refuseNegativeClaimFromFloor } from './api/siteD
  * hands the fence. The fake Client keeps a 60 s edge copy of every URL, as
  * client.vivreal.io does, and answers each kind of read (V, F, Pl, the probe)
  * as the row sets it. Time is a fake awake clock: timers fire only when the
- * row advances it, so every budget is measured exactly. The real route is
- * `scripts/isr-build-check.mjs` (phase F41).
+ * row advances it, so every budget is measured exactly. The real route is the
+ * local walk on the shared server (release E retired the per-app build check).
  *
  * A namespace import, so at a base without the machine each row fails on its
  * own assertion rather than the file failing to load.
@@ -682,11 +682,11 @@ test('REFUSE (T18, I5, I6): a KNOWN reader never probes and never reads fresh, a
 test('ALLOW (section 6, I6): the reader classes', () => {
   const { readerClassFor } = api();
   for (const page of [
-    '/[slug]/page',
-    '/[slug]/[itemId]/page',
-    '/[...segments]/page',
-    '/book/page',
-    '/booking/manage/page',
+    '/sr/[site]/[v]/[slug]/page',
+    '/sr/[site]/[v]/[slug]/[itemId]/page',
+    '/sr/[site]/[v]/[...segments]/page',
+    '/sr/[site]/[v]/book/page',
+    '/sr/[site]/[v]/booking/manage/page',
     '/og/[slug]/route',
     '/og/[slug]/[itemId]/route',
     '/sitemap.xml/route',
@@ -697,7 +697,7 @@ test('ALLOW (section 6, I6): the reader classes', () => {
     assert.equal(readerClassFor({ type: 'prerender-legacy' }, { page }), 'known', `${page} regenerating`);
     assert.equal(readerClassFor({ type: 'prerender' }, { page }), 'known', `${page} at build (the glue makes the build PLAIN)`);
   }
-  for (const page of ['/page', '/domains/page', '/robots.txt/route', '/icon/route', '/brand/logo/route', '/img/[slug]/[itemId]/route', '/api/revalidate/route']) {
+  for (const page of ['/sr/[site]/[v]/page', '/sr/[site]/[v]/domains/page', '/robots.txt/route', '/icon/route', '/brand/logo/route', '/img/[slug]/[itemId]/route']) {
     assert.equal(readerClassFor({ type: 'request' }, { page }), 'known', page);
   }
   assert.equal(readerClassFor(undefined, undefined), 'known', 'outside a render');
@@ -792,37 +792,28 @@ test('the probe wait, the budgets and the deadlines are the design\'s (I3)', () 
   assert.ok(n.SITE_VERSION_TIMEOUT_MS + n.SHELL_READS_BUDGET_MS <= 4_500, 'FULL with L at most 4.5 s');
 });
 
-test('REFUSE: the floor still answers a versioned read by the key the build wrote', async () => {
+test('REFUSE: the floor still answers a versioned read by the key the server kept (the unversioned path)', async () => {
   const { versionedPath } = api();
-  const h = floorHarness({ siteId: SITE, file: snapshotOf(SITE, { [SHELL]: { pages: ['from-the-build'] } }) });
-  const recorded: string[] = [];
-  const deps: FloorSeamDeps = {
-    memo: createFailureMemo(),
-    floor: h.floor,
-    recorder: { active: true, record: (path) => recorded.push(path), writeManifest: () => {} },
-    now: Date.now,
-  };
+  const h = floorHarness({ siteId: SITE, kept: { [SHELL]: { pages: ['from-the-floor'] } } });
+  const deps: FloorSeamDeps = { memo: createFailureMemo(), floor: h.floor, now: Date.now };
   const versioned = versionedPath(SHELL, '2026-11-02T22:36:32.000Z');
-  const read = (outcome: 'down' | 'up') =>
-    readCachedWithFloor<{ pages: string[] } | null>(deps, {
-      path: versioned,
-      floorPath: SHELL,
-      fallback: null,
-      floorOptOut: false,
-      preview: null,
-      read: async () => {
-        if (outcome === 'down') throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
-        return { pages: ['live'] };
-      },
-      onFailure: () => {},
-      onFallback: () => {},
-    });
-  assert.deepEqual(await read('down'), { pages: ['from-the-build'] });
-  await read('up');
-  assert.deepEqual(recorded, [SHELL], 'recorded under the unversioned key');
+  const out = await readCachedWithFloor<{ pages: string[] } | null>(deps, {
+    path: versioned,
+    floorPath: SHELL,
+    fallback: null,
+    floorOptOut: false,
+    preview: null,
+    read: async () => {
+      throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
+    },
+    onFailure: () => {},
+    onFallback: () => {},
+  });
+  assert.deepEqual(out, { pages: ['from-the-floor'] });
+  assert.deepEqual(h.gets, [`${SITE}/1${SHELL}`], 'looked up under the unversioned key');
 });
 
-test('SOURCE: one shell call site, the fence on globalThis, a stale answer marked like the floor, the webhook never waits', () => {
+test('SOURCE: one shell call site, the fence on globalThis, a stale answer marked like the floor', () => {
   const siteData = fs.readFileSync(new URL('./api/siteData/index.tsx', import.meta.url), 'utf8');
   assert.equal((siteData.match(/clientFetchCached</g) ?? []).length, 1, 'G8, I6: exactly one clientFetchCached call for the shell');
   assert.match(siteData, /readShellThroughFence<SiteDetailsResponse \| null>\(/);
@@ -832,21 +823,20 @@ test('SOURCE: one shell call site, the fence on globalThis, a stale answer marke
   assert.match(siteData, /refused = isRefusal\(err\);/, 'R1: the fresh read asks it');
   assert.match(siteData, /if \(isRefusal\(err\)\) onRefused\(\);/, 'D-77: so does a versioned cached read');
   assert.match(siteData, /plain: \(signal\) => read\(path, signal, \{ uncached: true \}\),/, 'D-77: the plain read upstream, through the one call site');
-  assert.match(siteData, /floor: \(\) => floorAnswerFor<SiteDetailsResponse>\(path, 'own_read'\) \?\? null/);
+  assert.match(siteData, /floor: async \(\) => \(await floorAnswerFor<SiteDetailsResponse>\(path, 'own_read'\)\) \?\? null/);
   const glue = fs.readFileSync(new URL('./api/siteData/siteVersionFence.ts', import.meta.url), 'utf8');
-  assert.match(glue, /const FENCE: SiteVersionFence = \(slot\[FENCE_SLOT\] \?\?= createSiteVersionFence\(\{/, 'I5: one fence per process');
+  // Release E (T6): one fence per site, held on the process global, so every bundled copy shares it.
+  assert.match(glue, /const FENCES: Map<string, SiteVersionFence> = \(slot\[FENCE_SLOT\] \?\?= new Map\(\)\);/, 'I5: one fence per site per process');
   assert.match(glue, /readerClassFor\(workUnitAsyncStorage\.getStore\(\), workAsyncStorage\.getStore\(\)\)/);
   assert.match(glue, /startAwakeTimeout\(ms, onExpire\)/, 'an awake-time timer, never a wall-clock one');
-  assert.match(glue, /if \(!SITE_ID \|\| isBuildPhase\(\)\) return 'plain';\s*if \(await isPreviewRender\(\)\) return 'plain';/, 'I9: build and preview are PLAIN');
+  assert.match(glue, /if \(!siteId \|\| isBuildPhase\(\)\) return 'plain';\s*if \(await isPreviewRender\(\)\) return 'plain';/, 'I9: build and preview are PLAIN');
   assert.match(glue, /const shared = request \? RESOLUTIONS\.get\(request\) : undefined;\s*if \(shared\) return shared/, 'I3: one resolution per request (the 500 pass reuses it)');
-  const route = fs.readFileSync(new URL('../app/api/revalidate/route.ts', import.meta.url), 'utf8');
-  assert.match(route, /if \(event\.startsWith\("site\."\)\) markSiteVersionProbeDue\(\);/, 'G5: marked, not awaited');
-  assert.doesNotMatch(route, /await markSiteVersionProbeDue/);
   const client = fs.readFileSync(new URL('./api/client.ts', import.meta.url), 'utf8');
-  assert.match(client, /doClientFetch<unknown>\(CLIENT_API, siteVersionPath\(siteId\), null, \{ signal \}\)/);
+  assert.match(client, /doClientFetch<unknown>\(await clientApi\(\), siteVersionPath\(siteId\), null, \{ signal \}, await currentServerToken\(\)\)/);
   // D-77: the plain read upstream has a memo key of its own as well.
-  assert.match(client, /path: opts\?\.fresh \? `\$\{path\}#fresh` : opts\?\.uncached \? `\$\{path\}#plain` : path,/, 'I5: concurrent fresh reads share one memo key');
-  assert.match(client, /const uncached = \(\) => renderRead\(path\);/, 'D-77: the plain read upstream is the path itself, past the data cache');
+  // T6 (release E): the memo key carries the site, so one site's reads never join another's.
+  assert.match(client, /path: siteReadKey\(siteId, opts\?\.fresh \? `\$\{path\}#fresh` : opts\?\.uncached \? `\$\{path\}#plain` : path\),/, 'I5: concurrent fresh reads of one site share one memo key');
+  assert.match(client, /const uncached = \(\) => readAndKeep\(path\);/, 'D-77: the plain read upstream is the path itself, past the data cache');
   assert.match(client, /onFailure: \(err\) => \{\s*opts\?\.onUpstreamError\?\.\(err\);/);
   const { siteVersionPath } = api();
   assert.equal(siteVersionPath(SITE), `/tenant/siteVersion?siteId=${SITE}`);

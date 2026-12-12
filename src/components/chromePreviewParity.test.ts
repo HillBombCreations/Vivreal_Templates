@@ -9,7 +9,7 @@ import fs from 'node:fs';
  * These are source reads because all three files are .tsx server components that
  * `node --experimental-strip-types` cannot load, and two of them call
  * `getSiteData()`, which is `server-only`. The same tradeoff, for the same
- * reason, as src/app/[slug]/page.test.ts. Each assertion matches on a NAME, not
+ * reason, as src/app/sr/[site]/[v]/[slug]/page.test.ts. Each assertion matches on a NAME, not
  * on formatting, so a reformat cannot turn this red — and each one is preceded
  * by a guard that the file was read at all, because a source-reading test whose
  * path silently goes stale passes on nothing.
@@ -27,7 +27,7 @@ function read(relative: string): string {
 }
 
 test('the root layout loads all three renderer stylesheets, as the preview shell does', () => {
-  const source = read('../app/layout.tsx');
+  const source = read('../app/sr/[site]/[v]/layout.tsx');
   // content-grid and animations were always here. image-treatments was not, so
   // `.image-duotone-primary` and `.image-mask-vignette` were live in the Studio
   // preview and inert at the URL. Verified no-op for what sites paint today:
@@ -92,7 +92,7 @@ test('the Footer shell still passes legalName, which the preview was missing', (
 });
 
 test('the site-wide FloatingCta is told about an authored EdgeDock', () => {
-  const source = read('../app/layout.tsx');
+  const source = read('../app/sr/[site]/[v]/layout.tsx');
   // Renderer 1.81.0 hides the floating button at `lg` when an EdgeDock has
   // content, because the rail shows there and both competed for the same
   // corner. The renderer can only do that if the mount passes the rail's

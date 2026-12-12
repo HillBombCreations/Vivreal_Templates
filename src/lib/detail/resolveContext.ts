@@ -13,6 +13,8 @@
  */
 import "server-only";
 import { getCollectionItems } from "@/lib/api/collections";
+import { collectionFloorFor } from "@/lib/api/floor/storefrontRead";
+import type { PageConfig } from "@/types/SiteData";
 import type { DetailContextConfig } from "@hillbombcreations/site-renderer";
 import { systemValue } from "@hillbombcreations/site-renderer/bindings";
 
@@ -24,6 +26,7 @@ import { systemValue } from "@hillbombcreations/site-renderer/bindings";
  */
 export async function resolveDetailContext(
   contextConfig: DetailContextConfig | undefined,
+  pages: readonly PageConfig[],
 ): Promise<Record<string, unknown> | undefined> {
   const collectionId = contextConfig?.collectionId;
   const field = contextConfig?.match?.field;
@@ -34,7 +37,7 @@ export async function resolveDetailContext(
   // (collection-list/menu) — location/context collections are small (tens,
   // not thousands) by construction (§12 — the editable surface stays at 28
   // objects for a 9-location vertical).
-  const { items } = await getCollectionItems(collectionId, { limit: 100 });
+  const { items } = await getCollectionItems(collectionId, { limit: 100 }, collectionFloorFor(pages, collectionId));
   // F-C16R: a SYSTEM match field (`slug`, `key`) reads top-level first, then `_system`.
   const hit = items.find((it) => systemValue(it.raw as Record<string, unknown> | undefined, field) === value);
   return hit?.raw as Record<string, unknown> | undefined;

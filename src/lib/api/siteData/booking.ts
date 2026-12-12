@@ -30,6 +30,12 @@ export interface SiteBookingSubset {
   services: Array<{ itemId: string; minutes: number; name?: string }>;
   timeZone?: string;
   closedWeekdays?: number[];
+  /**
+   * Release E, F932 (PLAN-ROW-20): the owner's "Ask for a note" switch turned
+   * off. Present only as `true` when Client serves exactly `true`; absent
+   * (every other value) shows the note box (delta 2: absent means off).
+   */
+  hideNote?: true;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -56,6 +62,7 @@ export function readBooking(raw: { booking?: unknown }): { booking?: SiteBooking
       services,
       ...(timeZone ? { timeZone } : {}),
       ...(closedWeekdays ? { closedWeekdays } : {}),
+      ...(b.hideNote === true ? { hideNote: true as const } : {}),
     },
   };
 }

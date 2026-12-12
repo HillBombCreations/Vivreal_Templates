@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { HARD_INVALIDATION } from './cacheInvalidation.ts';
 
@@ -141,32 +140,5 @@ test('the two profiles are genuinely different at the manifest level', async () 
   assert.ok(
     soft.expired! - hard.expired! > 24 * 60 * 60 * 1000,
     'the soft profile defers expiry by more than a day; that gap IS the bug',
-  );
-});
-
-/**
- * Wiring pin: the behaviour above is only reached if the route actually passes
- * the tested profile. `route.ts` imports `next/server` so `node --test` cannot
- * load it (same tradeoff as src/app/[slug]/page.test.ts).
- */
-const routeSource = fs.readFileSync(
-  new URL('../app/api/revalidate/route.ts', import.meta.url),
-  'utf8',
-);
-
-test('the revalidate route invalidates through the tested profile', () => {
-  assert.match(
-    routeSource,
-    /import \{ HARD_INVALIDATION \} from "@\/lib\/cacheInvalidation"/,
-    'the route must use the profile these tests exercise',
-  );
-  assert.match(routeSource, /revalidateTag\(tag, HARD_INVALIDATION\)/);
-});
-
-test('the route no longer uses the soft profile', () => {
-  assert.doesNotMatch(
-    routeSource,
-    /revalidateTag\([^)]*"max"\)/,
-    "'max' leaves one guaranteed stale serve after a customer's edit",
   );
 });

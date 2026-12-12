@@ -35,7 +35,7 @@ test('REFUSE: Providers no longer stamps every string field of siteData onto <ht
 
 test('ALLOW: Providers stamps exactly the builder output, from the module the layout server-renders', () => {
   const providers = code(read('./index.tsx'));
-  const layout = code(read('../../app/layout.tsx'));
+  const layout = code(read('../../app/sr/[site]/[v]/layout.tsx'));
   const importLine = /import \{ themeVarStyle \} from '@\/lib\/theme\/themeVarStyle';/;
   assert.match(providers, importLine);
   assert.match(layout, importLine);

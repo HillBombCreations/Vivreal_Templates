@@ -55,10 +55,11 @@ export async function loadDisplayFont(text: string): Promise<ArrayBuffer | null>
  */
 export async function proxyImageBytes(signedUrl: string): Promise<Response | null> {
   // Review 2026-10-23: the shared proxy adds nosniff and the SVG sandbox
-  // (`@/lib/media/stableImage`). OG keeps its own reach (any host a signed
-  // media field points at, any content type), as before, and an oversized
-  // original falls back to the generated card rather than a redirect.
-  return proxyImage(signedUrl, { cacheControl: OG_CACHE_CONTROL, mediaOnly: false, oversize: 'none' });
+  // (`@/lib/media/stableImage`). Release E, F165 G1-07: media-only (a Vivreal
+  // media host, an image answer, redirects only to a media host), so a stored
+  // link can never make this server fetch another host. An oversized original
+  // falls back to the generated card rather than a redirect.
+  return proxyImage(signedUrl, { cacheControl: OG_CACHE_CONTROL, mediaOnly: true, oversize: 'none' });
 }
 
 /** Generate the branded card. */

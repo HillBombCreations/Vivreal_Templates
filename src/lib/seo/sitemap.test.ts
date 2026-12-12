@@ -338,7 +338,7 @@ test('an author-hidden HOME page removes the sitemap ROOT entry, the one URL the
   // `/` is the home page. Home is excluded from the slug list by the
   // home-duplicate rule, so without an explicit gate the root entry was emitted
   // unconditionally and a site whose owner hid home kept submitting `/` while
-  // app/page.tsx served it `noindex, nofollow`.
+  // app/sr/[site]/[v]/page.tsx served it `noindex, nofollow`.
   const pages = [
     { slug: 'home', format: 'home', seo: { noindex: true } },
     { slug: 'about', format: 'about' },
@@ -453,7 +453,7 @@ test('a page turned off contributes none of its detail-item URLs either', () => 
 
 test('turning the HOME page off does NOT remove the sitemap root entry', () => {
   // Deliberate, and the one place this rule stops. `/` is served by
-  // app/page.tsx from `homePageConfig`, which never consults `enabled`, so a
+  // app/sr/[site]/[v]/page.tsx from `homePageConfig`, which never consults `enabled`, so a
   // root entry removed here would advertise nothing for a page that still
   // renders perfectly. Only the author flag (`seo.noindex`) may take the root,
   // for the same reason the page-format rule may not.

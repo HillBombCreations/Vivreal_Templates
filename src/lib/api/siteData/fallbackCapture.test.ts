@@ -37,7 +37,7 @@ test('[R1 REFUSE] the fallback capture is sent only when the per-window, per-req
 });
 
 test('[R1 REFUSE] the capture carries the held-back count', () => {
-  assert.match(fallbackBranch(), /buildSiteDetailsFallbackCapture\(\{ siteId: SITE_ID, suppressed: gate\.suppressed \}\)/);
+  assert.match(fallbackBranch(), /buildSiteDetailsFallbackCapture\(\{ siteId: await currentSiteId\(\), suppressed: gate\.suppressed \}\)/);
 });
 
 test('[R1 ALLOW] the degraded render is still taken off the caches after the gate', () => {

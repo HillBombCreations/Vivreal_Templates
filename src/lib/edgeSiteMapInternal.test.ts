@@ -12,7 +12,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { __resetEdgeSiteMapCacheForTests, getEdgeSiteMap } from './edgeSiteMap.ts';
+import { __resetEdgeSiteMapCacheForTests, getEdgeSiteMap, type EdgeSite } from './edgeSiteMap.ts';
+import { meterConfigFor } from './api/internalTokenCore.ts';
 
 const VECTOR = Object.freeze({
   master: 'vivreal-internal-meter-test-master-v1',
@@ -44,12 +45,12 @@ function verifyInternalCaller(header: unknown, groupID: string, renderRead: bool
 
 type Seen = { url: string; headers: Record<string, string> };
 
-async function refreshWith(env: Record<string, string | undefined>): Promise<Seen> {
-  const saved = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
-  for (const [k, v] of Object.entries(env)) {
-    if (v === undefined) delete process.env[k];
-    else process.env[k] = v;
-  }
+/**
+ * One refresh of `site`'s map (release E: the edge map is per site, its keys the site's own, from the
+ * site context; a key the resolver hands out arrives as `meterConfigFor` builds it).
+ */
+async function refreshWith(keys: { internalMeterKey: string | null; groupID: string }): Promise<Seen> {
+  const site: EdgeSite = { siteId: 'test-site-id', apiKey: 'test-api-key', meter: meterConfigFor(keys) };
   __resetEdgeSiteMapCacheForTests();
   const originalFetch = globalThis.fetch;
   let seen: Seen | null = null;
@@ -59,32 +60,27 @@ async function refreshWith(env: Record<string, string | undefined>): Promise<See
     return new Response(JSON.stringify({ success: true, data: { pages: [{ slug: 'shop' }], siteDetails: { values: {} } }, error: null }), { status: 200 });
   };
   try {
-    await getEdgeSiteMap();
+    await getEdgeSiteMap(site);
   } finally {
     globalThis.fetch = originalFetch;
-    for (const [k, v] of Object.entries(saved)) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    }
   }
   assert.ok(seen, 'the refresh made its read');
   return seen;
 }
 
-const BASE = { API_KEY: 'test-api-key', SITE_ID: 'test-site-id' };
 
 test('P3-F1 ALLOW: with the meter key set, the refresh carries a token the Client verifies as an internal render read', async () => {
-  const seen = await refreshWith({ ...BASE, INTERNAL_METER_KEY: VECTOR.derivedKey, INTERNAL_METER_GROUP_ID: VECTOR.groupID });
+  const seen = await refreshWith({ internalMeterKey: VECTOR.derivedKey, groupID: VECTOR.groupID });
   assert.match(seen.url, /\/tenant\/siteDetails\?siteId=test-site-id$/);
   assert.equal(seen.headers.Authorization, 'test-api-key');
   assert.deepEqual(verifyInternalCaller(seen.headers['x-vivreal-internal'], VECTOR.groupID, true), { internal: true, class: 'render' });
 });
 
 test('P3-F1 REFUSE: no key set, no header (metered as today); a token for another group is refused', async () => {
-  const plain = await refreshWith({ ...BASE, INTERNAL_METER_KEY: undefined, INTERNAL_METER_GROUP_ID: undefined });
+  const plain = await refreshWith({ internalMeterKey: null, groupID: VECTOR.groupID });
   assert.equal('x-vivreal-internal' in plain.headers, false);
   assert.equal(plain.headers.Authorization, 'test-api-key');
-  const seen = await refreshWith({ ...BASE, INTERNAL_METER_KEY: VECTOR.derivedKey, INTERNAL_METER_GROUP_ID: VECTOR.groupID });
+  const seen = await refreshWith({ internalMeterKey: VECTOR.derivedKey, groupID: VECTOR.groupID });
   assert.equal(verifyInternalCaller(seen.headers['x-vivreal-internal'], '507f1f77bcf86cd799439099', true).internal, false, 'another group');
   assert.equal(verifyInternalCaller(seen.headers['x-vivreal-internal'], VECTOR.groupID, true, 'another-master').internal, false, 'control: the verifier can refuse');
 });

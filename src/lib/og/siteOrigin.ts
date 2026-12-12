@@ -3,6 +3,7 @@ import type { SiteData } from '@/types/SiteData';
 // imported directly by ogImage.test.ts/routeMetadata.test.ts under
 // `node --experimental-strip-types --test`, which has no tsconfig `paths`
 // resolution — same convention routeMetadata.ts already follows.
+import { fixedPublicOrigin } from '../hosting/fixedSite.ts';
 import { isDemoSite } from '../seo/demoSafety.ts';
 import { SITE_BASE_PATH } from '../sitePath.ts';
 
@@ -298,9 +299,14 @@ export function resolveCanonicalUrl(siteData?: OriginSiteData | null): string {
  * identically for both `surface` values:
  *
  *   1. `siteData.canonicalUrl`            (owned runtime state, demo-gated)
- *   2. `NEXT_PUBLIC_SITE_URL`             (existing fleet compatibility)
+ *   2. `NEXT_PUBLIC_SITE_URL`             (a front-door build only)
  *   3. `domainInformation.live_url`       (physical site origin)
  *   4. `domainName`                       (legacy directly attached domain)
+ *
+ * Release E (hosting design 6.3): level 2 is read only by a `fixed` front-door
+ * build (`fixedPublicOrigin()`; the help centre's `https://vivreal.io`, SW-B-H4).
+ * On the shared server it is always absent: one process answers every site,
+ * and a process-wide value would name one site's origin on every other.
  *
  * `canonicalUrl` is resolved ABOVE the `surface` strictness check, never inside
  * it, so it is structurally impossible to apply it to only one surface class.
@@ -327,8 +333,7 @@ export function resolveCanonicalUrl(siteData?: OriginSiteData | null): string {
  * Backward compatibility: every well-formed fleet input resolves to the same
  * bytes as before. `live_url = https://sub.vivreal.io` ⇒ unchanged,
  * `domainName = acme.com` ⇒ `https://acme.com` unchanged, neither present ⇒
- * `''` unchanged. `NEXT_PUBLIC_SITE_URL` is set on zero of the 20 fleet
- * Amplify apps, so level 2 is currently inert in production either way.
+ * `''` unchanged.
  */
 export function resolveSiteOriginResult(
   siteData: OriginSiteData | null | undefined,
@@ -352,7 +357,7 @@ export function resolveSiteOriginResult(
     readonly [OriginCandidateLevel, unknown, (value: unknown) => URL | null]
   > = [
     ['canonicalUrl', canonicalCandidate, parseCandidateOrigin],
-    ['NEXT_PUBLIC_SITE_URL', process.env.NEXT_PUBLIC_SITE_URL, parseCandidateOrigin],
+    ['NEXT_PUBLIC_SITE_URL', fixedPublicOrigin(), parseCandidateOrigin],
     ['live_url', siteData?.domainInformation?.live_url, parseCandidateOrigin],
     ['domainName', siteData?.domainName, parseDomainNameOrigin],
   ];

@@ -116,7 +116,7 @@ test('PARITY: the size the Offer describes is the size the renderer starts the p
 });
 
 test('SOURCE PIN: the route starts the Offer on the first size that sells and asks offerInStock', () => {
-  const whole = readFileSync(new URL('../../app/[slug]/[itemId]/page.tsx', import.meta.url), 'utf8');
+  const whole = readFileSync(new URL('../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx', import.meta.url), 'utf8');
   const start = whole.indexOf('const offerVariant = offerVariantKey(');
   assert.ok(start > 0, 'sanity: the variant resolution was not found');
   assert.ok(whole.startsWith('const offerVariant = offerVariantKey(product.usingVariant, product.notForSaleVariants);', start));

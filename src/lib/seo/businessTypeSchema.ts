@@ -11,7 +11,7 @@
  * `businessType` wins; unset, the site's template industry
  * (`siteInfo.template.industry`) through `INDUSTRY_BUSINESS_TYPE`; still
  * unknown, today's output exactly (the address-or-hours heuristic in
- * `buildSiteJsonLd`, the summaries in `pageMetaText.ts`). Only "no saved type
+ * `buildSiteJsonLd`, the summaries in `searchText.ts`). Only "no saved type
  * AND no mapped industry" is byte for byte; a bakery site becoming `Bakery`
  * is the intended fix.
  *

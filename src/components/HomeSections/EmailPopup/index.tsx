@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePublicPathname } from "@/hooks/usePublicPathname";
 import { SubscribeDialog } from "@hillbombcreations/site-renderer";
 import type { EmailPopupConfig } from "@hillbombcreations/site-renderer";
 import type { SiteData } from "@/types/SiteData";
@@ -35,7 +35,7 @@ export interface EmailPopupProps {
   config?: EmailPopupConfig | null;
   siteData: SiteData;
   /**
-   * `isVivrealOwnSite(process.env.SITE_ID)` from the root layout. Forwarded to
+   * `isVivrealOwnSite(currentSiteId())` from the root layout. Forwarded to
    * `trackLeadConversion`, which is the only thing here that reads Vivreal's
    * consent state.
    */
@@ -63,7 +63,7 @@ export interface EmailPopupProps {
  */
 const EmailPopup = ({ config, siteData, vivrealOwnSite, privacyHref }: EmailPopupProps) => {
   const cfg = config ?? {};
-  const pathname = usePathname();
+  const pathname = usePublicPathname();
   const [open, setOpen] = useState(false);
 
   // ── Enabled: explicit override, else legacy implicit-on (subscribers exists).

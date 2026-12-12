@@ -1,4 +1,6 @@
+import { siteUpstreamHeaders } from '@/lib/hosting/siteUpstream';
 import { NextRequest, NextResponse } from 'next/server';
+import { currentSiteAndKey } from '@/lib/site/currentSite';
 import { prepareDeliveryQuoteRequest } from '@/lib/delivery/quoteRequest';
 
 /**
@@ -47,7 +49,8 @@ import { prepareDeliveryQuoteRequest } from '@/lib/delivery/quoteRequest';
  * agent clients genuinely call it cross-origin; nothing here does, and an open
  * CORS policy on an unauthenticated endpoint is surface for no gain.
  */
-export const runtime = 'edge';
+// Release E (hosting design 6.3): Node, so this route reads the one site resolver's keys (an edge route cannot).
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
@@ -61,26 +64,9 @@ export const dynamic = 'force-dynamic';
  */
 const UPSTREAM_PATH = 'delivery-quote';
 
-/**
- * The visitor's IP, read the way every public edge route in this ecosystem
- * reads it. `CloudFront-Viewer-Address` carries `ip:port` and CloudFront
- * strips `x-real-ip`, so that header is never consulted.
- */
-function visitorIp(request: NextRequest): string {
-  const viewer = request.headers.get('cloudfront-viewer-address');
-  if (viewer) {
-    // IPv6 arrives bracketed (`[2001:db8::1]:443`); take everything before the
-    // final colon and unwrap.
-    const lastColon = viewer.lastIndexOf(':');
-    const address = lastColon > 0 ? viewer.slice(0, lastColon) : viewer;
-    return address.replace(/^\[|\]$/g, '');
-  }
-  return request.headers.get('x-forwarded-for') ?? '';
-}
-
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const apiKey = process.env.API_KEY;
-  const siteId = process.env.SITE_ID;
+  // T1: the site and key of this request (the one site context).
+  const { siteId, apiKey } = await currentSiteAndKey();
   const clientApiUrl = process.env.NEXT_PUBLIC_CLIENT_API ?? 'https://client.vivreal.io';
 
   if (!apiKey || !siteId) {
@@ -95,8 +81,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: prepared.error }, { status: prepared.status });
   }
 
-  const forwardedFor = visitorIp(request);
-
   let upstream: Response;
   try {
     upstream = await fetch(
@@ -106,7 +90,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         headers: {
           Authorization: apiKey,
           'Content-Type': 'application/json',
-          ...(forwardedFor ? { 'x-forwarded-for': forwardedFor } : {}),
+          // TPL-F416-1: the visitor's address from CloudFront-Viewer-Address only, with the visitor token.
+          ...(await siteUpstreamHeaders(request)),
         },
         body: JSON.stringify(prepared.body),
         cache: 'no-store',

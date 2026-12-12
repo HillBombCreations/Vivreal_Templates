@@ -1,4 +1,5 @@
-import { test } from "node:test";
+import { test, mock } from "node:test";
+import { giveSite } from "../../../testSupport/giveSite.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { register } from "node:module";
@@ -93,8 +94,11 @@ test("the recipient is resolved in exactly one place, never re-derived with a bo
 
 test("the forwarded request never contains the body's own siteId/apiKey-adjacent fields unchecked", () => {
   // Not a new claim, just confirming the F1 fix did not loosen this: siteId
-  // keeps coming from the build env, never the body.
-  assert.match(code, /siteId: process\.env\.SITE_ID \|\| undefined/);
+  // keeps coming from the site context, never the body.
+  // Release E: the site is the request's own, from the one site context, never the process or the body.
+  assert.match(code, /const \{ siteId, apiKey \} = await currentSiteAndKey\(\);/);
+  assert.doesNotMatch(code, /process\.env\.SITE_ID/);
+  assert.doesNotMatch(code, /body\.siteId/);
 });
 
 // ---------------------------------------------------------------------------
@@ -180,7 +184,6 @@ interface SentryStubModule {
 }
 
 const realFetch = globalThis.fetch;
-const realSiteId = process.env.SITE_ID;
 
 /** A `Response` the test settles on its own schedule, so it can assert what
  * has (and has not) happened while the upstream POST is still in flight. */
@@ -210,7 +213,7 @@ async function flush() {
 }
 
 test("flush behaviour (review-templates-184.md item 2)", async (t) => {
-  process.env.SITE_ID = "behaviour-test-site";
+  giveSite(mock, { siteId: "behaviour-test-site" });
   const { POST } = await import("./route.ts");
   // The real `@sentry/nextjs` types have no `__sentryStubControl` — see
   // `SentryStubModule`'s own comment for why this cast, not the SDK's own
@@ -222,8 +225,7 @@ test("flush behaviour (review-templates-184.md item 2)", async (t) => {
     __sentryStubControl.reset();
   });
   t.after(() => {
-    if (realSiteId === undefined) delete process.env.SITE_ID;
-    else process.env.SITE_ID = realSiteId;
+    mock.restoreAll();
   });
 
   await t.test("the flush runs CONCURRENTLY with the upstream POST, and the success path waits for it", async () => {
@@ -705,8 +707,7 @@ test("/migrate blank notes, and every remaining rejection is visible (research-a
     __sentryStubControl.reset();
   });
   t.after(() => {
-    if (realSiteId === undefined) delete process.env.SITE_ID;
-    else process.env.SITE_ID = realSiteId;
+    mock.restoreAll();
   });
 
   await t.test("CONTROL: the renderer really sends an empty message for blank notes, with siteUrl in customFields", () => {
@@ -717,7 +718,7 @@ test("/migrate blank notes, and every remaining rejection is visible (research-a
   });
 
   await t.test("ALLOW: a /migrate request with blank notes is forwarded to be stored and emailed, marked as a migration", async () => {
-    process.env.SITE_ID = VIVREAL_MARKETING_SITE_ID;
+    giveSite(mock, { siteId: VIVREAL_MARKETING_SITE_ID });
     const sent = stubUpstream();
     const post = await freshPost();
 
@@ -736,7 +737,7 @@ test("/migrate blank notes, and every remaining rejection is visible (research-a
   });
 
   await t.test("ALLOW: a /migrate request WITH notes forwards the notes unchanged", async () => {
-    process.env.SITE_ID = VIVREAL_MARKETING_SITE_ID;
+    giveSite(mock, { siteId: VIVREAL_MARKETING_SITE_ID });
     const sent = stubUpstream();
     const post = await freshPost();
 
@@ -748,7 +749,7 @@ test("/migrate blank notes, and every remaining rejection is visible (research-a
   });
 
   await t.test("ALLOW: a /contact message on Vivreal's own site is marked as a contact", async () => {
-    process.env.SITE_ID = VIVREAL_MARKETING_SITE_ID;
+    giveSite(mock, { siteId: VIVREAL_MARKETING_SITE_ID });
     const sent = stubUpstream();
     const post = await freshPost();
 
@@ -760,7 +761,7 @@ test("/migrate blank notes, and every remaining rejection is visible (research-a
   });
 
   await t.test("ALLOW: on a CUSTOMER site, blank notes with a siteUrl are accepted and the payload carries no formType", async () => {
-    process.env.SITE_ID = CUSTOMER_SITE_ID;
+    giveSite(mock, { siteId: CUSTOMER_SITE_ID });
     const sent = stubUpstream();
     const post = await freshPost();
 
@@ -775,7 +776,7 @@ test("/migrate blank notes, and every remaining rejection is visible (research-a
   });
 
   await t.test("REFUSE: a /contact message with a blank message is still refused, and Sentry is told without any field value", async () => {
-    process.env.SITE_ID = VIVREAL_MARKETING_SITE_ID;
+    giveSite(mock, { siteId: VIVREAL_MARKETING_SITE_ID });
     const sent = stubUpstream();
     const post = await freshPost();
     const payload = renderer.buildSubmitPayload(CONTACT_FIELDS, { ...SENTINEL_VALUES, message: "   " });
@@ -796,7 +797,7 @@ test("/migrate blank notes, and every remaining rejection is visible (research-a
   });
 
   await t.test("REFUSE: a migration whose siteUrl is only whitespace is not a migration, so blank notes are still refused", async () => {
-    process.env.SITE_ID = VIVREAL_MARKETING_SITE_ID;
+    giveSite(mock, { siteId: VIVREAL_MARKETING_SITE_ID });
     const sent = stubUpstream();
     const post = await freshPost();
 
@@ -812,7 +813,7 @@ test("/migrate blank notes, and every remaining rejection is visible (research-a
   });
 
   await t.test("REFUSE: a missing email is refused for a migration too, and the capture names the field, not its value", async () => {
-    process.env.SITE_ID = VIVREAL_MARKETING_SITE_ID;
+    giveSite(mock, { siteId: VIVREAL_MARKETING_SITE_ID });
     const sent = stubUpstream();
     const post = await freshPost();
 
@@ -832,7 +833,7 @@ test("/migrate blank notes, and every remaining rejection is visible (research-a
   });
 
   await t.test("REFUSE: a non-string message is a 400, not a thrown 500", async () => {
-    process.env.SITE_ID = CUSTOMER_SITE_ID;
+    giveSite(mock, { siteId: CUSTOMER_SITE_ID });
     const sent = stubUpstream();
     const post = await freshPost();
 
@@ -844,7 +845,7 @@ test("/migrate blank notes, and every remaining rejection is visible (research-a
   });
 
   await t.test("REFUSE (bot): a filled honeypot is refused with no Sentry capture and no flush", async () => {
-    process.env.SITE_ID = VIVREAL_MARKETING_SITE_ID;
+    giveSite(mock, { siteId: VIVREAL_MARKETING_SITE_ID });
     const sent = stubUpstream();
     const post = await freshPost();
 
@@ -859,7 +860,7 @@ test("/migrate blank notes, and every remaining rejection is visible (research-a
   });
 
   await t.test("REFUSE: when VR_Client_API refuses a submission, Sentry is told the status, never the body or a field value", async () => {
-    process.env.SITE_ID = VIVREAL_MARKETING_SITE_ID;
+    giveSite(mock, { siteId: VIVREAL_MARKETING_SITE_ID });
     const sent = stubUpstream(400, { success: false, error: `"message" is not allowed to be empty ${SENTINEL}` });
     const post = await freshPost();
 
@@ -880,7 +881,7 @@ test("/migrate blank notes, and every remaining rejection is visible (research-a
   });
 
   await t.test("a repeat of the same rejection inside the window is held back; a different rejection is still captured", async () => {
-    process.env.SITE_ID = VIVREAL_MARKETING_SITE_ID;
+    giveSite(mock, { siteId: VIVREAL_MARKETING_SITE_ID });
     stubUpstream();
     const post = await freshPost();
     const blankContact = renderer.buildSubmitPayload(CONTACT_FIELDS, { ...SENTINEL_VALUES, message: "" });
@@ -913,7 +914,7 @@ test("/migrate blank notes, and every remaining rejection is visible (research-a
 // ---------------------------------------------------------------------------
 
 test("F607: what the contact route sends upstream", async (t) => {
-  process.env.SITE_ID = "6a0000000000000000000a01";
+  giveSite(mock, { siteId: "6a".padEnd(21, "0") + "a01" }); // the invented id this spec used, built so no literal id is added
   const { POST } = await import("./route.ts");
   const { __sentryStubControl } = (await import("@sentry/nextjs")) as unknown as SentryStubModule; // see SentryStubModule
   const sent: Array<Record<string, unknown>> = [];
@@ -940,8 +941,7 @@ test("F607: what the contact route sends upstream", async (t) => {
     __sentryStubControl.reset();
   });
   t.after(() => {
-    if (realSiteId === undefined) delete process.env.SITE_ID;
-    else process.env.SITE_ID = realSiteId;
+    mock.restoreAll();
   });
 
   await t.test("REFUSE: a made-up name, logo, colours and HTML never reach the owner's email request", async () => {
@@ -976,5 +976,84 @@ test("F607: what the contact route sends upstream", async (t) => {
     assert.equal(sent[0].customerEmail, "ada@example.com");
     assert.equal(sent[0].siteId, "6a0000000000000000000a01");
     assert.deepEqual(sent[0].customFields, { phone: "555 0100" });
+  });
+});
+
+test("TPL-CONTACT-BODY (F933, F828): the optional-message switch and the bound list reach Client", async (t) => {
+  giveSite(mock, { siteId: "6a".padEnd(21, "0") + "a02" }); // an invented id, built so no literal id is added
+  const { POST } = await import("./route.ts");
+  const { __sentryStubControl } = (await import("@sentry/nextjs")) as unknown as SentryStubModule; // see SentryStubModule
+  const sent: Array<Record<string, unknown>> = [];
+  t.beforeEach(() => {
+    sent.length = 0;
+    // A refused submission flushes Sentry before answering: settle it up front.
+    __sentryStubControl.reset();
+    __sentryStubControl.resolveFlush(true);
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = String(input);
+      if (url.includes("/tenant/siteDetails")) {
+        return new Response(JSON.stringify({ businessInfo: { name: "Stored Bakery", contactInfo: { email: "owner@example.com" } } }), { status: 200 });
+      }
+      if (url.includes("/tenant/sendContactEmail")) {
+        sent.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ success: true }), { status: 201 });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    };
+  });
+  t.afterEach(() => {
+    globalThis.fetch = realFetch;
+    __sentryStubControl.reset();
+  });
+  t.after(() => {
+    mock.restoreAll();
+  });
+  const LIST = "6b".padEnd(22, "0") + "c3";
+
+  await t.test("ALLOW: a message-optional form sends with no message: messageRequired false (a JSON boolean) and an empty message", async () => {
+    const res = await POST(fakeRequest({ name: "Ada", customerEmail: "ada@example.com", message: "", messageRequired: false, listId: LIST }));
+    assert.equal(res.status, 200);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].messageRequired, false);
+    assert.equal(typeof sent[0].messageRequired, "boolean");
+    assert.equal(sent[0].message, "", "no filler sentence in place of the visitor's empty box");
+    assert.equal(sent[0].listId, LIST, "the form section's bound list");
+  });
+
+  await t.test("ALLOW: an upper-case bound list id is sent lower case, as Client compares it", async () => {
+    await POST(fakeRequest({ name: "Ada", customerEmail: "ada@example.com", message: "hi", listId: LIST.toUpperCase() }));
+    assert.equal(sent[0].listId, LIST);
+  });
+
+  await t.test("REFUSE: a form not set so sends no messageRequired, and still needs its message", async () => {
+    const res = await POST(fakeRequest({ name: "Ada", customerEmail: "ada@example.com", message: "hi" }));
+    assert.equal(res.status, 200);
+    assert.equal("messageRequired" in sent[0], false);
+    assert.equal("listId" in sent[0], false);
+    sent.length = 0;
+    const blank = await POST(fakeRequest({ name: "Ada", customerEmail: "ada@example.com", message: "" }));
+    assert.equal(blank.status, 400);
+    assert.equal(sent.length, 0, "nothing forwarded");
+  });
+
+  await t.test('REFUSE: the string "false", true, 0 and null never make the message optional, and "false" is never sent', async () => {
+    for (const messageRequired of ["false", true, 0, null]) {
+      sent.length = 0;
+      const res = await POST(fakeRequest({ name: "Ada", customerEmail: "ada@example.com", message: "", messageRequired }));
+      assert.equal(res.status, 400, JSON.stringify(messageRequired));
+      assert.equal(sent.length, 0);
+    }
+    sent.length = 0;
+    await POST(fakeRequest({ name: "Ada", customerEmail: "ada@example.com", message: "hi", messageRequired: "false" }));
+    assert.equal("messageRequired" in sent[0], false, 'the string "false" is never sent');
+  });
+
+  await t.test("REFUSE: a malformed bound list id is never sent", async () => {
+    for (const listId of ["x", `${LIST}0`, ` ${LIST}`, `${LIST.slice(0, 23)}g`, 42, null, { $ne: 1 }]) {
+      sent.length = 0;
+      const res = await POST(fakeRequest({ name: "Ada", customerEmail: "ada@example.com", message: "hi", listId }));
+      assert.equal(res.status, 200, "the message is still sent, to the site's contact list");
+      assert.equal("listId" in sent[0], false, JSON.stringify(listId));
+    }
   });
 });

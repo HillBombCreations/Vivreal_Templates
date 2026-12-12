@@ -63,9 +63,9 @@ test('the local mode rule is the renderer\'s bookingModeOf, value for value', ()
 
 test('ALLOW (T14): booking off serves the owner\'s own book page through the [slug] render', () => {
   assert.deepEqual(decideBookPage({ pageConfigs: [ABOUT, OWNER_BOOK] }), { kind: 'owner-page' });
-  const source = fs.readFileSync(new URL('../../app/book/page.tsx', import.meta.url), 'utf8');
-  assert.match(source, /if \(decision\.kind === "owner-page"\) return SlugPage\(\{ params: BOOK_PARAMS, searchParams \}\);/);
-  assert.match(source, /if \(decision\.kind === "owner-page"\) return slugMetadata\(\{ params: BOOK_PARAMS, searchParams \}\);/);
+  const source = fs.readFileSync(new URL('../../app/sr/[site]/[v]/book/page.tsx', import.meta.url), 'utf8');
+  assert.match(source, /if \(decision\.kind === "owner-page"\) return SlugPage\(\{ params: bookParams\(params\), searchParams \}\);/);
+  assert.match(source, /if \(decision\.kind === "owner-page"\) return slugMetadata\(\{ params: bookParams\(params\), searchParams \}\);/);
   assert.match(source, /import SlugPage, \{ generateMetadata as slugMetadata \} from "\.\.\/\[slug\]\/page";/);
 });
 
@@ -108,12 +108,18 @@ test('ALLOW: 30 days on the shop\'s clock, with no gap or repeat across the 2026
 function fixedTopLevelAddresses(entries: readonly string[]): string[] {
   const APP_FILES = /^(page|layout|error|global-error|not-found|loading|template|default)\.tsx?$/;
   return entries.flatMap((name) => {
-    if (name.startsWith('[') || name.startsWith('(') || name.startsWith('_')) return [];
+    // `~q` (TPL-F794, A13): the per-request twin the gate rewrites a query-bearing page into, never a page name (no slug holds `~`).
+    if (name.startsWith('[') || name.startsWith('(') || name.startsWith('_') || name.startsWith('~')) return [];
     if (APP_FILES.test(name) || /\.test\.ts$/.test(name)) return [];
     if (name === 'robots.tsx' || name === 'robots.ts') return ['robots.txt'];
     if (/^(icon|apple-icon)\.tsx?$/.test(name)) return [name.replace(/\.tsx?$/, '')];
     return [name];
   });
+}
+
+/** The top-level entries a visitor can reach: src/app's own and the site's pages, served at the root from /sr/[site]/[v] (release E). */
+function appEntries(): string[] {
+  return [...fs.readdirSync(new URL('../../app/', import.meta.url)), ...fs.readdirSync(new URL('../../app/sr/[site]/[v]/', import.meta.url))];
 }
 
 function unlisted(entries: readonly string[]): string[] {
@@ -122,13 +128,13 @@ function unlisted(entries: readonly string[]): string[] {
 }
 
 test('REFUSE: a top-level route missing from RESERVED_PAGE_SLUGS fails (planted-entry control)', () => {
-  const real = fs.readdirSync(new URL('../../app/', import.meta.url));
+  const real = appEntries();
   assert.ok(real.includes('book') && real.includes('booking'), 'the listing sees the new routes');
   assert.deepEqual(unlisted([...real, 'gift-cards']), ['gift-cards'], 'a planted route is caught');
 });
 
 test('ALLOW: every fixed top-level route in src/app is reserved', () => {
-  const real = fs.readdirSync(new URL('../../app/', import.meta.url));
+  const real = appEntries();
   assert.ok(fixedTopLevelAddresses(real).length >= 15, 'the listing parsed real routes');
   assert.deepEqual(unlisted(real), []);
 });
@@ -217,7 +223,7 @@ test('ALLOW (N3): service names Client sent come first; REFUSE: a blank name is 
 });
 
 test('/book reads the shop zone and closed days from the subset and names from Client first', () => {
-  const source = fs.readFileSync(new URL('../../app/book/page.tsx', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../../app/sr/[site]/[v]/book/page.tsx', import.meta.url), 'utf8');
   assert.match(source, /const timeZone = siteData\.booking\?\.timeZone \?\? siteData\.timezone;/);
   assert.match(source, /timeZone=\{timeZone\}/, 'the picker takes the same zone');
   assert.match(source, /days=\{bookingDays\(new Date\(\), timeZone, siteData\.booking\?\.closedWeekdays\)\}/);

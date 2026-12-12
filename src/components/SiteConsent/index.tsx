@@ -41,7 +41,7 @@ import { bannerPolicySentence } from './bannerPolicy';
  * on 2026-09-22.
  *
  * The gate is now the site id. `vivrealOwnSite` is resolved once in the server
- * layout by `isVivrealOwnSite(process.env.SITE_ID)` and passed in, because a
+ * layout by `isVivrealOwnSite(currentSiteId())` and passed in, because a
  * client component cannot read a server-only env var. It is false on every
  * customer site regardless of host, so `state.gated` is false, both branches
  * below render `null`, and nothing enters a customer site's DOM.
@@ -72,7 +72,7 @@ export default function SiteConsent({
   privacyHref,
 }: {
   /**
-   * `isVivrealOwnSite(process.env.SITE_ID)` from the root layout. Required, so
+   * `isVivrealOwnSite(currentSiteId())` from the root layout. Required, so
    * a mount that forgets it does not compile, and a mount that passes false
    * renders nothing.
    */
@@ -157,15 +157,20 @@ export default function SiteConsent({
 
   if (state.showBanner) {
     if (dismissed) return null;
+    // COOKIE-START-FREE-E (release E): on a phone the notice was 394 to 474 px tall and covered
+    // vivreal.io's Start Free on a first visit (measured 320x568 to 390x664). Below `sm` it docks to the
+    // bottom edge, at most 24% of the screen (Start Free ends at 73% at 320x568, the tightest
+    // measured), with the title and both buttons always shown and the copy scrolling between them.
+    // From `sm` up it is unchanged. Layout only: every word is as approved.
     return (
       <div
-        className="fixed bottom-4 left-0 right-0 z-50 flex justify-center pointer-events-none"
+        className="fixed bottom-0 sm:bottom-4 left-0 right-0 z-50 flex justify-center pointer-events-none"
         style={{ maxWidth: '100vw' }}
         role="region"
         aria-label="Cookie consent notification"
       >
         <div
-          className="relative border shadow-lg rounded-xl p-6 w-full max-w-md mx-4 pointer-events-auto flex flex-col"
+          className="relative border shadow-lg rounded-t-xl sm:rounded-xl p-3 sm:p-6 w-full sm:max-w-md sm:mx-4 max-h-[24dvh] sm:max-h-none pointer-events-auto flex flex-col"
           style={{
             background: 'var(--surface, #ffffff)',
             color: 'var(--text-primary, #111111)',
@@ -174,14 +179,14 @@ export default function SiteConsent({
         >
           <button
             type="button"
-            className="absolute cursor-pointer right-4 top-4 text-xl leading-none opacity-70 hover:opacity-100 focus:outline-none focus:ring-2"
+            className="absolute cursor-pointer right-3 top-3 sm:right-4 sm:top-4 text-xl leading-none opacity-70 hover:opacity-100 focus:outline-none focus:ring-2"
             onClick={() => setDismissed(true)}
             aria-label="Close cookie consent"
           >
             &times;
           </button>
-          <div className="mb-2">
-            <h2 className="text-lg font-semibold leading-none tracking-tight mb-1 pr-6">
+          <div className="mb-2 flex min-h-0 flex-1 flex-col">
+            <h2 className="text-base sm:text-lg font-semibold leading-none tracking-tight mb-1 pr-6 shrink-0">
               We use cookies
             </h2>
             {/*
@@ -191,25 +196,27 @@ export default function SiteConsent({
               with what the controller loads.
             */}
             {customerTags && !vivrealOwnSite ? (
-              <p data-consent-copy="renderer" className="text-sm" style={{ color: 'var(--text-primary, #111111)' }}>
+              <p data-consent-copy="renderer" className="text-sm min-h-0 overflow-y-auto" style={{ color: 'var(--text-primary, #111111)' }}>
                 {consentBannerSentences(customerTags).join(' ')}
                 {bannerPolicySentence(privacyHref, Link)}
               </p>
             ) : (
-            <p className="text-sm" style={{ color: 'var(--text-primary, #111111)' }}>
+            <p className="text-sm min-h-0 overflow-y-auto" style={{ color: 'var(--text-primary, #111111)' }}>
               We use cookies to see how people use this site and to make it better. If you
               accept, we turn on Google Analytics, which counts visits, and Microsoft Clarity,
               which shows us how people move around a page, with anything you type hidden.
               Accepting also lets Google measure whether a visit that began with one of our ads
               led to a signup, so we can see which ads are worth running. It does not build a
               personalized ad profile of you.
-              Reject, and neither runs. You can change your mind any time under Cookie
+              Accepting also lets us show some visitors a different version of a page and
+              remember which one you saw, so we can keep the one that works better.
+              Reject, and none of this runs. You can change your mind any time under Cookie
               settings at the bottom of the page.
               {bannerPolicySentence(privacyHref, Link)}
             </p>
             )}
           </div>
-          <div className="mt-4 flex justify-end gap-2">
+          <div className="mt-2 sm:mt-4 flex shrink-0 justify-end gap-2">
             <button
               type="button"
               onClick={onReject}

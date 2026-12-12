@@ -16,7 +16,12 @@ register(new URL('./testSupport/middlewareLoader.mjs', import.meta.url).href);
 // "fetch was not called" true for the wrong reason. Set, so the control below
 // proves the mock really sees the edge-map fetch.
 process.env.API_KEY = 'test-api-key';
-process.env.SITE_ID = 'test-site-id';
+// Release E (hosting design 6.3): the shared server finds its site by host, behind the edge secret,
+// which src/lib/hosting/gate.test.ts covers. These specs drive the rest of the real middleware, the
+// same code after the gate, through the fixed mode the two front-door builds run (one site, from
+// these values; an invented id built so no literal id sits in the source).
+process.env.VIVREAL_SITE_MODE = 'fixed';
+process.env.SITE_ID = 'a1'.repeat(12);
 
 const { middleware } = await import('./middleware.ts');
 const { __resetEdgeSiteMapCacheForTests } = await import('./lib/edgeSiteMap.ts');
@@ -27,7 +32,11 @@ beforeEach(() => {
   __resetEdgeSiteMapCacheForTests();
   fetchCalls = [];
   globalThis.fetch = (async (input: string | URL | Request) => {
-    fetchCalls.push(String(input instanceof Request ? input.url : input));
+    const url = String(input instanceof Request ? input.url : input);
+    // The fixed mode's version read (src/lib/hosting/fixedVersion.ts) is not a site data read; a
+    // failed one serves version 0, so it answers 404 here and is not counted.
+    if (url.includes('/tenant/siteVersion?')) return new Response('{}', { status: 404 });
+    fetchCalls.push(url);
     return new Response(JSON.stringify({ success: false, error: 'Forbidden' }), {
       status: 403,
       statusText: 'Forbidden',
@@ -37,7 +46,7 @@ beforeEach(() => {
 });
 
 interface StubResponse {
-  kind: 'response' | 'next' | 'redirect';
+  kind: 'response' | 'next' | 'rewrite' | 'redirect';
   status: number;
   body: unknown;
   headers: Headers;
@@ -54,7 +63,23 @@ function requestFor(pathname: string, init: { cookie?: string; method?: string }
   };
 }
 
+/**
+ * The request reaches its route: a root or API route by `next()`, a page by the rewrite to the
+ * site's own pages under /sr/<site>/<v>/ (release E, hosting design 6.3), never another target.
+ */
+function reachesRoute(response: StubResponse): boolean {
+  if (response.kind === 'next') return true;
+  if (response.kind !== 'rewrite') return false;
+  const target = new URL(response.headers.get('x-middleware-rewrite') ?? '', 'https://x.invalid').pathname;
+  // A root route (and a file of public/) is rewritten to its own path.
+  return target.startsWith('/sr/') || target === lastPath;
+}
+
+/** The path `run` last asked for, the one a root route is rewritten to. */
+let lastPath = '';
+
 async function run(pathname: string, init?: { cookie?: string; method?: string }): Promise<StubResponse> {
+  lastPath = pathname;
   // The stub request is duck-typed to the members middleware.ts reads; the
   // real NextRequest cannot be built outside Next's runtime.
   return (await middleware(requestFor(pathname, init) as never)) as unknown as StubResponse;
@@ -118,7 +143,7 @@ test('control: a real page path under the same outage DOES reach the edge-map fe
   // reached at all. Same mock, same env, a real slug: the fetch happens and
   // the request falls through to the page layer unchanged.
   const response = await run('/about');
-  assert.equal(response.kind, 'next');
+  assert.ok(reachesRoute(response), response.kind);
   assert.ok(fetchCalls.some((url) => url.includes('/tenant/siteDetails')), `fetch calls: ${fetchCalls.join(', ')}`);
 });
 
@@ -130,7 +155,11 @@ test('control: a real page path under the same outage DOES reach the edge-map fe
 // target with the query dropped. That answer must survive.
 function useHealthyMap(redirects: Array<{ from: string; to: string; status?: number }>) {
   globalThis.fetch = (async (input: string | URL | Request) => {
-    fetchCalls.push(String(input instanceof Request ? input.url : input));
+    const url = String(input instanceof Request ? input.url : input);
+    // The fixed mode's version read (src/lib/hosting/fixedVersion.ts) is not a site data read; a
+    // failed one serves version 0, so it answers 404 here and is not counted.
+    if (url.includes('/tenant/siteVersion?')) return new Response('{}', { status: 404 });
+    fetchCalls.push(url);
     return new Response(
       JSON.stringify({
         success: true,
@@ -242,7 +271,7 @@ for (const pathname of REAL_PATHS) {
   test(`ALLOW: ${pathname} is never answered by the probe 404`, async () => {
     const response = await run(pathname);
     assert.notEqual(response.status, 404);
-    assert.equal(response.kind, 'next', 'falls through to the route, as before this change');
+    assert.ok(reachesRoute(response), 'falls through to the route, as before this change');
   });
 }
 
@@ -251,7 +280,11 @@ for (const pathname of REAL_PATHS) {
 // is this file; layer 2 (the route handlers) is demoRobotsHeader.test.ts.
 function serveLifecycle(values: Record<string, unknown>) {
   globalThis.fetch = (async (input: string | URL | Request) => {
-    fetchCalls.push(String(input instanceof Request ? input.url : input));
+    const url = String(input instanceof Request ? input.url : input);
+    // The fixed mode's version read (src/lib/hosting/fixedVersion.ts) is not a site data read; a
+    // failed one serves version 0, so it answers 404 here and is not counted.
+    if (url.includes('/tenant/siteVersion?')) return new Response('{}', { status: 404 });
+    fetchCalls.push(url);
     return new Response(
       JSON.stringify({ success: true, data: { pages: [{ slug: 'about' }], siteDetails: { values } }, error: null }),
       { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -265,7 +298,7 @@ test('ALLOW (demo): a document response carries X-Robots-Tag: noindex, nofollow'
   serveLifecycle({ lifecycleState: 'demo' });
   for (const pathname of ['/', '/about', '/about/item-1']) {
     const response = await run(pathname);
-    assert.equal(response.kind, 'next');
+    assert.ok(reachesRoute(response), response.kind);
     assert.equal(response.headers.get('x-robots-tag'), 'noindex, nofollow', pathname);
   }
 });
@@ -312,7 +345,101 @@ test('REFUSE (demo, cold map): a non-document path never waits for the map, so m
   // point here is the other half: llms.txt must not start blocking on a read.
   serveLifecycle({ lifecycleState: 'demo' });
   const response = await run('/llms.txt');
-  assert.equal(response.kind, 'next');
+  assert.ok(reachesRoute(response), response.kind);
   assert.equal(response.headers.get('x-robots-tag'), null);
   assert.ok(fetchCalls.some((url) => url.includes('/tenant/siteDetails')), 'the peek armed a background refresh');
+});
+
+test('TPL-F794 ALLOW: a page request that carries a query is rewritten to its per-request twin, query kept', async () => {
+  const response = await run('/search?q=bread');
+  assert.equal(response.kind, 'rewrite');
+  const target = new URL(response.headers.get('x-middleware-rewrite') ?? '', 'https://x.invalid');
+  assert.match(target.pathname, /^\/sr\/[0-9a-f]{24}\/\d+\/~q\/search$/);
+  assert.equal(target.searchParams.get('q'), 'bread');
+});
+
+test('F-TPL-7 REFUSE: a link carrying only tracking tags never reaches the per-request twin; it is rewritten to the cached ISR page, query kept', async () => {
+  const response = await run('/about?utm_source=ig&fbclid=x');
+  assert.equal(response.kind, 'rewrite');
+  const target = new URL(response.headers.get('x-middleware-rewrite') ?? '', 'https://x.invalid');
+  assert.match(target.pathname, /^\/sr\/[0-9a-f]{24}\/\d+\/about$/);
+  assert.equal(target.searchParams.get('utm_source'), 'ig');
+});
+
+test('F-TPL-7 ALLOW: a search beside a tracking tag still reaches the per-request twin', async () => {
+  const response = await run('/search?utm_source=ig&q=bread');
+  assert.equal(response.kind, 'rewrite');
+  const target = new URL(response.headers.get('x-middleware-rewrite') ?? '', 'https://x.invalid');
+  assert.match(target.pathname, /^\/sr\/[0-9a-f]{24}\/\d+\/~q\/search$/);
+});
+
+test('TPL-F794 REFUSE: the same page with no query keeps its ISR path', async () => {
+  const response = await run('/search');
+  assert.equal(response.kind, 'rewrite');
+  const target = new URL(response.headers.get('x-middleware-rewrite') ?? '', 'https://x.invalid');
+  assert.match(target.pathname, /^\/sr\/[0-9a-f]{24}\/\d+\/search$/);
+});
+
+test('TPL-HELP-404 ALLOW (no base path, the marketing build): the home rewrites to /sr/<site>/<v>, unchanged', async () => {
+  const response = await run('/');
+  assert.equal(response.kind, 'rewrite');
+  const target = new URL(response.headers.get('x-middleware-rewrite') ?? '', 'https://x.invalid');
+  assert.match(target.pathname, /^\/sr\/[0-9a-f]{24}\/\d+$/);
+});
+
+test('TPL-HELP-404 REFUSE (no base path, the marketing build): the trailing slash 308 names the bare path, no base added', async () => {
+  const response = await run('/about/');
+  assert.equal(response.status, 308);
+  assert.equal(new URL(response.headers.get('location') ?? '', 'https://x.invalid').pathname, '/about');
+});
+
+// Release E, F927: an address that cannot be decoded (a scanner's `/%c0`) answered 500 from the page
+// layer, which counted as a server error. It is never a page: the data-free 404, before any read.
+for (const garbled of ['/%c0', '/%C0', '/shop/%E0%A4%A', '/%ff%fe/x', '/about%']) {
+  test(`F927 REFUSE: ${garbled} answers the data-free 404, never a server error`, async () => {
+    const response = await run(garbled);
+    assert.equal(response.kind, 'response');
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get('cache-control'), 'private, no-cache, no-store, max-age=0, must-revalidate');
+    assert.deepEqual(fetchCalls, [], 'a garbled address must not read site data');
+  });
+}
+
+for (const encoded of ['/caf%C3%A9', '/shop/a%20b', '/menu%2Dspecials']) {
+  test(`F927 ALLOW: ${encoded}, a well-formed escape, still reaches its page`, async () => {
+    assert.equal(reachesRoute(await run(encoded)), true);
+  });
+}
+
+// Release E, TPL-VID-6: `vr_vid` is set in the browser at the Accept press only (src/lib/visitorId.ts).
+// The front door forwards no cookies to the marketing build and caches its pages, so a middleware mint
+// would overwrite on every miss and could hand one cached id to many visitors. The fixed mode the two
+// front-door builds run answers no request with a Set-Cookie for it, whatever the request carries.
+test('TPL-VID-6 REFUSE: no fixed-mode middleware answer carries a Set-Cookie for vr_vid', async () => {
+  serveLifecycle({ lifecycleState: 'live' });
+  let answered = 0;
+  for (const pathname of ['/', '/about', '/about?utm_source=linkedin', '/robots.txt', '/api/contact', '/wp-admin/x']) {
+    for (const cookie of [undefined, 'vr_consent', 'vr_vid', 'vr-preview-token']) {
+      const response = await run(pathname, { cookie });
+      answered += 1;
+      assert.doesNotMatch(response.headers.get('set-cookie') ?? '', /vr_vid/i, `${pathname} with ${cookie ?? 'no cookie'}`);
+    }
+  }
+  // Control: the answers were read for real (a page is rewritten to its route), so the check above can fail.
+  assert.equal(answered, 24);
+  assert.equal(reachesRoute(await run('/about')), true);
+});
+
+test('TPL-VID-6 ALLOW: the middleware and the gate it runs never name the visitor id (it is the browser\'s)', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const files = [
+    new URL('./middleware.ts', import.meta.url),
+    ...readdirSync(new URL('./lib/hosting/', import.meta.url))
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
+      .map((f) => new URL(`./lib/hosting/${f}`, import.meta.url)),
+  ];
+  assert.ok(files.length > 10, 'control: the hosting folder was read');
+  for (const file of files) assert.doesNotMatch(readFileSync(file, 'utf8'), /vr_vid|visitorId|VISITOR_ID/, String(file));
+  // Control: the same search finds it where it does live.
+  assert.match(readFileSync(new URL('./lib/visitorId.ts', import.meta.url), 'utf8'), /vr_vid/);
 });
