@@ -11,10 +11,10 @@ import path from 'node:path';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const ENGINE = '@hillbombcreations/site-renderer';
 
-/** The pinned engine: release E's 1.106.1 (1.106.0's CONTRAST-GUARD: the readability verdict, the live corrections and the media net that reads a picture's `tone`; 1.106.1 corrects the dock's muted-line record), published from the engine's merge ba7d3f19. */
+/** The pinned engine: release E's 1.106.2 (1.106.0's CONTRAST-GUARD: the readability verdict, the live corrections and the media net that reads a picture's `tone`; 1.106.1 corrects the dock's muted-line record; 1.106.2 makes the product look check, hasLookProductPage, safe to call on the server), published from the engine's merge 54621278. */
 const ENGINE_PIN = Object.freeze({
-  version: '1.106.1',
-  integrity: 'sha512-GPl1EmGGSEWPAM0R40nhSJz+LNs+0Q2Q+9+x/CeNRscOGM9Dc5+3OcSfSUZ4RjMfDP1/OTuMrCKyxCr4LUtfuQ==',
+  version: '1.106.2',
+  integrity: 'sha512-tVM5Xea25jMScS1kFjLvS3a7XxiJnfFTfniKicVXqOhEBBOtpQBwPL+heTkrUcY10DkuqCPshZYG9xCyBHAacQ==',
 });
 
 type Manifest = { dependencies?: Record<string, string> };
@@ -35,7 +35,7 @@ function enginePinMismatches(pkg: Manifest, lock: Lock): string[] {
 
 const readJson = <T,>(file: string): T => JSON.parse(readFileSync(path.join(ROOT, file), 'utf8')) as T;
 
-test('ALLOW: package.json and the lockfile pin the engine exactly at the published 1.106.1', () => {
+test('ALLOW: package.json and the lockfile pin the engine exactly at the published 1.106.2', () => {
   assert.deepEqual(enginePinMismatches(readJson<Manifest>('package.json'), readJson<Lock>('package-lock.json')), []);
 });
 
