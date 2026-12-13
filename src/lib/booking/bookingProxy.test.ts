@@ -125,3 +125,43 @@ test('every booking route file is a thin call site of the tested handler, no-sto
     assert.match(source, /"Cache-Control": "no-store"/, route);
   }
 });
+
+// TPL-8 (release E walk, the B6 note): Client's per-visitor limit answers 429 with
+// `errorCode: 'RATE_LIMITED'` (checkRateLimit.js), and the proxy passed on only a fixed list of codes,
+// so no booking form could tell a rate limit from any other refusal. The code now rides through every
+// booking route; any other code off the list still does not, and the shop's own daily ceiling
+// (`BOOKING_LIMIT`) is still its own code.
+const CLIENT_429 = { success: false, error: 'Rate limit exceeded', errorCode: 'RATE_LIMITED' };
+const slotsGet = (): BookingRequestLike => ({
+  method: 'GET',
+  url: `https://shop.example/api/booking/slots?serviceItemId=${'a'.repeat(24)}&from=2026-11-04`,
+  headers: { get: () => null },
+  text: async () => '',
+});
+const ROUTE_REQUESTS: Array<[Parameters<typeof handleBookingRoute>[0], () => BookingRequestLike]> = [
+  ['request', () => post(REQUEST)],
+  ['create', () => post({ serviceItemId: 'a'.repeat(24), start: '2026-11-04T21:00:00.000Z', name: 'Sam', phone: '555 123 4567', email: 'sam@example.com', website: '' })],
+  ['slots', slotsGet],
+  ['lookup', () => post({ token: `${'b'.repeat(24)}.${'c'.repeat(43)}` })],
+  ['cancel', () => post({ token: `${'b'.repeat(24)}.${'c'.repeat(43)}` })],
+];
+
+test('TPL-8 ALLOW: a 429 with RATE_LIMITED reaches the browser with that code, on every booking route', async () => {
+  for (const [route, request] of ROUTE_REQUESTS) {
+    const { calls, fetchImpl } = spy(429, CLIENT_429);
+    const answer = await handleBookingRoute(route, request(), ENV, fetchImpl);
+    assert.equal(calls.length, 1, `${route}: the request reached Client`);
+    assert.deepEqual(answer, { status: 429, body: { errorCode: 'RATE_LIMITED' } }, route);
+  }
+});
+
+test('TPL-8 REFUSE: a 429 with any code off the list reaches the browser with none, and never its sentence', () => {
+  for (const code of ['TOO_MANY', 'RATE_LIMIT', 'rate_limited', 'Rate limit exceeded']) {
+    assert.deepEqual(mapUpstream(429, { error: 'Rate limit exceeded', errorCode: code }), { status: 429, body: {} }, code);
+  }
+  assert.deepEqual(mapUpstream(429, { error: 'Rate limit exceeded' }), { status: 429, body: {} }, 'no code at all');
+});
+
+test("TPL-8 REFUSE: the shop's daily ceiling stays BOOKING_LIMIT, never read as a rate limit", () => {
+  assert.deepEqual(mapUpstream(429, { errorCode: 'BOOKING_LIMIT' }), { status: 429, body: { errorCode: 'BOOKING_LIMIT' } });
+});

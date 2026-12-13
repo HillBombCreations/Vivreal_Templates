@@ -60,11 +60,15 @@ const FIELDS: Record<Exclude<BookingRoute, 'slots'>, readonly string[]> = {
 const OBJECT_ID = /^[0-9a-f]{24}$/i;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-/** The upstream codes a refusal may carry to the browser. */
+/**
+ * The upstream codes a refusal may carry to the browser. TPL-8 (release E walk, the B6 note):
+ * `RATE_LIMITED` is Client's per-visitor limit (its 429), so a booking form can tell a rate limit
+ * from any other refusal; `BOOKING_LIMIT` is the shop's own daily ceiling, a different answer.
+ */
 const PASSTHROUGH_CODES: ReadonlySet<string> = new Set([
   'BOOKING_OFF', 'BOOKING_LIMIT', 'UNKNOWN_SERVICE', 'UNKNOWN_STAFF', 'DAY_OUT_OF_RANGE',
   'ONLINE_BOOKING_OFF', 'SLOT_TAKEN', 'BOOKING_LINK_INVALID', 'CANCEL_TOO_LATE', 'ALREADY_CANCELED',
-  'VALIDATION', 'GroupFrozen',
+  'VALIDATION', 'GroupFrozen', 'RATE_LIMITED',
 ]);
 
 export interface BookingRequestLike {
