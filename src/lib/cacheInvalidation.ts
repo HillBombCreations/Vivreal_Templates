@@ -68,8 +68,9 @@ export const HARD_INVALIDATION = { expire: 0 } as const;
  * ONE RESOLUTION (`resolve`): plan a target (V = the version `K`, F = fresh,
  * Pl = plain), follow the chain V, F, Pl on a non-live answer inside a time
  * budget, choose the newest of the live answers and `L`, mark the answer stale
- * when it may be older than the stored site (a stale shell refuses every
- * negative claim), learn, and log one line when the answer is not the target.
+ * when it may be older than the stored site, or when `L` answers with no live
+ * read in the resolution (TPL-10; a stale shell refuses every negative claim),
+ * learn, and log one line when the answer is not the target.
  */
 
 /** At most one probe per this many milliseconds per instance (OD-01). */
@@ -534,8 +535,14 @@ export function createSiteVersionFence(deps: SiteVersionFenceDeps): SiteVersionF
         // answer a Client without #137 gives (T3a's rule, R1), so a page it
         // lacks is the route's ordinary 404, not a 500 for a refused `v`.
         const servedPlainUpstream = answeredBy === 'Pl' && plainUpstream;
+        // TPL-10 (release E walk, D-W2-37; a recorded design call against I7): L with no live answer
+        // in this resolution is stale even when it holds K. Every read failed, so nothing says the
+        // site still matches L, and a page L lacks must refuse (500), never answer a cacheable 404.
+        // Only the shell is marked like the floor (index.tsx's `fromFloor`), never degraded: a
+        // degraded mark would make every page rendered from it answer 500.
         const stale =
           answeredBy === 'floor' ||
+          (answeredBy === 'L' && lives.length === 0) ||
           (!servedPlainUpstream && known !== null && servedU !== undefined && (servedU === null || isLater(known, servedU))) ||
           (reader === 'full' && answeredBy === 'Pl' && planKnown === null && !planNoVersion && !refused);
 

@@ -8,7 +8,7 @@ import { createFailureMemo } from './api/failureMemo.ts';
 import { createAwakeStopwatchFactory, startAwakeTimeout } from './awakeTimeout.ts';
 import { floorHarness } from './api/floor/testSupport.ts';
 import { isFloorValue, markFloorValue } from './api/floor/floorValue.ts';
-import { DegradedUpstreamError, refuseNegativeClaimFromFloor } from './api/siteData/degraded.ts';
+import { DegradedUpstreamError, isDegradedSiteData, refuseNegativeClaimFromFloor } from './api/siteData/degraded.ts';
 
 /**
  * F41 and RW-4: the site version fence as one read state machine, driven per
@@ -451,7 +451,10 @@ test('REFUSE (T11, I1, I4): known and served, the versioned and plain reads fail
   const r = await a.shell();
   assert.deepEqual(pagesOf(r), ['about', 'compare'], 'the newest shell served, not the build floor');
   assert.ok(!isFloorValue(r.value));
-  assert.equal(r.stale, false, 'L holds K');
+  // TPL-10 (release E walk, D-W2-37) moved this from `false` on purpose, a recorded design call
+  // against I7: L holds K, but no read in this resolution answered, so nothing says the site still
+  // matches L, and a page L lacks must refuse, never 404. The value is still L's (above).
+  assert.equal(r.stale, true, 'L with no live read in the resolution: stale (TPL-10)');
   assert.equal(a.fresh.length, 0, 'F skipped: L already holds K');
   // An older plain copy (an edge copy) loses to L.
   client.mode.Pl = 'ok';
@@ -940,4 +943,58 @@ test('D-77 control: with no refusal (V a 5xx, F a timeout) the plain copy is sti
   assert.equal(a.plainUpstream.length, 0, 'no refusal, no upstream plain read');
   assert.equal(r.stale, true, 'older than K and not a refusal: stale');
   assert.equal(routeAnswer(r, 'rolled-out'), 500, 'so a page the old copy lacks still refuses, never a 404');
+});
+
+/*
+ * TPL-10 (release E walk, D-W2-37): one site answered a cacheable 404 from its in-process last-known
+ * answer while another refused. Both served `L` with every read failing; one `L` held K
+ * (`stale: false`, so the shell went out unmarked and a missing page got the 404 with
+ * `s-maxage=300`), the other was older than K (`stale: true`, refused). The fix: `L` with no live
+ * answer in the same resolution counts as stale, so the shell is marked like the floor and every
+ * negative claim refuses. Only the floor mark, never the degraded mark: that would answer 500 for
+ * every page rendered from it.
+ */
+test('TPL-10 ALLOW: a live read in the resolution, L answering, a missing page answers 404 as today', async () => {
+  const { clock, client, a, v1 } = await servedOnce({ floor: true });
+  a.purge();
+  client.mode.V = 'fail';
+  // The plain read answers live, but an older edge copy, so L (newer) still answers.
+  client.state.pages = ['older'];
+  client.state.updatedAt = iso(Date.parse(v1 ?? '') - 60_000);
+  clock.advance(6_000);
+  const from = a.lines.length;
+  const r = await a.shell();
+  assert.equal(a.lines.slice(from).at(-1)?.answeredBy, 'L', 'precondition: L answered, beside a live plain read');
+  assert.equal(r.stale, false);
+  assert.equal(routeAnswer(r, 'never-made'), 404, 'a page the live answer and L both lack is not found');
+  assert.equal(routeAnswer(r, 'about'), 200, 'control: a present page renders');
+});
+
+test('TPL-10 REFUSE: every read failing and L at K answering, the shell is stale and a one-segment missing page answers 500', async () => {
+  const { clock, client, a } = await servedOnce({ floor: true });
+  a.purge();
+  client.mode.V = 'fail';
+  client.mode.Pl = 'fail';
+  clock.advance(6_000);
+  const from = a.lines.length;
+  const r = await a.shell();
+  assert.equal(a.lines.slice(from).at(-1)?.answeredBy, 'L', 'precondition: L answered with no live read');
+  assert.equal(r.stale, true, 'L with no live read is stale');
+  const built = r.stale ? markFloorValue({ pageConfigs: pagesOf(r) }) : { pageConfigs: pagesOf(r) };
+  assert.throws(() => refuseNegativeClaimFromFloor(built), DegradedUpstreamError, 'the 404 verdict refuses');
+  assert.equal(routeAnswer(r, 'never-made'), 500, 'never a cacheable 404');
+});
+
+test('TPL-10 REFUSE: the same stale L still renders an existing page (200), marked as the floor, never degraded', async () => {
+  const { clock, client, a } = await servedOnce({ floor: true });
+  a.purge();
+  client.mode.V = 'fail';
+  client.mode.Pl = 'fail';
+  clock.advance(6_000);
+  const r = await a.shell();
+  assert.equal(r.stale, true, 'precondition: stale');
+  assert.equal(routeAnswer(r, 'about'), 200, 'an existing page renders');
+  const built: { pageConfigs: string[]; degraded?: true } = markFloorValue({ pageConfigs: pagesOf(r) });
+  assert.equal(isFloorValue(built), true);
+  assert.equal(isDegradedSiteData(built), false, 'the floor mark is not the degraded mark (assertUpstreamHealthy stays quiet)');
 });
