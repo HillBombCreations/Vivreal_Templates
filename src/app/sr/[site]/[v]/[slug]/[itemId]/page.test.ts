@@ -111,8 +111,9 @@ test('the collection products render hands a look page the item fields and the p
   // rest of the collection (data-contract.md 5.11). Both come from data this
   // arm already holds; neither costs a read.
   assert.match(source, /productSource=\{effectiveItem\.raw as Record<string, unknown> \| undefined\}/);
-  // Release E, F916: the pool goes to the browser only when a look draws the page (lookSiblingItems.test.ts).
-  assert.match(source, /collectionItems=\{lookSiblingItems\(hasLookProductPage\(storefrontConfig\?\.shell\), unscopedItems\)\}/);
+  // Release E, F916 and TPL-7: the pool goes to the browser only when a look draws the page, trimmed to what
+  // that look reads (lookSiblingItems.test.ts).
+  assert.match(source, /collectionItems=\{lookSiblingItems\(storefrontConfig\?\.shell, unscopedItems\)\}/);
   assert.equal((source.match(/collectionItems=\{/g) ?? []).length, 1, 'only the collection arm has a pool to pass');
 });
 

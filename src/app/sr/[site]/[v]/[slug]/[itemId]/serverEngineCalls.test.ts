@@ -15,6 +15,12 @@
  * look check expression, which the child then evaluates exactly as written.
  * F916's intent is held too: the siblings go to the browser for a look that
  * draws the page and for no other.
+ *
+ * TPL-7 (D-W2-31) moved the look decision into Templates' own
+ * `lookSiblingItems(shell, items)` (a table keyed by the engine's look ids, with
+ * no engine runtime import), so the route calls no engine look check now; the
+ * engine's server-safe `hasLookProductPage` is still probed below as the
+ * engine's own check, and `lookSiblingItems.test.ts` holds the table to it.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -49,12 +55,10 @@ function calledOnServer(names: string[]): string[] {
   return names.filter((name) => new RegExp(`(?<![\\w$.])${name}\\s*\\(`).test(body));
 }
 
-/** The look check exactly as the route passes it to `lookSiblingItems`. */
-function lookCheck(): { fn: string; nullCheck: boolean } {
-  const m = ROUTE.match(/collectionItems=\{lookSiblingItems\((\w+)\(storefrontConfig\?\.shell\)(\s*!==\s*null)?,\s*unscopedItems\)\}/);
-  assert.ok(m, 'the route hands collectionItems through lookSiblingItems with a look check on the shell');
-  return { fn: m[1], nullCheck: Boolean(m[2]) };
-}
+/** TPL-7: the route hands the shell itself to Templates' `lookSiblingItems`, which calls no engine export. */
+const WIRING = /collectionItems=\{lookSiblingItems\(storefrontConfig\?\.shell,\s*unscopedItems\)\}/;
+/** The engine's server-safe look check, probed under the server line as the engine's own control. */
+const LOOK = { fn: 'hasLookProductPage', nullCheck: false };
 
 type ProbeResult = {
   names: { name: string; present: boolean; clientReference: boolean }[];
@@ -71,12 +75,10 @@ function probe(calls: string[], look: { fn: string; nullCheck: boolean }): Probe
 }
 
 const CALLS = calledOnServer(engineImports());
-const LOOK = lookCheck();
 const RESULT = probe(CALLS, LOOK);
 
-test('D-W2-15 control: the route calls engine functions on the server, the look check among them', () => {
-  assert.ok(CALLS.length >= 2, `the route calls engine functions: ${CALLS.join(', ')}`);
-  assert.ok(CALLS.includes(LOOK.fn), `the look check ${LOOK.fn} is one of them`);
+test('D-W2-15 control: the route calls engine functions on the server', () => {
+  assert.ok(CALLS.length >= 1, `the route calls engine functions: ${CALLS.join(', ')}`);
   // Positive control for the call reader: a component the route draws as JSX
   // or hands on as a value is imported but never counted as a call.
   assert.ok(engineImports().includes('DetailPageTemplate'));
@@ -94,17 +96,29 @@ test('D-W2-15 REFUSE: no engine function the item route calls on the server is a
   assert.deepEqual(onTheClient, [], `called from the server but on the client: ${onTheClient.join(', ')}`);
 });
 
-test("D-W2-15 REFUSE: the route's look check runs on the server without throwing, for a look and for a standard page", () => {
+test("D-W2-15 REFUSE: the engine's look check runs on the server without throwing, for a look and for a standard page", () => {
   assert.equal(RESULT.looks.look.threw, undefined, `look shell: ${RESULT.looks.look.threw}`);
   assert.equal(RESULT.looks.standard.threw, undefined, `standard page: ${RESULT.looks.standard.threw}`);
-});
-
-test('D-W2-15 with F916 ALLOW: a look that draws the product page sends its siblings to the browser', () => {
-  assert.equal(RESULT.looks.look.value, true);
-  assert.deepEqual(lookSiblingItems(RESULT.looks.look.value!, ['a', 'b']), ['a', 'b']);
-});
-
-test('D-W2-15 with F916 REFUSE: a standard product page sends none', () => {
+  assert.equal(RESULT.looks.look.value, true, 'control: the engine knows the look');
   assert.equal(RESULT.looks.standard.value, false);
-  assert.equal(lookSiblingItems(RESULT.looks.standard.value!, ['a', 'b']), undefined);
+});
+
+test('TPL-7 wiring: the route hands the shell to lookSiblingItems, a Templates module with no engine runtime import', () => {
+  assert.match(ROUTE, WIRING);
+  assert.equal((ROUTE.match(/collectionItems=\{/g) ?? []).length, 1, 'one pool, through lookSiblingItems only');
+  const helper = stripComments(fs.readFileSync(new URL('../../../../../../lib/detail/lookSiblingItems.ts', import.meta.url), 'utf8'));
+  const runtimeImports = [...helper.matchAll(/^import\s+(?!type\s)[^;]*from\s+['"]([^'"]+)['"]/gm)].map((m) => m[1]);
+  assert.deepEqual(runtimeImports, [], 'lookSiblingItems imports nothing at run time, so a server component may call it');
+  assert.match(helper, /^import type \{[^}]*\} from '@hillbombcreations\/site-renderer';/m, 'control: the reader sees its type import');
+});
+
+test('D-W2-15 with F916 and TPL-7 ALLOW: a venue look that draws the product page sends its Seasons shelf', () => {
+  const items = [{ id: 'a', title: 'Spring', source: 'collection' as const, raw: { shelf: 'Seasons', rates: ['Weekdays: $100'] } }];
+  assert.deepEqual(lookSiblingItems(LOOK_SHELL, items), [{ id: '', title: 'Spring', source: 'collection', raw: { shelf: 'Seasons', rates: ['Weekdays: $100'] } }]);
+});
+
+test('D-W2-15 with F916 and TPL-7 REFUSE: a standard product page sends none', () => {
+  const items = [{ id: 'a', title: 'Spring', source: 'collection' as const, raw: { shelf: 'Seasons' } }];
+  assert.equal(lookSiblingItems('not-a-look', items), undefined);
+  assert.equal(lookSiblingItems(undefined, items), undefined);
 });
