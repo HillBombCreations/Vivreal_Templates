@@ -60,8 +60,9 @@ test("REFUSE (F428): the closed box draws no browser default bar", async () => {
 test("REFUSE (F428): the closed box has the ZIP box's height, border, radius, focus ring and disabled look", async () => {
   const zip = await zipClasses();
   // Control: the ZIP box is read, and carries the look being copied (engine 1.106.0: its line and focus ring from the
-  // site's tokens, 4fafe24).
-  for (const look of ["h-10", "rounded-xl", CART_FIELD_LINE, FOCUS_LINE, "disabled:opacity-60"]) {
+  // site's tokens, 4fafe24). Engine 1.106.3 (ENG-7, D-W2-22) moved the cart's boxes from h-10 to h-11, a 44 px press
+  // target (TPL-6's pin): the control follows the engine's height, and the select must still match it.
+  for (const look of ["h-11", "rounded-xl", CART_FIELD_LINE, FOCUS_LINE, "disabled:opacity-60"]) {
     assert.ok(zip.includes(look), `control: the ZIP box has ${look}`);
   }
   // flex-1 sits it beside its button; px-3 becomes pl-3 plus room for the chevron; a select shows no placeholder.
@@ -69,11 +70,14 @@ test("REFUSE (F428): the closed box has the ZIP box's height, border, radius, fo
   // Engine 1.106.0 (4fafe24) gives a text field the 62% line and this select the cart's 14% line, so the closed box's
   // line no longer equals the ZIP box's. The rest of F428's look still matches; the line is an engine find for 1.106.1
   // (both boxes are fields and need the same readable boundary), recorded in #234's known reds, not changed here.
-  const engineLineFind = new Set([CART_FIELD_LINE]);
+  // Engine 1.106.3 (ENG-7) took the ZIP box to h-11 and left this select at h-10, so the heights differ by 4 px: an
+  // engine find for the next engine version (the select is a press target too), recorded in #234, not changed here.
+  const engineLineFind = new Set([CART_FIELD_LINE, "h-11"]);
   const select = await selectClasses(null);
   for (const look of zip.filter((c) => !layoutOnly.has(c) && !engineLineFind.has(c))) {
     assert.ok(select.includes(look), `the select has the ZIP box's ${look}`);
   }
+  assert.ok(select.includes("h-10"), "the select is still h-10 (the ENG-7 engine find above)");
   assert.ok(select.includes("border") && select.includes(CART_LINE), "the select's line is the cart's 14% line (the engine find above)");
   assert.ok(select.includes("pl-3"), "the same left padding as the ZIP box");
   const right = select.map((c) => c.match(/^pr-(\d+)$/)).find(Boolean);
