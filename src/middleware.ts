@@ -14,8 +14,10 @@ import {
   NEVER_A_PAGE_BODY,
   NEVER_A_PAGE_HEADERS,
   NEVER_A_PAGE_STATUS,
+  UNREADABLE_ADDRESS_HEADERS,
   hasProbeExtension,
-  isNeverAPagePath,
+  neverAPageReason,
+  unreadableAddressPage,
 } from '@/lib/neverAPagePath'
 import { publicSearch, resolveMissingItemRedirect } from '@/lib/redirects'
 import { applyDemoRobotsHeader, stampsDemoRobotsHeader } from '@/lib/seo/demoRobotsHeader'
@@ -193,6 +195,14 @@ function neverAPageResponse() {
   })
 }
 
+/** TPL-2 (D-W2-16): an address that cannot be decoded gets MK-WF-2's small page, still 404 and data-free. */
+function unreadableAddressResponse() {
+  return new NextResponse(unreadableAddressPage(sitePath('/')), {
+    status: NEVER_A_PAGE_STATUS,
+    headers: UNREADABLE_ADDRESS_HEADERS,
+  })
+}
+
 /**
  * A legacy `*.php/.asp/.aspx/.jsp/.cgi` address. Before the probe 404 these
  * skipped middleware (`isSkippablePath`, a dot in the last segment) and
@@ -257,9 +267,9 @@ async function serveSite(request: NextRequest, site: ServedSite, viewerPath: str
   // data-free 404 here, before the edge map fetch below and before the page
   // layer, which during an upstream outage would answer them 5xx. First on
   // purpose: nothing below can turn one into a page. See `neverAPagePath.ts`.
-  if (isNeverAPagePath(viewer.pathname)) {
-    return neverAPageResponse()
-  }
+  const neverAPage = neverAPageReason(viewer.pathname)
+  if (neverAPage === 'undecodable') return unreadableAddressResponse()
+  if (neverAPage === 'probe') return neverAPageResponse()
 
   // `*.php` and friends are not a page either, but a migrated legacy site can
   // hold an authored redirect FROM one. Only these paths pay the edge map read

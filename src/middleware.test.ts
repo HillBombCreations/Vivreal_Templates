@@ -395,13 +395,38 @@ test('TPL-HELP-404 REFUSE (no base path, the marketing build): the trailing slas
 
 // Release E, F927: an address that cannot be decoded (a scanner's `/%c0`) answered 500 from the page
 // layer, which counted as a server error. It is never a page: the data-free 404, before any read.
-for (const garbled of ['/%c0', '/%C0', '/shop/%E0%A4%A', '/%ff%fe/x', '/about%']) {
+for (const garbled of ['/%c0', '/%C0', '/shop/%E0%A4%A', '/%E0%A4%A', '/%ff%fe/x', '/about%']) {
   test(`F927 REFUSE: ${garbled} answers the data-free 404, never a server error`, async () => {
     const response = await run(garbled);
     assert.equal(response.kind, 'response');
     assert.equal(response.status, 404);
     assert.equal(response.headers.get('cache-control'), 'private, no-cache, no-store, max-age=0, must-revalidate');
     assert.deepEqual(fetchCalls, [], 'a garbled address must not read site data');
+  });
+
+  // TPL-2 (D-W2-16, OQ-WF-4: A, MK-WF-2): the one never-a-page answer a person reaches is a page
+  // with a way home (VP-WF WF-W15), never 9 bytes of text.
+  test(`TPL-2 ALLOW: ${garbled} answers a small 404 page with the link to the home page`, async () => {
+    const response = await run(garbled);
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get('content-type'), 'text/html; charset=utf-8');
+    const body = String(response.body);
+    assert.match(body, /<h1[^>]*>This page isn't here\.<\/h1>/);
+    assert.match(body, /The link may be broken\. <a href="\/"[^>]*>Go to the home page<\/a>/);
+    assert.doesNotMatch(body, /<script/i, 'no script');
+    assert.deepEqual(fetchCalls, [], 'the page reads no site data');
+  });
+}
+
+// TPL-2 REFUSE: a scanner's probe keeps the plain text answer; only an address that cannot be decoded
+// gets the page.
+for (const probe of ['/.env', '/wp-admin/setup', '/assets/main.js.map']) {
+  test(`TPL-2 REFUSE: ${probe} still answers the 404 text "Not found", with no site read`, async () => {
+    const response = await run(probe);
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get('content-type'), 'text/plain; charset=utf-8');
+    assert.equal(response.body, 'Not found');
+    assert.deepEqual(fetchCalls, [], 'a probe must not read site data');
   });
 }
 

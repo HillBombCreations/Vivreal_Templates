@@ -277,3 +277,36 @@ test('the probe 404 is uncacheable exactly like the healthy not-found page', () 
     'private, no-cache, no-store, max-age=0, must-revalidate',
   );
 });
+
+// TPL-2 (release E walk, D-W2-16): the never-a-page rule says WHY, so an address that cannot be
+// decoded gets MK-WF-2's page while a probe keeps the text. A namespace read, so at a base without
+// the reason each row fails on its own assertion.
+const reasonOf = async (pathname: string): Promise<unknown> => {
+  const mod = (await import('./neverAPagePath.ts')) as Record<string, unknown>;
+  const read = mod.neverAPageReason as ((p: string) => unknown) | undefined; // the export this row adds
+  return read ? read(pathname) : 'no neverAPageReason export';
+};
+
+test('TPL-2 ALLOW: an address that cannot be decoded is undecodable', async () => {
+  for (const garbled of ['/%E0%A4%A', '/%c0', '/about%']) assert.equal(await reasonOf(garbled), 'undecodable', garbled);
+});
+
+test('TPL-2 REFUSE: a probe is a probe, and a page is no never-a-page answer', async () => {
+  for (const probe of ['/.env', '/wp-admin', '/assets/main.js.map', '/yarn.lock']) assert.equal(await reasonOf(probe), 'probe', probe);
+  for (const page of ['/', '/about', '/caf%C3%A9', '/ebkid.php']) assert.equal(await reasonOf(page), null, page);
+});
+
+test('TPL-2: the page is WF-W15 word for word, its home link escaped, with no script, font or site read', async () => {
+  const mod = (await import('./neverAPagePath.ts')) as Record<string, unknown>;
+  const page = mod.unreadableAddressPage as ((home: string) => string) | undefined; // the export this row adds
+  assert.equal(typeof page, 'function');
+  const html = page!('/help/');
+  assert.match(html, /<h1[^>]*>This page isn't here\.<\/h1>/);
+  assert.match(html, /The link may be broken\. <a href="\/help\/"[^>]*>Go to the home page<\/a>/);
+  assert.doesNotMatch(html, /<script|<link|@import|https?:\/\//i);
+  assert.match(page!('/"><script>'), /href="\/&quot;&gt;&lt;script&gt;"/, 'an attribute cannot be closed by the href');
+  for (const dash of [8210, 8211, 8212, 8213]) assert.ok(!html.includes(String.fromCharCode(dash)), 'no em or en dash');
+  const headers = mod.UNREADABLE_ADDRESS_HEADERS as Record<string, string>;
+  assert.equal(headers['Content-Type'], 'text/html; charset=utf-8');
+  assert.equal(headers['Cache-Control'], NEVER_A_PAGE_HEADERS['Cache-Control'], 'the same no-store answer as the probe 404');
+});
