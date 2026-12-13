@@ -15,7 +15,7 @@ import {
   type SiteAvailability,
 } from "@hillbombcreations/site-renderer";
 import { recordSiteGoal } from "@/lib/siteGoals";
-import { slotsForDay } from "@/lib/booking/bookingClient";
+import { readCreateRefusal, readRequestAnswer, readSlotsAnswer } from "@/lib/booking/bookingClient";
 import { sitePath } from "@/lib/sitePath";
 
 /**
@@ -31,6 +31,12 @@ import { sitePath } from "@/lib/sitePath";
  * Release E: `hideNote` (F932, the request form only) and the new-client
  * status `availability` with `availabilitySite` (TPL-F52, both forms), from
  * `bookFormExtras`.
+ *
+ * TPL-8 (release E walk, the B6 note): Client's rate limit (`RATE_LIMITED`)
+ * reaches both forms as the engine's rate-limited result, and a failed
+ * open-times read, rate limited or not, is the picker's `failed` read state,
+ * never an empty list drawn as "No open times this day"
+ * (lib/booking/bookingClient.ts reads every answer).
  */
 type AvailabilitySite = ComponentProps<typeof BookingRequestForm>["availabilitySite"];
 
@@ -61,6 +67,7 @@ export default function BookingClient({
 }) {
   const [mode, setMode] = useState(initialMode);
   const [slots, setSlots] = useState<BookingSlot[] | null>(null);
+  const [slotsRead, setSlotsRead] = useState<"ok" | "failed">("ok");
   const latest = useRef(0);
 
   const onRequest = useCallback(async (values: BookingRequestValues): Promise<BookingSubmitResult> => {
@@ -70,10 +77,9 @@ export default function BookingClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(values),
       });
-      const body = (await res.json().catch(() => null)) as { ok?: unknown; emailed?: unknown } | null;
-      if (!res.ok || body?.ok !== true) return { ok: false };
-      recordSiteGoal("booking");
-      return { ok: true, emailed: body.emailed === true };
+      const answer = readRequestAnswer(res.status, await res.json().catch(() => null));
+      if (answer.ok) recordSiteGoal("booking");
+      return answer;
     } catch {
       return { ok: false };
     }
@@ -82,19 +88,24 @@ export default function BookingClient({
   const onQueryChange = useCallback(async (query: BookingQuery) => {
     const ticket = ++latest.current;
     setSlots(null);
+    setSlotsRead("ok");
     const params = new URLSearchParams({ serviceItemId: query.serviceId, from: query.day });
     if (query.staffId) params.set("staffId", query.staffId);
     try {
       const res = await fetch(sitePath(`/api/booking/slots?${params}`), { cache: "no-store" });
-      const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      const answer = readSlotsAnswer(res.status, await res.json().catch(() => null), query.day);
       if (ticket !== latest.current) return; // a newer choice is already loading
-      if (res.status === 409 && body?.reason === "request") {
+      if (answer.kind === "request") {
         setMode("request");
         return;
       }
-      setSlots(res.ok ? slotsForDay(body, query.day) : []);
+      setSlots(answer.slots);
+      setSlotsRead(answer.read);
     } catch {
-      if (ticket === latest.current) setSlots([]);
+      if (ticket === latest.current) {
+        setSlots([]);
+        setSlotsRead("failed");
+      }
     }
   }, []);
 
@@ -124,11 +135,7 @@ export default function BookingClient({
           email: typeof body.email === "string" ? body.email : values.email,
         };
       }
-      if (res.status === 409 && body?.errorCode === "SLOT_TAKEN") {
-        const next = Array.isArray(body.items) ? (body.items as BookingSlot[]) : [];
-        return { ok: false, reason: "taken", next };
-      }
-      return { ok: false, reason: "error" };
+      return readCreateRefusal(res.status, body);
     } catch {
       return { ok: false, reason: "error" };
     }
@@ -144,6 +151,7 @@ export default function BookingClient({
         staff={staff}
         days={days}
         slots={slots}
+        slotsRead={slotsRead}
         initialServiceId={initialServiceId}
         onQueryChange={onQueryChange}
         onBook={onBook}
