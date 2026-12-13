@@ -30,7 +30,8 @@ export const EMAIL_PLACEHOLDER = 'you@example.com';
 export const SUBMIT_LABEL = 'Keep me posted';
 export const SUBMIT_PENDING_LABEL = 'Sending';
 
-export const SUCCESS_MESSAGE = 'You are on the list. We will email you when the site is live.';
+// WALK-FIX-E-02 (OQ-WF-3: A, VP-WF WF-W1): no code sends a go-live email, so the line promises none.
+export const SUCCESS_MESSAGE = 'You are on the list. Thanks.';
 
 export const INVALID_EMAIL_MESSAGE = 'That email does not look right. Please check it and try again.';
 

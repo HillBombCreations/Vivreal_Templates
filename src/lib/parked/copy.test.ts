@@ -59,7 +59,7 @@ test("TPL-WORDS: R-PARK 3.3's words, word for word, with VP-E-1's consent line",
     [copy.EMAIL_LABEL, copy.EMAIL_PLACEHOLDER, copy.SUBMIT_LABEL, copy.SUBMIT_PENDING_LABEL],
     ['Your email', 'you@example.com', 'Keep me posted', 'Sending'],
   );
-  assert.equal(copy.SUCCESS_MESSAGE, 'You are on the list. We will email you when the site is live.');
+  assert.equal(copy.SUCCESS_MESSAGE, 'You are on the list. Thanks.');
   assert.equal(copy.INVALID_EMAIL_MESSAGE, 'That email does not look right. Please check it and try again.');
   assert.equal(copy.RATE_LIMITED_MESSAGE, 'We cannot take any more sign ups right now. Please try again in a little while.');
   assert.equal(copy.GENERIC_ERROR_MESSAGE, 'That did not go through. Please try again in a little while.');
@@ -98,4 +98,15 @@ test('Vivreal appears exactly twice in what a visitor reads on the named page', 
     copy.consentLine(SAMPLE_BUSINESS), copy.BUILT_WITH_LABEL,
   ].join(' ');
   assert.equal((visible.match(/Vivreal/g) ?? []).length, 2);
+});
+
+// WALK-FIX-E-02 (OQ-WF-3: A): the holding page promised an email no code sends.
+test('WALK-FIX-E-02 ALLOW: the sign-up success line is WF-W1, word for word', () => {
+  assert.equal(copy.SUCCESS_MESSAGE, 'You are on the list. Thanks.');
+});
+
+test('WALK-FIX-E-02 REFUSE: no parked string promises to email the visitor (and the check sees one when there is one)', () => {
+  const promise = /\bemail you\b/i;
+  for (const [name, value] of allCopyStrings()) assert.doesNotMatch(value, promise, name);
+  assert.match('You are on the list. We will email you when the site is live.', promise, 'control: the old line is caught');
 });
