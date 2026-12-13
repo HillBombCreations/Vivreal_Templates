@@ -52,6 +52,7 @@ import {
   type ServedSite,
 } from '@/lib/hosting/gate'
 import { isPublicFile } from '@/lib/hosting/publicFiles'
+import { PARKED_MARK_HEADERS, readParkedMark } from '@/lib/parked/parkedMark'
 import { getSiteResolver } from '@/lib/hosting/resolver'
 import { currentSiteMode } from '@/lib/hosting/siteMode'
 
@@ -179,6 +180,14 @@ export async function middleware(request: NextRequest) {
         NextResponse.rewrite(new URL('/api/subscribe', request.url), { request: { headers } }),
         decision.headers,
       )
+    }
+    case 'parked-icon': {
+      // TPL-3 (W1-D-B5): the root icon files link /icon and /apple-icon on the holding page too. A
+      // parked host answers both with the static Vivreal mark from public/, the same bytes for every
+      // parked host, with no site read; a mark that cannot be read is the parked 404 it was before.
+      const mark = await readParkedMark()
+      if (!mark) return finish(new NextResponse(null, { status: 404 }), { ...decision.headers, 'cache-control': 'no-store' })
+      return finish(new NextResponse(mark, { status: 200, headers: PARKED_MARK_HEADERS }), decision.headers)
     }
     case 'site':
       return finish(await serveSite(request, decision.site, decision.viewerPath), {

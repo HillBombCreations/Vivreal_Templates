@@ -13,7 +13,8 @@
  *     `/sr/`, `/pk/`) is 400; a request with no `/_h/` is the image optimiser's `/_next/*` (no site),
  *     else 404.
  *  4. The resolution: unknown 404 with noindex, unavailable 503, a redirect 301 to the canonical
- *     address, parked per R-PARK 3.3 (the holding page at `/`, the parked signup, 404 for the rest),
+ *     address, parked per R-PARK 3.3 (the holding page at `/`, the parked signup, the static mark at
+ *     `/icon` and `/apple-icon` (TPL-3), 404 for the rest),
  *     else the site.
  *
  * Fixed mode (the two front-door builds): no host is ever read from the path and no resolver is called;
@@ -46,6 +47,12 @@ export const NOINDEX = 'noindex, nofollow';
 /** Set by the middleware on a parked host's `POST /api/subscribe` (every incoming copy deleted): its canonical host. */
 export const PARKED_HOST_HEADER = 'x-vivreal-parked-host';
 export const SUBSCRIBE_PATH = '/api/subscribe';
+/**
+ * TPL-3 (release E walk, W1-D-B5): the two icon paths the root icon files link on every page, the
+ * parked holding page included. A parked host answers them with the static Vivreal mark
+ * (`src/lib/parked/parkedMark.ts`), never the site's icon and never a site read.
+ */
+export const PARKED_ICON_PATHS: ReadonlySet<string> = new Set(['/icon', '/apple-icon']);
 
 const HOST_PREFIX = '/_h/';
 const INTERNAL_PREFIXES = ['/_h', '/sr', '/pk'] as const;
@@ -124,6 +131,8 @@ export type GateDecision =
   | { kind: 'parked-page'; host: string; headers: AnswerHeaders }
   /** A parked host's `POST /api/subscribe`: the parked branch, told the host by `PARKED_HOST_HEADER`. */
   | { kind: 'parked-subscribe'; host: string; headers: AnswerHeaders }
+  /** A parked host's read of `/icon` or `/apple-icon` (TPL-3): the static Vivreal mark, no site read. */
+  | { kind: 'parked-icon'; headers: AnswerHeaders }
   /** A site: today's guards, then a rewrite. `viewerPath` is what the visitor asked for. */
   | { kind: 'site'; site: ServedSite; resolution: SiteResolution | null; viewerPath: string; headers: AnswerHeaders };
 
@@ -295,6 +304,7 @@ export async function decideGate(req: GateRequest, deps: GateDeps): Promise<Gate
     case 'parked': {
       const parkedHeaders = { ...base, [ROBOTS_HEADER]: NOINDEX };
       if (isRead && viewerPath === '/') return { kind: 'parked-page', host: resolution.canonicalHost, headers: parkedHeaders };
+      if (isRead && PARKED_ICON_PATHS.has(viewerPath)) return { kind: 'parked-icon', headers: parkedHeaders };
       if (req.method === 'POST' && viewerPath === SUBSCRIBE_PATH) {
         return { kind: 'parked-subscribe', host: resolution.canonicalHost, headers: { ...parkedHeaders, 'cache-control': 'no-store' } };
       }

@@ -132,6 +132,21 @@ test('parked (R-PARK 3.3): the holding page at /, the signup post, 404 noindex f
   }
 });
 
+test('TPL-3 (W1-D-B5): a parked host reads /icon and /apple-icon as the static mark; nothing else moves', async () => {
+  const parked: Resolution = { kind: 'parked', host: 'p.example.test', canonicalHost: 'p.example.test', groupID: 'b0b'.padStart(24, '0'), businessName: 'Example', accent: null };
+  const g = gate({ 'p.example.test': parked, 'bakery-a.example.test': siteResolution('bakery-a.example.test') });
+  for (const [pathname, method] of [['/icon', 'GET'], ['/apple-icon', 'GET'], ['/icon', 'HEAD']]) {
+    const d = await g.run({ pathname: `/_h/p.example.test${pathname}`, method });
+    assert.ok(d.kind === 'parked-icon' && d.headers['x-robots-tag'] === 'noindex, nofollow', `${method} ${pathname}`);
+  }
+  for (const [pathname, method] of [['/icon', 'POST'], ['/favicon.ico', 'GET'], ['/icon/', 'GET'], ['/icons', 'GET']]) {
+    const d = await g.run({ pathname: `/_h/p.example.test${pathname}`, method });
+    assert.ok(d.kind === 'answer' && d.status === 404, `REFUSE: ${method} ${pathname} is the parked 404`);
+  }
+  const site = await g.run({ pathname: '/_h/bakery-a.example.test/icon' });
+  assert.equal(site.kind, 'site', "REFUSE: a site host's /icon is the site's own");
+});
+
 test('a site answer: the picture routes keep their sandbox on the viewer path, pages do not; a trailing slash 308s relative', async () => {
   const g = gate({ 'bakery-a.example.test': siteResolution('bakery-a.example.test') });
   for (const p of ['/img/a.jpg', '/brand/logo', '/og/home']) {
