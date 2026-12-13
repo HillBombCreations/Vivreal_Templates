@@ -126,3 +126,21 @@ test("TPL-1 control: a stored code the upstream says is not found is dropped", a
   });
   assert.equal(restored.kind, "dropped");
 });
+
+// Review 1 N4: "keeps the typed code" held by the engine but was not asserted. The engine's cart
+// window keeps the typed code in its own box state and empties it only when a code is applied
+// (`appliedCode` turns truthy); `onApplyCode` never touches the box. An unchecked answer applies no
+// code, so the box keeps what the shopper typed.
+test("TPL-1 (N4): an unchecked answer keeps the typed code: the box empties only on an applied code, and unchecked applies none", () => {
+  const engine = stripComments(
+    fs.readFileSync(new URL("../../../../node_modules/@hillbombcreations/site-renderer/dist/chrome/CartDialog.js", import.meta.url), "utf8"),
+  );
+  const clears = engine.match(/setCodeInput\(''\)/g) ?? [];
+  assert.equal(clears.length, 1, "the engine empties the box in one place");
+  assert.match(engine, /useEffect\(\(\) => \{\s*if \(appliedCode\)\s*setCodeInput\(''\);\s*\}, \[appliedCode\]\);/, "only when a code is applied");
+  assert.match(engine, /await onApplyCode\(code\);/, "control: the box's press hands the code on");
+  const cart = stripComments(fs.readFileSync(new URL("../../../components/Navigation/CartDialog.tsx", import.meta.url), "utf8"));
+  // Every refusal branch, unchecked included, sets no applied code.
+  assert.match(cart, /\} else \{\s*setAppliedCode\(null\);\s*setPromoCode\(null\);\s*setCodeNewSubtotal\(null\);\s*setCodeError\(couponErrorCopy\(result\.reason, result\.message\)\);/);
+  assert.match(cart, /\} catch \{\s*setAppliedCode\(null\);/);
+});
