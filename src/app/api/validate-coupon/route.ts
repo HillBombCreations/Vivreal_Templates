@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { currentSiteAndKey } from "@/lib/site/currentSite";
 import { redactSecrets } from "@/lib/log/redact";
 import { upstreamErrorForVisitor } from "@/lib/upstreamErrorText";
+import { COUPON_UNCHECKED_COPY } from "@/lib/couponPreview";
 
 // Release E (hosting design 6.3): Node, so this route reads the one site resolver's keys (an edge route cannot).
 export const runtime = "nodejs";
@@ -100,7 +101,7 @@ export async function POST(request: NextRequest) {
 
     if (!res.ok) {
       return NextResponse.json(
-        { error: upstreamErrorForVisitor(data, "We could not check that code. Please try again.") },
+        { error: upstreamErrorForVisitor(data, COUPON_UNCHECKED_COPY) },
         { status: res.status }
       );
     }
@@ -116,7 +117,7 @@ export async function POST(request: NextRequest) {
     // (H37).
     console.error("[validate-coupon] upstream request failed:", redactSecrets(message));
     return NextResponse.json(
-      { error: "We could not check that code. Please try again." },
+      { error: COUPON_UNCHECKED_COPY },
       { status: 502 }
     );
   }

@@ -32,3 +32,35 @@ export function couponPreviewDiscount(newSubtotalCents: unknown, subtotal: numbe
   if (!Number.isFinite(subtotal) || subtotal <= 0) return 0;
   return Math.min(subtotal, Math.max(0, subtotal - newSubtotalCents / 100));
 }
+
+/**
+ * TPL-1 (release E walk, D-W2-5): the cart's line when the code could not be checked at all: a
+ * rate limit (429), a failed hop (5xx) or a dropped connection. The route's own sentence
+ * (`src/app/api/validate-coupon/route.ts`), never "That code isn't valid.", which blamed the
+ * shopper's code for our failure.
+ */
+export const COUPON_UNCHECKED_COPY = "We could not check that code. Please try again.";
+
+/**
+ * Map a coupon preview's `reason` to the customer-facing copy (plan section 5.5). `unchecked` draws
+ * the route's passed sentence (`message`), else COUPON_UNCHECKED_COPY. Unknown reasons fall through
+ * to the generic "isn't valid" line.
+ */
+export function couponErrorCopy(reason: string | undefined, message?: string): string {
+  switch (reason) {
+    case "unchecked":
+      return typeof message === "string" && message.trim() ? message : COUPON_UNCHECKED_COPY;
+    case "expired":
+      return "This code has expired.";
+    case "min_subtotal":
+      return "Your cart doesn't meet this code's minimum.";
+    case "scope_miss":
+      return "This code doesn't apply to items in your cart.";
+    case "limit_reached":
+      return "This code has reached its limit.";
+    case "inactive":
+    case "not_found":
+    default:
+      return "That code isn't valid.";
+  }
+}

@@ -119,7 +119,8 @@ test("the dash and company checks can both fail (control)", async () => {
 });
 
 test("RW3-4: a code is marked applied only when the preview takes something off", () => {
-  assert.match(code, /import \{ couponPreviewDiscount, COUPON_NO_EFFECT_COPY \} from "@\/lib\/couponPreview"/);
+  // TPL-1: the refusal copy moved beside it, into the same module.
+  assert.match(code, /import \{ couponErrorCopy, couponPreviewDiscount, COUPON_NO_EFFECT_COPY \} from "@\/lib\/couponPreview"/);
   assert.match(code, /const previewDiscount = result\.valid \? couponPreviewDiscount\(result\.newSubtotal, subtotal\) : 0;/);
   assert.match(code, /if \(result\.valid && previewDiscount > 0\) \{\s*setAppliedCode\(code\);/);
   // The only setAppliedCode(code) is the one behind that guard.

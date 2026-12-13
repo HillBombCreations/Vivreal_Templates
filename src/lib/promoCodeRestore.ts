@@ -77,8 +77,9 @@ export async function revalidateStoredPromoCode({
     // A transport failure says nothing about the code. See "unchecked" above.
     return { kind: "unchecked" };
   }
-  // cartUtils.validateCoupon maps a non-OK upstream answer to reason "error".
-  if (!result.valid && result.reason === "error") return { kind: "unchecked" };
+  // cartUtils.validateCoupon maps a rate limit or a failed hop to reason
+  // "unchecked" (TPL-1) and any other non-OK answer to "error".
+  if (!result.valid && (result.reason === "error" || result.reason === "unchecked")) return { kind: "unchecked" };
 
   const discount = result.valid ? couponPreviewDiscount(result.newSubtotal, subtotal) : 0;
   // `newSubtotal` rides along so the bag can re-derive the discount against its

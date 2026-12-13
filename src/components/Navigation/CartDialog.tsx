@@ -56,29 +56,8 @@ import { cartQuestions, checkoutAnswers, showsJoinBox, unansweredRequired } from
 import { applyShortStock, clampCartToStock, linesCounted, nextLineQuantity, stockAdjustedMessage, withoutUnavailableLines } from "@/lib/cartStock";
 import { withoutRefusedLineWithReasons, type SeasonOut } from "@/lib/seasonOut";
 import { shipsOrders } from "@/lib/shipping";
-import { couponPreviewDiscount, COUPON_NO_EFFECT_COPY } from "@/lib/couponPreview";
+import { couponErrorCopy, couponPreviewDiscount, COUPON_NO_EFFECT_COPY } from "@/lib/couponPreview";
 import { cartLinesKey, revalidateStoredPromoCode, PROMO_CODE_DROPPED_COPY } from "@/lib/promoCodeRestore";
-
-/**
- * Map a VR_Client_API validation `reason` to the §5.5 customer-facing copy.
- * Unknown reasons fall through to the generic "isn't valid" line.
- */
-function couponErrorCopy(reason: string | undefined): string {
-  switch (reason) {
-    case "expired":
-      return "This code has expired.";
-    case "min_subtotal":
-      return "Your cart doesn't meet this code's minimum.";
-    case "scope_miss":
-      return "This code doesn't apply to items in your cart.";
-    case "limit_reached":
-      return "This code has reached its limit.";
-    case "inactive":
-    case "not_found":
-    default:
-      return "That code isn't valid.";
-  }
-}
 
 export default function CartDialog({ open, onClose }: CartDialogProps) {
   const { cart, setCart, setOpenCartMenu, cartHydrated, promoCode, setPromoCode } = useCartContext();
@@ -391,13 +370,14 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
         setAppliedCode(null);
         setPromoCode(null);
         setCodeNewSubtotal(null);
-        setCodeError(couponErrorCopy(result.reason));
+        setCodeError(couponErrorCopy(result.reason, result.message));
       }
     } catch {
+      // TPL-1: a dropped connection says nothing about the code.
       setAppliedCode(null);
       setPromoCode(null);
       setCodeNewSubtotal(null);
-      setCodeError(couponErrorCopy(undefined));
+      setCodeError(couponErrorCopy("unchecked"));
     } finally {
       setApplyingCode(false);
     }
