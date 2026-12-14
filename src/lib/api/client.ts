@@ -28,7 +28,7 @@ async function requestViewerHeaders(): Promise<Record<string, string>> {
 }
 import { createFailureMemo } from './failureMemo';
 import { createCaptureThrottle } from './captureThrottle';
-import { readCachedWithFloor } from './floor/seam';
+import { readCachedWithFloor, watchDataCacheRefresh } from './floor/seam';
 import { createSiteFloor, createWrittenFloorKeys, type SiteFloor } from './floor/siteFloor';
 import { getFloorStore } from '../hosting/floorStore';
 import { parseSiteCacheTtlSeconds } from '../siteCacheTtl';
@@ -318,6 +318,11 @@ export async function clientFetchSafe<T>(
  * Only ever asked for by a FULL reader, rendered per request. Its deadline
  * arrives as `init.signal`, like any read's.
  *
+ * `opts.watchRefresh` (RW-w1-5, the site shell): a data cache copy past its
+ * window is answered only once its own refresh has (bounded by `init.signal`);
+ * when the refresh fails the copy comes back marked as a floor value, so no
+ * negative claim is drawn from it (`./floor/seam.ts` `watchDataCacheRefresh`).
+ *
  * `opts.onUpstreamError` sees the error of a read that went upstream and
  * failed, before the capture: the fence tells a refusal (a 4xx) from a
  * timeout, a 5xx or a network error by it (R1).
@@ -328,7 +333,7 @@ export async function clientFetchCached<T>(
   revalidateSeconds: number,
   init?: RequestInit,
   tags?: string[],
-  opts?: { floor?: boolean; floorPath?: string; fresh?: boolean; uncached?: boolean; onUpstreamError?: (err: unknown) => void }
+  opts?: { floor?: boolean; floorPath?: string; fresh?: boolean; uncached?: boolean; watchRefresh?: boolean; onUpstreamError?: (err: unknown) => void }
 ): Promise<T> {
   const previewToken = await readPreviewToken();
   // T1: the site and its key are read here, outside the data cache's callback, which runs with no
@@ -360,14 +365,24 @@ export async function clientFetchCached<T>(
     await floor?.keep(floorPath, value);
     return value;
   };
-  const cached = unstable_cache(
+  const cacheOptions = { revalidate: revalidateSeconds, ...(tags && tags.length ? { tags } : {}) };
+  const plainCached = unstable_cache(
     // Plan 7.2: a content read carries the site version, so the Client API's own cache never answers
     // a new version with an old copy (./siteCacheKey.ts contentReadPath).
     async () => readAndKeep(contentReadPath(path, version)),
     // T6: keyed by site and version, never by the path alone (./siteCacheKey.ts).
     dataCacheKey(siteId, version, path),
-    { revalidate: revalidateSeconds, ...(tags && tags.length ? { tags } : {}) }
+    cacheOptions
   );
+  // RW-w1-5 (the site shell only): a copy past its window whose background refresh fails comes back
+  // marked as a floor value, never as a live answer (./floor/seam.ts watchDataCacheRefresh).
+  const cached = opts?.watchRefresh
+    ? async (): Promise<T> => {
+        const watch = watchDataCacheRefresh<T>(() => readAndKeep(contentReadPath(path, version)));
+        const answer = await unstable_cache(watch.callback, dataCacheKey(siteId, version, path), cacheOptions)();
+        return watch.settle(answer, init?.signal);
+      }
+    : plainCached;
   const fresh = () => readAndKeep(versionedPath(path, new Date().toISOString()));
   // D-77: `path` itself, past the data cache (the shell's plain read after a
   // Client refused `v`); it neither reads nor writes the cached entry.

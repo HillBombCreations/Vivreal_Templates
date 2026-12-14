@@ -208,7 +208,8 @@ async function readSiteDetails(): Promise<{ raw: SiteDetailsResponse | null; fro
       SITE_DETAILS_REVALIDATE_SECONDS,
       { signal },
       siteChromeTag(siteId),
-      { floorPath: path, ...opts }
+      // RW-w1-5: a cached copy whose refresh failed is no live answer (client.ts `watchRefresh`).
+      { floorPath: path, watchRefresh: true, ...opts }
     );
   // R1: only a 4xx refusal (a Client without #137 refuses `v`) is a refusal.
   const isRefusal = (err: unknown) => err instanceof ApiError && err.status >= 400 && err.status < 500;
