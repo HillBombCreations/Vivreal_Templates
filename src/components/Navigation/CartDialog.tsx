@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useCartContext } from "@/contexts/CartContext";
 import { useSiteData } from "@/contexts/SiteDataContext";
-import { CartDialog as EngineCartDialog, deliveryConfigOf, lookShopRule, nowInZone, pickupWindows, scheduleTimezone, seasonOutLabel } from "@hillbombcreations/site-renderer";
+import { CartDialog as EngineCartDialog, deliveryConfigOf, lookShopRule, nowInZone, pickupWindows, scheduleTimezone, seasonOutLabel, useSiteRenderer } from "@hillbombcreations/site-renderer";
 import {
   checkoutChoice,
   checkoutExtras,
@@ -36,9 +36,10 @@ import {
   focusAnswerBoxIn,
 } from "@/lib/cart/cartWindow";
 import type { CartDialogProps } from "@/types/Cart";
-import { shopRuleWords } from "@/lib/checkoutRequest";
+import { ordersPausedLine, shopRuleWords } from "@/lib/checkoutRequest";
 import {
   handleCheckout,
+  CheckoutOrdersPausedError,
   CheckoutShopRuleError,
   CheckoutStockError,
   CheckoutUnavailableError,
@@ -62,6 +63,8 @@ import { cartLinesKey, revalidateStoredPromoCode, PROMO_CODE_DROPPED_COPY } from
 export default function CartDialog({ open, onClose }: CartDialogProps) {
   const { cart, setCart, setOpenCartMenu, cartHydrated, promoCode, setPromoCode } = useCartContext();
   const siteData = useSiteData();
+  // ORDER-PAUSE: the engine provider's pause (it follows the engine's clock); see `ordersPaused` below.
+  const rendererPause = useSiteRenderer().commerce?.ordersPause;
 
   const siteLogo = siteData?.logo?.currentFile?.source || "/logo.png";
   const businessInfo = siteData?.businessInfo || null;
@@ -461,6 +464,13 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
         if (err.code === "SHIPPING_RATE_UNAVAILABLE") setPickedRate(null);
         return;
       }
+      // ORDER-PAUSE (SV-12): the business paused orders after this page was
+      // served. Its own message when the site data has one, else W-S5; every
+      // line, choice and the code stay.
+      if (err instanceof CheckoutOrdersPausedError) {
+        setCheckoutError(ordersPausedLine(siteData?.ordersPause?.message));
+        return;
+      }
       if (err instanceof CheckoutUnavailableError) {
         // Keep every choice and the code; the shopper takes the named lines out in one tap.
         setUnavailable({ message: err.message, priceIds: err.priceIds ?? [], ...(err.seasons ? { seasons: err.seasons } : {}) });
@@ -504,6 +514,11 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
   };
 
   if (!open) return null;
+
+  // Release E, ORDER-PAUSE (engine review 1 N3): the provider's pause, not the
+  // site data's, so the paused cart ends by itself at the back on moment. The
+  // engine then draws the owner's message in place of Checkout.
+  const ordersPaused = rendererPause ? { message: rendererPause.message, backOn: rendererPause.backOn, timezone: siteData?.timezone } : null;
 
   // TPL-F418: the engine's one cart window draws every part from these props,
   // with the shell's keyboard behaviour (F772): Escape, the scrim and Close
@@ -599,6 +614,7 @@ export default function CartDialog({ open, onClose }: CartDialogProps) {
       )}
       onCheckout={() => void onCheckout()}
       onQuestionBox={onQuestionBox}
+      ordersPaused={ordersPaused}
     />
   );
 }

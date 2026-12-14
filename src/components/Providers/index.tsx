@@ -166,6 +166,11 @@ const Providers = ({
             <AppToaster />
             <Sonner />
             {children}
+            {/* Release E, ORDER-PAUSE (engine review 1 N3): the cart sits inside
+                the engine provider, so it reads the provider's
+                `commerce.ordersPause`, which ends at the back on moment. Same
+                place in the page as before (after the content). */}
+            {hasProducts ? <CartDialogWrapper /> : null}
         </TooltipProvider>
         </QueryClientProvider>
         </NextProvider>
@@ -176,7 +181,6 @@ const Providers = ({
         {hasProducts ? (
             <CartProvider>
                 {content}
-                <CartDialogWrapper />
             </CartProvider>
         ) : content}
     </SiteDataProvider>
