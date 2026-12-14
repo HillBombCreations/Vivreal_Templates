@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { stripComments } from '../../source/stripComments.ts';
 import * as seamModule from './seam.ts';
 import { createFailureMemo } from '../failureMemo.ts';
 import { isFloorValue, markFloorValue } from './floorValue.ts';
@@ -209,4 +211,41 @@ test('ALLOW control: a copy inside its window answers with no upstream read, as 
   const r = await s.request('never-made');
   assert.equal(r.status, 404);
   assert.equal(client.state.calls, callsBefore, 'no upstream read inside the window');
+});
+
+/*
+ * Review 1 B1 (anti-pattern #17): the rows above build the watched read themselves, so they cannot see whether the
+ * product switches it on. `client.ts` and `siteData/index.tsx` cannot load under this runner (`server-only`, Next), so
+ * the two lines that switch it on are read from their source with comments blanked (the cacheTags.test.ts and
+ * cartCheckoutRefusal.test.ts precedent). Removing either one brings RW-w1-5 back; this row then goes red.
+ */
+test('B1 wiring: the shell read asks for the watched read, and clientFetchCached runs exactly the watched read the rows above drive', () => {
+  const index = stripComments(readFileSync(new URL('../siteData/index.tsx', import.meta.url), 'utf8'));
+  const client = stripComments(readFileSync(new URL('../client.ts', import.meta.url), 'utf8'));
+
+  // The readSiteDetails `clientFetchCached(` call, found first so a moved call fails here and not on a blank slice.
+  const readStart = index.indexOf('async function readSiteDetails()');
+  assert.ok(readStart > -1, 'readSiteDetails is found');
+  const callStart = index.indexOf('clientFetchCached<SiteDetailsResponse | null>(', readStart);
+  assert.ok(callStart > readStart, "readSiteDetails' clientFetchCached call is found");
+  const call = index.slice(callStart, index.indexOf(');', callStart));
+  // (a) its options carry the switch.
+  assert.ok(call.includes('{ floorPath: path, watchRefresh: true, ...opts }'), `the shell read asks for watchRefresh: ${call}`);
+
+  // The `const cached =` block of clientFetchCached.
+  const fnStart = client.indexOf('export async function clientFetchCached<T>(');
+  assert.ok(fnStart > -1, 'clientFetchCached is found');
+  const blockStart = client.indexOf('const cached = opts?.watchRefresh', fnStart);
+  assert.ok(blockStart > fnStart, 'the cached read switches on opts?.watchRefresh');
+  const block = client.slice(blockStart, client.indexOf(': plainCached;', blockStart) + ': plainCached;'.length);
+  assert.ok(block.endsWith(': plainCached;'), `the unwatched arm is the plain read: ${block}`);
+  // (b) the watched arm hands Next the watch's callback, under the same key and options as the plain read.
+  assert.ok(block.includes('const watch = watchDataCacheRefresh<T>(() => readAndKeep(contentReadPath(path, version)));'), block);
+  assert.ok(block.includes('await unstable_cache(watch.callback, dataCacheKey(siteId, version, path), cacheOptions)()'), block);
+  const plain = client.slice(client.indexOf('const plainCached = unstable_cache(', fnStart), blockStart);
+  assert.ok(plain.includes('dataCacheKey(siteId, version, path)') && plain.includes('cacheOptions'), 'the plain read uses the same key and options');
+  // (c) it answers through settle, bounded by the read's own signal.
+  assert.ok(block.includes('return watch.settle(answer, init?.signal);'), block);
+  // And `cached` is the read the seam runs for a read that is neither fresh nor plain.
+  assert.ok(client.includes('read: opts?.fresh ? fresh : opts?.uncached ? uncached : cached,'), 'the seam runs `cached`');
 });
