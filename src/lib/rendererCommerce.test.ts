@@ -53,7 +53,15 @@ test('ORDER-PAUSE ALLOW: a paused business passes its pause, and the engine draw
   const { resolveItemAction } = await import('../../node_modules/@hillbombcreations/site-renderer/dist/lib/itemAction.js');
   const commerce = rendererCommerce({ paymentsProvider: 'stripe', ordersPause: PAUSE });
   assert.deepEqual(commerce, { paymentsProvider: 'stripe', ordersPause: PAUSE });
-  assert.deepEqual(resolveItemAction({ product: PRODUCT, variant: null, commerce }), { kind: 'not-for-sale', label: PAUSE.message, scope: 'shop' });
+  // Engine 1.108.0 (engine-164-1071-review-1 N1): the pause answer carries the item's own answer as `selling`.
+  assert.deepEqual(resolveItemAction({ product: PRODUCT, variant: null, commerce }), { kind: 'not-for-sale', label: PAUSE.message, scope: 'shop', selling: { kind: 'cart' } });
+});
+
+test('ORDER-PAUSE REFUSE (engine 1.108.0 N1): an item off sale on its own keeps its own answer under the pause, never selling', async () => {
+  const { resolveItemAction, NOT_FOR_SALE: OWN } = await import('../../node_modules/@hillbombcreations/site-renderer/dist/lib/itemAction.js');
+  const commerce = rendererCommerce({ paymentsProvider: 'stripe', ordersPause: PAUSE });
+  const offSale = { ...PRODUCT, purchasable: false };
+  assert.deepEqual(resolveItemAction({ product: offSale, variant: null, commerce }), { kind: 'not-for-sale', label: PAUSE.message, scope: 'shop', selling: { kind: 'not-for-sale', label: OWN, scope: 'item' } });
 });
 
 test('ORDER-PAUSE REFUSE: without a pause the object is exactly today\'s, and the engine keeps Add', async () => {
