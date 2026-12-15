@@ -53,9 +53,10 @@ export function toRendererSiteData(siteData: SiteData): Omit<SiteData, 'socialLi
  * first item after the home page and never lists the home page again, so a
  * blank site's seeded home page still shows one "Home" (WD-5).
  *
- * Menus only. The chrome's own `pageConfigs` props keep the list without home:
- * there it also drives the cart icon and the derived footer columns, which this
- * change does not move.
+ * The menus, and (release E F3, RW-w3-1) the Footer's own `pageConfigs`, which
+ * the engine derives the footer columns from: it lists the home page there only
+ * when its "Show in footer" is on, as the Studio's footer does. The Navbar's
+ * `pageConfigs` prop keeps the list without home (it drives the cart icon).
  */
 export function menuPageConfigs(
   siteData: Pick<SiteData, 'homePageConfig' | 'pageConfigs'> | null | undefined,
