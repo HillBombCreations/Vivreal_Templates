@@ -59,7 +59,7 @@ const columns = (pages: PageConfig[]) => deriveFooterColumns(asRenderer(pages)).
 
 function drawnFooter(pages: PageConfig[]): string {
   const footer = createElement(RendererFooter, { siteName: 'Acme Bakery', navItems: [], pageConfigs: asRenderer(pages) });
-  return renderToStaticMarkup(createElement(SiteRendererProvider, { children: footer }));
+  return renderToStaticMarkup(createElement(SiteRendererProvider, null, footer));
 }
 /** The column heading as the engine draws it (an uppercase-styled <p> holding the column's name). */
 const drawsHeading = (html: string, name: string) => new RegExp(`<p[^>]*>${name}</p>`).test(html);
