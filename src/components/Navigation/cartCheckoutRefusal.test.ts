@@ -137,3 +137,63 @@ test("D-76: a new press and a bag change each clear the line", () => {
   assert.match(dialog, /setUnavailable\(null\);\s*setCheckoutError\(null\);\s*try \{/, "cleared when Checkout is pressed again");
   assert.match(dialog, /setUnavailable\(null\);\s*setCheckoutError\(null\);\s*if \(promoCode && promoCode\.linesKey !== linesKey\)/, "cleared when the bag changes");
 });
+
+/*
+ * Release E, ORDER-PAUSE (plan 4.4, SV-12): the business paused orders after this page was served, so the page still
+ * drew Checkout. Client's 409 (VR_Client_API op/order-pause dc369a15 `ordersPauseRefusal`, its envelope from
+ * `errorHandler.js` with `orders_paused` allowlisted) goes through the real route and the real bag; the cart shows the
+ * business's own message when its site data has one, else W-S5.
+ */
+const ORDERS_PAUSED_409 = { success: false, data: null, error: "This shop is not taking orders right now.", errorCode: "not_for_sale", reason: "orders_paused", ownerSafe: true };
+
+test("ORDER-PAUSE ALLOW: Client's orders paused 409, through the real route and the bag, is the business's message above Checkout, else W-S5", async () => {
+  const { CheckoutOrdersPausedError } = await import("../../lib/utils/cartUtils/index.ts");
+  const { ordersPausedLine, ORDERS_PAUSED_REFUSAL, CHECKOUT_ORDERS_PAUSED } = await import("../../lib/checkoutRequest.ts");
+  const reply = await routeReply(409, ORDERS_PAUSED_409);
+  assert.equal(reply.status, 409);
+  assert.deepEqual(reply.body, { error: ORDERS_PAUSED_REFUSAL, reason: CHECKOUT_ORDERS_PAUSED }, "our own W-S5 and the reason, nothing else of Client's body");
+  assert.equal(ORDERS_PAUSED_REFUSAL, "This shop is not taking orders right now.", "W-S5 as passed by VP-OP");
+  const err = await bagThrow(reply);
+  assert.ok(err instanceof CheckoutOrdersPausedError, "the bag's own error for it");
+  assert.equal(ordersPausedLine("Back after the holidays!"), "Back after the holidays!", "the site data's message");
+  assert.equal(ordersPausedLine(undefined), ORDERS_PAUSED_REFUSAL, "none: W-S5");
+  assert.equal(ordersPausedLine("   "), ORDERS_PAUSED_REFUSAL, "blank: W-S5");
+  const caught = checkoutCatch(dialog);
+  assert.match(caught, /if \(err instanceof CheckoutOrdersPausedError\) \{\s*setCheckoutError\(ordersPausedLine\(siteData\?\.ordersPause\?\.message\)\);\s*return;/);
+  assert.ok(caught.indexOf("CheckoutOrdersPausedError") < caught.indexOf("if (appliedCode)"), "before the fallback, so the code is kept");
+  const html = await drawCart({ showsPromo: false, checkoutError: ordersPausedLine("Back after the holidays!") });
+  assert.match(html, /role="alert" data-cart-checkout-error="">Back after the holidays!<\/div>/);
+});
+
+test("ORDER-PAUSE REFUSE: every other not for sale refusal keeps today's sentence and never reads as paused", async () => {
+  const { CheckoutOrdersPausedError, CheckoutCouponError, checkoutRefusalLine } = await import("../../lib/utils/cartUtils/index.ts");
+  const notReady = await routeReply(409, { success: false, data: null, error: "x", errorCode: "not_for_sale", reason: "not_ready", ownerSafe: true });
+  assert.deepEqual(notReady.body, { error: "This shop is not taking orders yet." });
+  const zero = await bagThrow(await routeReply(409, ZERO_PRICE_409));
+  assert.ok(zero instanceof CheckoutCouponError && !(zero instanceof CheckoutOrdersPausedError));
+  assert.equal(checkoutRefusalLine(zero), "This item is not for sale right now. Remove it from your cart, then check out the rest.");
+  // The reason on any other code, or on a status that is not 409, is not the pause.
+  const otherCode = await routeReply(409, { ...ORDERS_PAUSED_409, errorCode: "SOMETHING_ELSE" });
+  assert.equal("reason" in otherCode.body, false);
+  const notConflict = await routeReply(500, ORDERS_PAUSED_409);
+  assert.deepEqual(notConflict.body, { error: "We could not start checkout just now. Please try again in a moment." });
+});
+
+test("ORDER-PAUSE (N3): the cart passes the engine provider's pause, not the site data's, and the engine puts the message where Checkout was", async () => {
+  assert.match(dialog, /const rendererPause = useSiteRenderer\(\)\.commerce\?\.ordersPause;/);
+  assert.match(dialog, /const ordersPaused = rendererPause \? \{ message: rendererPause\.message, backOn: rendererPause\.backOn, timezone: siteData\?\.timezone \} : null;/);
+  assert.match(dialog, /ordersPaused=\{ordersPaused\}/);
+  const providers = stripComments(fs.readFileSync(new URL("../Providers/index.tsx", import.meta.url), "utf8"));
+  const inside = providers.slice(providers.indexOf("<NextProvider"), providers.indexOf("</NextProvider>"));
+  assert.match(inside, /\{hasProducts \? <CartDialogWrapper \/> : null\}/, "the cart is inside the engine provider");
+  assert.equal(providers.split("<CartDialogWrapper").length - 1, 1, "mounted once");
+  const { renderCartWindow, cartState, NO_HANDLERS } = await import("../../testSupport/cartWindowRender.ts");
+  const { cartWindowProps } = await import("../../lib/cart/cartWindow.ts");
+  const base = cartWindowProps(cartState({ showsPromo: false }), NO_HANDLERS);
+  const paused = await renderCartWindow({ ...base, ordersPaused: { message: "Back after the holidays!", backOn: "2027-01-05", timezone: "America/Chicago" } } as typeof base);
+  assert.match(paused, /data-vivreal-role="orders-paused-checkout"[^>]*><div>Back after the holidays!<\/div><div class="mt-1">Orders open again on Tuesday, January 5, 2027\.<\/div>/);
+  assert.ok(!paused.includes("Proceed to checkout"), "no Checkout while paused");
+  assert.ok(paused.includes("Sourdough loaf"), "the lines stay");
+  // Fleet safety: no pause draws exactly today's cart.
+  assert.equal(await renderCartWindow({ ...base, ordersPaused: null } as typeof base), await renderCartWindow(base));
+});

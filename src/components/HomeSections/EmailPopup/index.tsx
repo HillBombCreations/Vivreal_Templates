@@ -11,6 +11,7 @@ import { trackLeadConversion } from "@/lib/analytics";
 import { normalizePageSlug, isPageAllowed } from "@hillbombcreations/site-renderer";
 import { PHONE_MEDIA_QUERY, classifyPopupPath, resolvePopupTrigger } from "./popupPolicy";
 import { popupConsentProps } from "./popupConsent";
+import { ordersPauseOpenedInThisView } from "@/components/OrdersPausePopup/ordersPausePopup";
 
 // REUSE the live wrapper's existing keys so users mid-cap aren't reset.
 // vivreal_subscribed = permanent "never again" (set on subscribe).
@@ -138,6 +139,10 @@ const EmailPopup = ({ config, siteData, vivrealOwnSite, privacyHref }: EmailPopu
 
     const fire = () => {
       if (firedRef.current) return;
+      // ORDER-PAUSE (plan 4.4): one window per page view. Where the orders
+      // paused popup opened in this view, this one stays shut; its own caps
+      // are untouched, so it may open on a later page view.
+      if (ordersPauseOpenedInThisView(pathname)) return;
       firedRef.current = true;
       setOpen(true);
     };

@@ -5,6 +5,7 @@ import { Navbar as RendererNavbar } from '@hillbombcreations/site-renderer';
 import type { NavbarProps } from '@hillbombcreations/site-renderer';
 import { useOptionalCart } from '@/contexts/CartContext';
 import { normalizePageSlug, isPageAllowed } from '@hillbombcreations/site-renderer';
+import { openOrdersPause } from '@/components/OrdersPausePopup/ordersPausePopup';
 
 /**
  * Client bridge for the renderer's <Navbar>. The server-side Navbar fetches
@@ -55,6 +56,10 @@ export default function NavbarChrome(
       currentPath={pathname}
       onCartClick={onCartClick}
       cartCount={cartCount}
+      // Release E, ORDER-PAUSE: while the business is not taking orders the engine
+      // draws its bar first in the header; pressing it opens the popup again, focus
+      // returning to the bar's button (engine review 2 N7). No pause: no bar.
+      onOrdersPauseOpen={openOrdersPause}
     />
   );
 }

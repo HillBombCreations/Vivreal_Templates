@@ -32,6 +32,7 @@ import { toOriginSource } from './originSource';
 import { resolveSiteChrome } from './chrome';
 import { applyScheduleFeedUrl } from './scheduleFeed';
 import { readShowLowStock } from './showLowStock';
+import { readSiteOrdersPause } from './ordersPause';
 import { readBooking } from './booking';
 import { readAvailability } from './availability';
 import { readCommerce } from './commerce';
@@ -52,7 +53,7 @@ import { detailFieldMap, enterDetailItems } from '@/lib/detail/detailItems';
 import type { SitemapItem } from '@/lib/seo/sitemap';
 import { logSitemapBuilt } from '@/lib/seo/sitemapSignals';
 import { readableSegments } from '@/lib/detail/readableSegment';
-import { applyScope, collectRichTextImageKeys, itemSegment, stableRichTextImageUrl } from '@hillbombcreations/site-renderer';
+import { applyScope, collectRichTextImageKeys, itemSegment, readOrdersPause, stableRichTextImageUrl } from '@hillbombcreations/site-renderer';
 import { firstRichTextImageUrl } from '@/lib/media/richTextImage';
 import { currentSiteId } from '@/lib/site/currentSite';
 
@@ -427,6 +428,9 @@ export const getSiteData = cache(async (): Promise<SiteData> => {
     // F2: the business wide low stock switch. Absent stays absent (contract C5),
     // so each template's own default decides. See ./showLowStock.ts.
     ...readShowLowStock(raw),
+    // Release E, ORDER-PAUSE (SV-9): top level only, absent unless the business's
+    // pause is in effect, cleaned by the engine's own reader. See ./ordersPause.ts.
+    ...readSiteOrdersPause(raw, readOrdersPause),
     // Owner ideas F4: the public booking subset, top level only, absent unless
     // booking is on. See ./booking.ts.
     ...readBooking(raw),

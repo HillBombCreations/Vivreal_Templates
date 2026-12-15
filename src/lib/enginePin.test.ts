@@ -11,10 +11,10 @@ import path from 'node:path';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const ENGINE = '@hillbombcreations/site-renderer';
 
-/** The pinned engine: release E's 1.107.0 (ENGINE-1107-PUBLISH-AND-BUMPS: the re-walk's R1 to R6 fixes and the ORDER-PAUSE engine part, which draws nothing without a pause value; registry gitHead 5bd69168, shasum fbf3eb3d). Before it: 1.106.3 (TPL-6: WF-ENG's walk fixes, ENG-17's booking results among them; gitHead f353a912), 1.106.0's CONTRAST-GUARD (the readability verdict, the live corrections and the media net that reads a picture's `tone`), 1.106.1 corrects the dock's muted-line record, and 1.106.2 makes the product look check, hasLookProductPage, safe to call on the server. */
+/** The pinned engine: 1.107.1 on the ORDER-PAUSE side branch (ENGINE-1071-PUBLISH, PAUSE-EXTRAS-1107-1: two paused-shop fixes, a sized item keeps Choose, and the phone buy bar stays with the message and no Call button; registry gitHead 1acdf95a, shasum 6bb31015). Before it: release E's 1.107.0 (ENGINE-1107-PUBLISH-AND-BUMPS: the re-walk's R1 to R6 fixes and the ORDER-PAUSE engine part, which draws nothing without a pause value; registry gitHead 5bd69168, shasum fbf3eb3d), and before that 1.106.3 (TPL-6: WF-ENG's walk fixes, ENG-17's booking results among them; gitHead f353a912), 1.106.0's CONTRAST-GUARD (the readability verdict, the live corrections and the media net that reads a picture's `tone`), 1.106.1 corrects the dock's muted-line record, and 1.106.2 makes the product look check, hasLookProductPage, safe to call on the server. */
 const ENGINE_PIN = Object.freeze({
-  version: '1.107.0',
-  integrity: 'sha512-Zt9STlw99VZu7WQBPkCcf0TdWJE7JqJhsp6VLOM+tlZCn9moclL6yH0PC5qz6shZRod+hiT9hWh263CSKmUp0Q==',
+  version: '1.107.1',
+  integrity: 'sha512-cwnfa55oV9N9sneu/TCA1BPq9xdwRLbm9hfo51YFqgEbnmgRFP1YeXkD0S1QmNp8JR812YIuenoiZZ8ABS5W8g==',
 });
 
 type Manifest = { dependencies?: Record<string, string> };
@@ -35,7 +35,7 @@ function enginePinMismatches(pkg: Manifest, lock: Lock): string[] {
 
 const readJson = <T,>(file: string): T => JSON.parse(readFileSync(path.join(ROOT, file), 'utf8')) as T;
 
-test('ALLOW: package.json and the lockfile pin the engine exactly at the published 1.107.0', () => {
+test('ALLOW: package.json and the lockfile pin the engine exactly at the published 1.107.1', () => {
   assert.deepEqual(enginePinMismatches(readJson<Manifest>('package.json'), readJson<Lock>('package-lock.json')), []);
 });
 

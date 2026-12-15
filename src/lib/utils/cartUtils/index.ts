@@ -7,7 +7,7 @@ import { resolveVariant, getSafeFieldValue, resolveVariantableString } from "../
 import type { Dispatch, SetStateAction } from "react";
 import { parseCartQuote, type CartQuote } from "../../cartQuote.ts";
 import { bagLineStock, capQuantity, isOptionStock, isSharedStock, sharedAllowance } from "../../cartStock.ts";
-import { CHECKOUT_NO_LONGER_AVAILABLE, CHECKOUT_OUT_OF_STOCK, CHECKOUT_SHOP_RULE, type ShortStockLine } from "../../checkoutRequest.ts";
+import { CHECKOUT_NO_LONGER_AVAILABLE, CHECKOUT_ORDERS_PAUSED, CHECKOUT_OUT_OF_STOCK, CHECKOUT_SHOP_RULE, type ShortStockLine } from "../../checkoutRequest.ts";
 import { readDeliveryQuote, type CheckoutExtras, type DeliveryQuote } from "../../cart/cartSettings.ts";
 import { sitePath } from "../../sitePath.ts";
 import { cartMoney, parseCartPrice } from "../../cartPrice.ts";
@@ -166,6 +166,17 @@ export class CheckoutUnavailableError extends Error {
     this.name = "CheckoutUnavailableError";
     if (priceIds) this.priceIds = priceIds;
     if (seasons) this.seasons = seasons;
+  }
+}
+
+/**
+ * Release E, ORDER-PAUSE (SV-12): thrown when checkout refused because the business is not taking orders. The bag
+ * shows the business's own message (or W-S5) above Checkout and keeps every line, choice and code.
+ */
+export class CheckoutOrdersPausedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CheckoutOrdersPausedError";
   }
 }
 
@@ -415,6 +426,9 @@ export async function handleCheckout({
       }
     }
     throw new CheckoutUnavailableError(message, ids.length > 0 ? ids : undefined, Object.keys(seasons).length > 0 ? seasons : undefined);
+  }
+  if (data.reason === CHECKOUT_ORDERS_PAUSED) {
+    throw new CheckoutOrdersPausedError(message);
   }
   if (data.reason === CHECKOUT_OUT_OF_STOCK) {
     // Our own route already validated `items` (lib/checkoutRequest.ts).

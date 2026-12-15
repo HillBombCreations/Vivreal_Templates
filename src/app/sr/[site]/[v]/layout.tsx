@@ -44,6 +44,7 @@ import SiteConsent from '@/components/SiteConsent';
 import { resolveBannerPrivacyHref } from '@/components/SiteConsent/bannerPolicy';
 import { isVivrealOwnSite } from '@/lib/vivrealApex';
 import EmailPopup from '@/components/HomeSections/EmailPopup';
+import OrdersPausePopup from '@/components/OrdersPausePopup';
 import { getHiddenPaths } from '@/lib/seo/getSeedOnlyPaths';
 import SocialMarksReady from '@/components/SocialMarksReady';
 import { siteSocialPlatforms } from '@/lib/socialMarkPlatforms';
@@ -391,6 +392,12 @@ const RootLayout = async ({ children, params }: { children: ReactNode; params: P
                   on-iff-subscribers-collection) — byte-identical to the prior
                   home-only mount. See EmailPopup wrapper for the resolution.
                 */}
+                {/* Release E, ORDER-PAUSE (plan 4.4): while the business is not
+                    taking orders, a popup greets the visit once (never on a
+                    checkout page). Mounted before the email popup, which stays
+                    shut in a page view where this one opened. No pause: it
+                    renders nothing. */}
+                <OrdersPausePopup />
                 <EmailPopup
                     config={siteData.emailPopup ?? {}}
                     siteData={siteData}

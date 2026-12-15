@@ -35,6 +35,21 @@ export const CHECKOUT_SHOP_RULE = "shop_rule";
 export const CHECKOUT_NO_LONGER_AVAILABLE = "no_longer_available";
 
 /**
+ * Release E, ORDER-PAUSE (SV-12): the `reason` the route adds when checkout refused because the business is not
+ * taking orders (VR_Client_API's 409 `not_for_sale`, `reason: 'orders_paused'`). The cart shows the business's own
+ * message when its site data has one (`ordersPausedLine`), else W-S5.
+ */
+export const CHECKOUT_ORDERS_PAUSED = "orders_paused";
+
+/** W-S5 (plan 6.2, approved by the voice pass VP-OP): the refusal when the page did not know of the pause yet. */
+export const ORDERS_PAUSED_REFUSAL = "This shop is not taking orders right now.";
+
+/** The cart's line for an orders paused refusal: the business's own message when the site data carries one, else W-S5. */
+export function ordersPausedLine(siteMessage: unknown): string {
+  return typeof siteMessage === "string" && siteMessage.trim() ? siteMessage : ORDERS_PAUSED_REFUSAL;
+}
+
+/**
  * Client F30 (OD-16): a line whose product the site no longer shows. Never
  * "refresh": the bag lives in the browser, so a reload keeps the line. The
  * bag names the lines and removes them in one tap (CartDialog).
@@ -107,7 +122,7 @@ export function shopRuleWords(code: string | undefined, message: string, pickupO
 
 export interface CheckoutRefusal {
   error: string;
-  reason?: typeof CHECKOUT_OUT_OF_STOCK | typeof CHECKOUT_SHOP_RULE | typeof CHECKOUT_NO_LONGER_AVAILABLE;
+  reason?: typeof CHECKOUT_OUT_OF_STOCK | typeof CHECKOUT_SHOP_RULE | typeof CHECKOUT_NO_LONGER_AVAILABLE | typeof CHECKOUT_ORDERS_PAUSED;
   /** With `reason: no_longer_available`, the checkout price ids Client named, when it named any. */
   unavailable?: string[];
   /** F749: of those, the lines out of season (a Show product), by price id, with when it is back. */
@@ -215,6 +230,13 @@ function notForSaleSentence(body: unknown): string | undefined {
   return ITEM_NOT_FOR_SALE;
 }
 
+/** SV-12: VR_Client_API's orders paused refusal, `{ errorCode: 'not_for_sale', reason: 'orders_paused' }`. */
+function isOrdersPausedRefusal(body: unknown): boolean {
+  if (typeof body !== "object" || body === null) return false;
+  const { errorCode, reason } = body as { errorCode?: unknown; reason?: unknown };
+  return errorCode === "not_for_sale" && reason === CHECKOUT_ORDERS_PAUSED;
+}
+
 /**
  * What the shopper is told when checkout will not start.
  *
@@ -259,6 +281,9 @@ export function checkoutRefusal(status: number, upstreamError: unknown, upstream
     // `code` is one of this file's own keys, so the cart can pick its no-pickup words.
     return { error: fillZip(shopRule, zip), reason: CHECKOUT_SHOP_RULE, code: ruleCode };
   }
+  // ORDER-PAUSE (SV-12): before the closed list below, which would read it as the paused-list sentence. Our own W-S5,
+  // never the upstream text; the cart swaps in the business's message (`ordersPausedLine`).
+  if (status === 409 && isOrdersPausedRefusal(upstreamBody)) return { error: ORDERS_PAUSED_REFUSAL, reason: CHECKOUT_ORDERS_PAUSED };
   const notForSale = status === 409 ? notForSaleSentence(upstreamBody) : undefined;
   if (notForSale) return { error: notForSale };
   if (status === 404 || status === 409 || status === 422) {

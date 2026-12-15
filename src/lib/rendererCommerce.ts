@@ -14,20 +14,29 @@
  * (VR_Client_API `summarizeCommerce`): a provider switch pauses every payments
  * list of the business at once, and checkout refuses a paused item on its own
  * (409 `not_for_sale`) whatever a page shows.
+ *
+ * Release E, ORDER-PAUSE (SV-10): `ordersPause` is passed through when the site
+ * data has one (only while the pause is in effect). The engine then draws the
+ * owner's message in place of every Add and Checkout, the bar, and the cart's
+ * status, and drops all of it by itself when its clock passes `until`. Absent:
+ * the object is exactly today's.
  */
 import type { SiteData } from '@/types/SiteData';
 
 export interface RendererCommerce {
   paymentsProvider?: string | null;
   state?: 'paused' | 'moving';
+  ordersPause?: NonNullable<SiteData['ordersPause']>;
 }
 
 export function rendererCommerce(
-  siteData: Pick<SiteData, 'paymentsProvider' | 'commerce'> | null | undefined,
+  siteData: Pick<SiteData, 'paymentsProvider' | 'commerce' | 'ordersPause'> | null | undefined,
 ): RendererCommerce {
   const state = siteData?.commerce?.state;
+  const ordersPause = siteData?.ordersPause;
   return {
     paymentsProvider: siteData?.paymentsProvider,
     ...(state === 'paused' || state === 'moving' ? { state } : {}),
+    ...(ordersPause ? { ordersPause } : {}),
   };
 }

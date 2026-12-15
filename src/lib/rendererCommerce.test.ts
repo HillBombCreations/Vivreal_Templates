@@ -40,3 +40,30 @@ test('REFUSE (F-C19): a selling shop, an older payload or an unknown state keeps
     assert.equal(isListNotForSale(commerce), false);
   }
 });
+
+/*
+ * Release E, ORDER-PAUSE (plan 4.4, SV-10): the business's pause rides the commerce object only when the site data
+ * carries one. The next hop is the engine's real buy-control rule (`resolveItemAction`, 1.107.0), which answers the
+ * owner's message in place of Add for the whole shop.
+ */
+const PAUSE = { message: 'Back after the holidays!', backOn: '2027-01-05', until: '2027-01-05T06:00:00.000Z' };
+const PRODUCT = { name: 'Sourdough loaf', price: '9.00', checkoutIdentifier: 'price_loaf' };
+
+test('ORDER-PAUSE ALLOW: a paused business passes its pause, and the engine draws the message in place of Add', async () => {
+  const { resolveItemAction } = await import('../../node_modules/@hillbombcreations/site-renderer/dist/lib/itemAction.js');
+  const commerce = rendererCommerce({ paymentsProvider: 'stripe', ordersPause: PAUSE });
+  assert.deepEqual(commerce, { paymentsProvider: 'stripe', ordersPause: PAUSE });
+  assert.deepEqual(resolveItemAction({ product: PRODUCT, variant: null, commerce }), { kind: 'not-for-sale', label: PAUSE.message, scope: 'shop' });
+});
+
+test('ORDER-PAUSE REFUSE: without a pause the object is exactly today\'s, and the engine keeps Add', async () => {
+  const { resolveItemAction } = await import('../../node_modules/@hillbombcreations/site-renderer/dist/lib/itemAction.js');
+  for (const site of [{ paymentsProvider: 'stripe' as const }, { paymentsProvider: 'stripe' as const, ordersPause: undefined }]) {
+    const commerce = rendererCommerce(site);
+    assert.deepEqual(commerce, { paymentsProvider: 'stripe' });
+    assert.equal('ordersPause' in commerce, false);
+    assert.deepEqual(resolveItemAction({ product: PRODUCT, variant: null, commerce }), { kind: 'cart' });
+  }
+  // F-C19's paused lists keep their own words beside no pause.
+  assert.deepEqual(rendererCommerce({ paymentsProvider: 'square', commerce: { state: 'paused', lists: {} } }), { paymentsProvider: 'square', state: 'paused' });
+});

@@ -628,6 +628,12 @@ export interface SiteData {
      */
     showLowStock?: boolean;
     /**
+     * Release E, ORDER-PAUSE (SV-9, SV-10): the business is not taking orders. Present only while VR_Client_API
+     * finds the pause in effect, already cleaned by the engine's `readOrdersPause`
+     * (`lib/api/siteData/ordersPause.ts`). Absent: the shop is selling, exactly as before.
+     */
+    ordersPause?: { message: string; backOn?: string | null; until?: string | null };
+    /**
      * Site-wide "get in touch" floating action button (parity #3). Stored flat on
      * the site doc (like `chrome` / `emailPopup`); the root layout mounts
      * {@link FloatingCta} from it. Absent ⇒ no FAB (back-compat).
