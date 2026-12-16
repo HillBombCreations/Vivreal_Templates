@@ -79,7 +79,7 @@ test('REFUSE: no site data (the degraded fallback) gives an empty list, never a 
   assert.deepEqual(exported(null as unknown as MenuSite), []); // The shells pass `siteData`, which can be null.
 });
 
-test('both shells feed the menus menuPageConfigs, and keep pageConfigs for the chrome props', () => {
+test('both shells feed the menus menuPageConfigs; the Navbar keeps pageConfigs for its chrome props, the Footer hands its columns the same list (F3)', () => {
   const read = (relative: string) => {
     const source = fs.readFileSync(new URL(relative, import.meta.url), 'utf8');
     assert.ok(source.length > 500, `${relative} was not read (moved or renamed?)`);
@@ -92,5 +92,8 @@ test('both shells feed the menus menuPageConfigs, and keep pageConfigs for the c
   assert.match(footer, /const menuPages = menuPageConfigs\(siteData\)/);
   assert.match(footer, /deriveNav\(menuPages\)/);
   assert.match(footer, /deriveFooterPages\(menuPages\)/);
-  assert.match(footer, /pageConfigs=\{pageConfigs\}/);
+  // Release E F3 (RW-w3-1): the Footer's columns are derived from the list with home, as in the Studio
+  // (footerHomeColumn.test.ts proves what that draws); the old pin named the list without home.
+  assert.match(footer, /pageConfigs=\{menuPages\}/);
+  assert.doesNotMatch(footer, /pageConfigs=\{pageConfigs\}/);
 });
