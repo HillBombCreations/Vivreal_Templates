@@ -15,10 +15,13 @@
  * Auth header is the raw API_KEY (no "Bearer" prefix); VR_Client_Auth
  * does exact-match.
  */
+import { siteUpstreamHeaders } from '@/lib/hosting/siteUpstream';
 import { NextRequest, NextResponse } from 'next/server';
+import { currentSiteAndKey } from '@/lib/site/currentSite';
 import { mcpGetAnswer } from '@/lib/mcpBrowserGet';
 
-export const runtime = 'edge';
+// Release E (hosting design 6.3): Node, so this route reads the one site resolver's keys (an edge route cannot).
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 // OPTIONS for CORS preflight from browser-side agent clients.
@@ -27,8 +30,9 @@ export const dynamic = 'force-dynamic';
  * (any customer site, any MCP client) is the protocol's 405. See
  * `src/lib/mcpBrowserGet.ts`.
  */
-export function GET(request: NextRequest): NextResponse {
-  const answer = mcpGetAnswer(request.headers.get('accept'), process.env.SITE_ID);
+export async function GET(request: NextRequest): Promise<NextResponse> {
+  // T1: the site of this request (the one site context).
+  const answer = mcpGetAnswer(request.headers.get('accept'), (await currentSiteAndKey()).siteId);
   return new NextResponse(null, { status: answer.status, headers: answer.headers });
 }
 
@@ -45,8 +49,8 @@ export async function OPTIONS(): Promise<NextResponse> {
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const apiKey = process.env.API_KEY;
-  const siteId = process.env.SITE_ID;
+  // T1: the site and key of this request (the one site context).
+  const { siteId, apiKey } = await currentSiteAndKey();
   const clientApiUrl =
     process.env.NEXT_PUBLIC_CLIENT_API ?? 'https://client.vivreal.io';
 
@@ -65,13 +69,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   // re-serializing (preserves JSON-RPC `id` types like strings vs. numbers).
   const body = await request.text();
 
-  // Forward originating IP so the upstream per-IP rate limit can scope
-  // correctly. CloudFront / API Gateway in front of VR_Client_API reads
-  // x-forwarded-for; Vercel/Amplify edges add their own hop, so we prepend.
-  const forwardedFor =
-    request.headers.get('x-forwarded-for') ??
-    request.headers.get('x-real-ip') ??
-    '';
+  // TPL-F416-1 (release E, R-F416): the visitor's address from CloudFront-Viewer-Address only (never
+  // the visitor-written x-forwarded-for or x-real-ip), with the visitor token, so the Client API's
+  // per-visitor limit buckets the real visitor, not this shared server.
+  const upstreamHeaders = await siteUpstreamHeaders(request);
 
   try {
     const upstream = await fetch(
@@ -81,7 +82,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         headers: {
           Authorization: apiKey,
           'Content-Type': 'application/json',
-          ...(forwardedFor ? { 'x-forwarded-for': forwardedFor } : {}),
+          ...upstreamHeaders,
         },
         body,
         cache: 'no-store',

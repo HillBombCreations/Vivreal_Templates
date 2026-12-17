@@ -95,6 +95,10 @@ test("REFUSE (T-3): a header off SW-A6's list never leaves a Node server event; 
   process.env.NEXT_PUBLIC_SENTRY_DSN = "https://public@sentry.invalid/0";
   process.env.NEXT_PUBLIC_SENTRY_ENVIRONMENT = "production";
 
+  // Release E: the shared server's start reads its fleet credential first (TPL-FLEET-CRED), which
+  // this Sentry spec does not exercise; it starts in the fixed mode a front-door build runs, whose
+  // Sentry start is the same code.
+  process.env.VIVREAL_SITE_MODE = "fixed";
   const { register } = await import("../../instrumentation.ts");
   await register();
   const Sentry = (await import("@sentry/nextjs")) as unknown as RealSentryModule;
@@ -149,6 +153,10 @@ test("REFUSE (T-3): the http.request.header.* attributes of a server transaction
   t.after(restoreEnv);
   process.env.NEXT_PUBLIC_SENTRY_DSN = "https://public@sentry.invalid/0";
   process.env.NEXT_PUBLIC_SENTRY_ENVIRONMENT = "production";
+  // Release E: the shared server's start reads its fleet credential first (TPL-FLEET-CRED), which
+  // this Sentry spec does not exercise; it starts in the fixed mode a front-door build runs, whose
+  // Sentry start is the same code.
+  process.env.VIVREAL_SITE_MODE = "fixed";
   const { register } = await import("../../instrumentation.ts");
   const Sentry = (await import("@sentry/nextjs")) as unknown as RealSentryModule;
 

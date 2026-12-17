@@ -2,9 +2,46 @@
  * Browser-side reading of the booking routes' answers (owner ideas T2, T4).
  * Pure, so `node --test` reads them the way the forms do.
  */
-import type { BookingSlot } from '@hillbombcreations/site-renderer';
+import type { BookingCreateResult, BookingSlot, BookingSubmitResult } from '@hillbombcreations/site-renderer';
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * TPL-8 (release E walk, the B6 note): Client's per-visitor limit, as the booking proxy passes it
+ * (`RATE_LIMITED` on a 429, bookingProxy.ts). Only that code: `BOOKING_LIMIT`, the shop's own daily
+ * ceiling, is a different answer with no words of its own, so it stays the generic failure.
+ */
+export function isRateLimited(status: number, body: unknown): boolean {
+  return status === 429 && isRecord(body) && body.errorCode === 'RATE_LIMITED';
+}
+
+/** A request answer, in the engine's request-form results (ENG-17's rate-limited case included). */
+export function readRequestAnswer(status: number, body: unknown): BookingSubmitResult {
+  if (status >= 200 && status < 300 && isRecord(body) && body.ok === true) return { ok: true, emailed: body.emailed === true };
+  return isRateLimited(status, body) ? { ok: false, reason: 'rate-limited' } : { ok: false };
+}
+
+/** A refused online booking, in the engine's results: the time was taken, rate limited, or any other failure. */
+export function readCreateRefusal(status: number, body: unknown): Extract<BookingCreateResult, { ok: false }> {
+  if (status === 409 && isRecord(body) && body.errorCode === 'SLOT_TAKEN') {
+    const next = Array.isArray(body.items) ? (body.items as BookingSlot[]) : []; // the proxy keeps only `{ start }` (mapUpstream)
+    return { ok: false, reason: 'taken', next };
+  }
+  return isRateLimited(status, body) ? { ok: false, reason: 'rate-limited' } : { ok: false, reason: 'error' };
+}
+
+/**
+ * An open-times answer for one day: the slots and whether the read worked, or the shop takes
+ * requests only. A failed read, rate limited or not, is `failed` (VP-WF part 8 gives both the same
+ * line), never an empty list the engine would draw as "No open times this day".
+ */
+export type SlotsAnswer = { kind: 'request' } | { kind: 'slots'; slots: BookingSlot[]; read: 'ok' | 'failed' };
+
+export function readSlotsAnswer(status: number, body: unknown, day: string): SlotsAnswer {
+  if (status === 409 && isRecord(body) && body.reason === 'request') return { kind: 'request' };
+  if (status >= 200 && status < 300) return { kind: 'slots', slots: slotsForDay(body, day), read: 'ok' };
+  return { kind: 'slots', slots: [], read: 'failed' };
+}
 
 /**
  * The open times of ONE day, from a slots answer covering up to seven days
@@ -32,6 +69,7 @@ export function slotsForDay(body: unknown, day: string): BookingSlot[] {
 export type ManageLookup =
   | { kind: 'found'; booking: { serviceName: string; staffName?: string; start: string; cancelable: boolean } }
   | { kind: 'invalid' }
+  | { kind: 'rate-limited' }
   | { kind: 'error' };
 
 /** A lookup answer: the booking, an expired or used link, or a failure to read. */
@@ -51,6 +89,8 @@ export function readLookup(status: number, body: unknown): ManageLookup {
     };
   }
   if (isRecord(body) && (body.errorCode === 'BOOKING_LINK_INVALID' || body.errorCode === 'VALIDATION')) return { kind: 'invalid' };
+  // TPL-8: load and cancel share Client's 30 in 600 s, so WF-W37's "10 minutes" is always true here.
+  if (isRateLimited(status, body)) return { kind: 'rate-limited' };
   return { kind: 'error' };
 }
 

@@ -59,7 +59,7 @@ test('the popup and the layout reach these helpers', () => {
   const popup = fs.readFileSync(new URL('./index.tsx', import.meta.url), 'utf8');
   assert.match(popup, /\{\.\.\.popupConsentProps\(\{ privacyHref, consentText: copy\.consentText, siteName \}\)\}/);
   assert.doesNotMatch(popup, /consentText=\{copy\.consentText\}/, 'a bare pass-through would bring back the /privacy default link');
-  const layout = fs.readFileSync(new URL('../../../app/layout.tsx', import.meta.url), 'utf8');
+  const layout = fs.readFileSync(new URL('../../../app/sr/[site]/[v]/layout.tsx', import.meta.url), 'utf8');
   assert.match(layout, /resolvePrivacyPolicyHref\(siteData\.pageConfigs, await getHiddenPaths\(\)\)/);
   assert.match(layout, /privacyHref=\{privacyHref\}/);
 });

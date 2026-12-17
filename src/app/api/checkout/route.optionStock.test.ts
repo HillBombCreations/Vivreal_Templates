@@ -1,4 +1,5 @@
-import { test } from "node:test";
+import { test, mock } from "node:test";
+import { giveSite } from "../../../testSupport/giveSite.ts";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 
@@ -23,8 +24,7 @@ const SITE_ID = "6a0000000000000000000a01";
 const STRIPE_URL = "https://checkout.stripe.com/c/pay/cs_test_dp95";
 
 process.env.NEXT_PUBLIC_CLIENT_API = CLIENT_API;
-process.env.API_KEY = "test-site-key";
-process.env.SITE_ID = SITE_ID;
+giveSite(mock, { siteId: SITE_ID, credentials: { apiKey: "test-site-key" } });
 delete process.env.NEXT_PUBLIC_SITE_URL;
 
 type Reply = { status: number; body: Record<string, unknown> };
@@ -55,7 +55,7 @@ async function checkout(body: Record<string, unknown>, upstream: Upstream): Prom
     throw new Error(`unexpected fetch: ${url}`);
   };
   try {
-    return { reply: await POST({ json: async () => body }), forwarded };
+    return { reply: await POST({ headers: new Headers(), json: async () => body }), forwarded };
   } finally {
     globalThis.fetch = realFetch;
   }

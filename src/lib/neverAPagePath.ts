@@ -106,6 +106,16 @@ function isProbeSegment(segment: string): boolean {
   return PROBE_SEGMENT_NAMES.has(segment) || segment.endsWith(PROBE_SEGMENT_SUFFIX);
 }
 
+function isDecodable(pathname: string): boolean {
+  try {
+    decodeURIComponent(pathname);
+    return true;
+  } catch {
+    // URIError: a malformed escape or an invalid UTF-8 sequence, never a page address.
+    return false;
+  }
+}
+
 function pathSegments(pathname: string): string[] {
   return pathname.toLowerCase().split('/').filter(Boolean);
 }
@@ -117,14 +127,29 @@ function pathSegments(pathname: string): string[] {
  * scanners vary case and no real route depends on it.
  */
 export function isNeverAPagePath(pathname: string): boolean {
+  return neverAPageReason(pathname) !== null;
+}
+
+/**
+ * Why `pathname` is never a page, or null when it may be one (release E walk, TPL-2, D-W2-16):
+ * `undecodable` is an address that cannot be decoded, the one case a real visitor reaches (a
+ * mangled link), answered with a small page; `probe` is a scanner's path, answered with the text.
+ */
+export type NeverAPageReason = 'undecodable' | 'probe';
+
+export function neverAPageReason(pathname: string): NeverAPageReason | null {
+  // Release E, F927: an address that cannot be decoded (a scanner's `/%c0`) is no page; the page
+  // layer's decode would throw and answer 500, which counted as a server error.
+  if (!isDecodable(pathname)) return 'undecodable';
   const segments = pathSegments(pathname);
-  if (segments.length === 0) return false;
+  if (segments.length === 0) return null;
 
   const first = segments[0];
-  if (PROBE_FIRST_SEGMENTS.has(first)) return true;
-  if (PROBE_FIRST_SEGMENT_PREFIXES.some((prefix) => first.startsWith(prefix))) return true;
-  if (segments.some(isProbeSegment)) return true;
-  return segments[segments.length - 1].endsWith(SOURCE_MAP_SUFFIX) && !pathname.startsWith(NEXT_STATIC_PREFIX);
+  if (PROBE_FIRST_SEGMENTS.has(first)) return 'probe';
+  if (PROBE_FIRST_SEGMENT_PREFIXES.some((prefix) => first.startsWith(prefix))) return 'probe';
+  if (segments.some(isProbeSegment)) return 'probe';
+  const sourceMap = segments[segments.length - 1].endsWith(SOURCE_MAP_SUFFIX) && !pathname.startsWith(NEXT_STATIC_PREFIX);
+  return sourceMap ? 'probe' : null;
 }
 
 /**
@@ -154,3 +179,44 @@ export const NEVER_A_PAGE_HEADERS: Readonly<Record<string, string>> = Object.fre
 });
 
 export const NEVER_A_PAGE_BODY = 'Not found';
+
+/**
+ * TPL-2 (release E walk, D-W2-16; OQ-WF-4 answered A, mockup MK-WF-2): an address that cannot be
+ * decoded is the one never-a-page answer a person reaches (a link mangled in a message), so it gets
+ * a small page with a way home instead of 9 bytes of text. Still a 404 with the same no-store
+ * `Cache-Control`, and still data-free: the page is a constant (only the home link's base path
+ * varies), inline styled, with no script, no font and no site read. Probe paths keep the text.
+ */
+export const UNREADABLE_ADDRESS_HEADERS: Readonly<Record<string, string>> = Object.freeze({
+  'Content-Type': 'text/html; charset=utf-8',
+  'Cache-Control': NEVER_A_PAGE_HEADERS['Cache-Control'],
+});
+
+/** VP-WF WF-W15, word for word. */
+export const UNREADABLE_ADDRESS_HEADLINE = "This page isn't here.";
+export const UNREADABLE_ADDRESS_LINE = 'The link may be broken.';
+export const UNREADABLE_ADDRESS_HOME_LINK = 'Go to the home page';
+
+function escapeAttribute(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
+/** The page, with its home link at `homeHref` (`sitePath('/')`: `/`, or the base path's home). */
+export function unreadableAddressPage(homeHref: string): string {
+  return [
+    '<!doctype html>',
+    '<html lang="en">',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>${UNREADABLE_ADDRESS_HEADLINE}</title>`,
+    '</head>',
+    '<body style="margin:0;font-family:Georgia,serif;color:#111827;background:#ffffff">',
+    '<main style="text-align:center;padding:48px 16px">',
+    `<h1 style="font-size:22px;margin:0 0 8px">${UNREADABLE_ADDRESS_HEADLINE}</h1>`,
+    `<p style="margin:0">${UNREADABLE_ADDRESS_LINE} <a href="${escapeAttribute(homeHref)}" style="color:#1d4ed8">${UNREADABLE_ADDRESS_HOME_LINK}</a></p>`,
+    '</main>',
+    '</body>',
+    '</html>',
+  ].join('\n');
+}

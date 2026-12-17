@@ -141,8 +141,8 @@ export interface PageDataRead {
   /** See `../degradedRead.ts`. `[]` is the same value either way. */
   readonly degraded: boolean;
   /**
-   * Answered from the build-time snapshot. Never grounds for "this page is
-   * empty" (a 404): the items may have been added after the build.
+   * Answered from the floor copy. Never grounds for "this page is empty" (a
+   * 404): the items may have been added since it was kept.
    */
   readonly fromFloor: boolean;
 }
@@ -321,7 +321,7 @@ export function shopperQueryNarrows(query?: ShopperQuery): boolean {
  * True when the page's reads could be narrowed by a shopper query, which is
  * only the products read: `buildPageContext` sends the query to a payments
  * provider binding and to nothing else (collections read every page with no
- * query, `readCollectionPageList` in `../snapshot/fill.ts`).
+ * query, `readCollectionPageList` in `../floor/pageList.ts`).
  *
  * A legacy page (no `blocks`) binds through `getPageBindingsByRole`, which is
  * server-only and cannot be called here, so it is assumed to read products.

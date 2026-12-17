@@ -92,8 +92,8 @@ export async function composedPageIsEmpty(args: {
  * that runs no scripts (a search engine, a link preview) gets the whole page,
  * and a guard anywhere in the render sets a real status. On Amplify a request
  * render already arrived in one piece, so visitors with scripts see the same
- * page, minus the box's flash. `pageBoundaries.test.ts` and the build check's
- * no-script read (`scripts/isr-build-check.mjs` `checkNoScriptReads`) pin it.
+ * page, minus the box's flash. `pageBoundaries.test.ts` and the no-script read
+ * (`scripts/no-script-read.mjs`) pin it.
  */
 export async function renderComposedPage({
   siteData,
@@ -101,7 +101,6 @@ export async function renderComposedPage({
   components,
   productQuery,
   lookupQuery,
-  holdShopControls,
 }: {
   siteData: SiteData;
   composedPage: PageConfig;
@@ -126,13 +125,6 @@ export async function renderComposedPage({
    * searched yet.
    */
   lookupQuery?: string;
-  /**
-   * F648 (release D, SV-23): this render cannot apply the address query, so a
-   * search page draws no search field or prompt chips (the engine's lookup arm
-   * reads `CompositionOptions.holdShopControls`; the shop's half rides the
-   * overrides). Spread into the options only when true.
-   */
-  holdShopControls?: boolean;
 }) {
   // QA-G1-2: a REAL 404 for an empty generic page. The emptiness verdict needs
   // the page's collection reads. Since F323 the page has no box and is sent
@@ -152,9 +144,9 @@ export async function renderComposedPage({
   // [slug]/page.tsx does not await it, and needs not to: `static` is not a
   // generic format, so `emptinessIsDecidable` is false there and no 404 is
   // decided. It lasts only as long as the
-  // collection's data-cache entry (`SITE_CACHE_TTL_SECONDS`), and the portal's
-  // save webhook (`/api/revalidate`) drops the `collection:<id>` tag these reads
-  // carry, so the next request answers 200 once the page has content.
+  // collection's data-cache entry (`SITE_CACHE_TTL_SECONDS`), and a portal save
+  // bumps the site version these reads carry (`v=`, release E), so the next
+  // request answers 200 once the page has content.
   //
   // A shopper's search or filter skips all of this (`emptinessIsDecidable`): the
   // products read counts matches, so zero is "no matches", never "no page".
@@ -261,7 +253,6 @@ export async function renderComposedPage({
       components={components}
       productQuery={productQuery}
       lookupQuery={lookupQuery}
-      holdShopControls={holdShopControls}
       suppressSrTitle={showTransitionalTitleBand}
       context={context}
     />
@@ -303,7 +294,6 @@ async function ComposedPageBody({
   components,
   productQuery,
   lookupQuery,
-  holdShopControls,
   suppressSrTitle,
   context,
 }: {
@@ -313,8 +303,6 @@ async function ComposedPageBody({
   productQuery?: ProductQuery;
   /** The reader's `?q=` on a `format:'lookup'` page. See renderComposedPage. */
   lookupQuery?: string;
-  /** F648: the search page's hold. See renderComposedPage. */
-  holdShopControls?: boolean;
   /**
    * §11.8 (renderer ≥1.45.1): true when the transitional title band above
    * already renders the page-title h1 — composePage must not add its sr-only
@@ -355,8 +343,6 @@ async function ComposedPageBody({
     // gate stays the thing that decides whether any of this runs.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ...(lookupQuery !== undefined ? ({ lookupQuery } as any) : {}),
-    // F648: only when true, so every other render's options stay byte-identical.
-    ...(holdShopControls ? { holdShopControls: true } : {}),
   };
   // H177: the inline rich-text image resolver.
   //

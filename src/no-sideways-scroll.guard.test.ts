@@ -61,7 +61,7 @@ function sidewaysScrollers(source: string): number {
 
 /** The counts left after TPL-1: 1 in 1 file. Lower a number when a scroller goes; never raise one. */
 const FROZEN: Readonly<Record<string, number>> = Object.freeze({
-  "src/app/domains/page.tsx": 1,
+  "src/app/sr/[site]/[v]/domains/page.tsx": 1,
 });
 
 function readTree(): Map<string, string> {
@@ -89,7 +89,8 @@ const TREE = readTree();
 
 test("positive control: the guard read the tree, and the counted total is the 1 left after TPL-1", () => {
   assert.ok(TREE.size > 200, `only ${TREE.size} files read`);
-  assert.ok(TREE.has("src/components/Navigation/CartChoices.tsx"), "the cart choices are in the tree read");
+  // TPL-F418: the cart choices moved whole into the engine; the cart dialog, which feeds them, stands in.
+  assert.ok(TREE.has("src/components/Navigation/CartDialog.tsx"), "the cart dialog is in the tree read");
   const total = [...TREE.values()].reduce((n, s) => n + sidewaysScrollers(s), 0);
   assert.equal(total, 1);
   assert.equal(Object.values(FROZEN).reduce((a, b) => a + b, 0), 1);
@@ -108,10 +109,10 @@ const PLANTS: ReadonlyArray<[string, string]> = [
 ];
 
 for (const [form, plant] of PLANTS) {
-  test(`REFUSE: a ${form} scroller planted in the cart choices goes red; the same text in a comment stays green`, () => {
-    const file = "src/components/Navigation/CartChoices.tsx";
+  test(`REFUSE: a ${form} scroller planted in the cart dialog goes red; the same text in a comment stays green`, () => {
+    const file = "src/components/Navigation/CartDialog.tsx";
     const base = TREE.get(file);
-    assert.ok(base, "control: the cart choices were read");
+    assert.ok(base, "control: the cart dialog was read");
     const planted = new Map(TREE).set(file, `${base}\n${plant}\n`);
     assert.deepEqual(violations(planted, FROZEN), [`${file}: 1 sideways scroller(s), 0 allowed`]);
     const commented = new Map(TREE).set(file, `${base}\n/* ${plant} */\n// ${plant}\n`);
@@ -130,7 +131,7 @@ test("ALLOW: a vertical scroller (bare overflow: auto, overflowY) is not counted
 });
 
 test("ratchet: a file under its frozen number fails until the number is lowered", () => {
-  const file = "src/app/domains/page.tsx";
+  const file = "src/app/sr/[site]/[v]/domains/page.tsx";
   assert.ok(TREE.has(file), "control: the listed file was read");
   const moved = new Map(TREE).set(file, "export default function DomainsPage() { return null; }\n");
   assert.deepEqual(violations(moved, FROZEN), [`${file}: 0, under its frozen 1; lower the number in this change`]);

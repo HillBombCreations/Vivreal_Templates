@@ -1,15 +1,16 @@
 import 'server-only';
 import type { ShowData, CMSShowData } from '@/types/Shows';
 import { clientFetchCached, clientFetchSafe, SITE_CACHE_TTL_SECONDS } from '@/lib/api/client';
+import { collectionFloor } from '@/lib/api/floor/storefrontCollections';
 import { collectionTags } from '@/lib/api/cacheTags';
 import { readOrDegrade } from '@/lib/api/degradedRead';
 import { readRichTextImageUrls } from '@/lib/api/richTextImageUrls';
 import { getSignedUrl, getSrcSet } from '@/lib/api/media';
 import { withRecordDate } from '@/lib/api/recordDate';
 import { cmsSlugField } from '@/lib/detail/readableSegment';
+import { currentSiteId } from '@/lib/site/currentSite';
 
 const SHOWS_ID = process.env.SHOWS_ID || '';
-const SITE_ID = process.env.SITE_ID || '';
 
 /**
  * Window `getShows()` reads. Unchanged from the value it has always passed
@@ -77,7 +78,7 @@ function byEventDateDesc(shows: ShowData[]): ShowData[] {
  * every render (billing the customer's quota for crawler traffic) AND carried
  * no cache tag, so a Studio edit to that show had nothing to invalidate. It
  * now shares the `collection:<id>` + `site:<id>` tags every other collection
- * read uses, so `POST /api/revalidate` drops it on `content.*`/`collection.*`.
+ * read uses (release E: a save bumps the site version, which every content read carries as `v=`).
  *
  * The fixed `limit`/`skip` matter: they keep the cache key constant, which is
  * what lets the entry actually be reused. `getShowsPaginated` below stays
@@ -86,13 +87,16 @@ function byEventDateDesc(shows: ShowData[]): ShowData[] {
  * unbounded Data Cache entries.
  */
 export async function getShowsRead(
-  collectionId?: string
+  collectionId: string | undefined,
+  storefront: ReadonlySet<string>
 ): Promise<{ shows: ShowData[]; degraded: boolean; fromFloor: boolean; richTextImageUrls: Record<string, string> }> {
   const id = collectionId || SHOWS_ID;
   // No shows collection configured at all. That is an answer, not a silence:
   // the page is misconfigured and its detail URLs genuinely address nothing.
   if (!id) return { shows: [], degraded: false, fromFloor: false, richTextImageUrls: {} };
 
+  // T1: the current site, from the one site context.
+  const siteId = await currentSiteId();
   const { value: res, degraded, fromFloor } = await readOrDegrade<PaginatedResponse<CMSShowData>>(
     () => ({ items: [], totalCount: 0 }),
     (fallback) =>
@@ -101,7 +105,10 @@ export async function getShowsRead(
         fallback,
         SITE_CACHE_TTL_SECONDS,
         undefined,
-        collectionTags(SITE_ID, id)
+        collectionTags(siteId, id),
+        // Owner decision 2 (F-TPL-5): a storefront's collection is never
+        // floored, whichever reader reads it (../floor/storefrontCollections.ts).
+        collectionFloor(storefront, id)
       )
   );
 
@@ -126,8 +133,8 @@ export async function getShowsRead(
  * by-id helpers this sentence used to point at were removed with that change:
  * the render reads `getShowsRead` directly so a degraded read stays visible.
  */
-export async function getShows(collectionId?: string): Promise<ShowData[]> {
-  return (await getShowsRead(collectionId)).shows;
+export async function getShows(collectionId: string | undefined, storefront: ReadonlySet<string>): Promise<ShowData[]> {
+  return (await getShowsRead(collectionId, storefront)).shows;
 }
 
 export async function getShowsPaginated({

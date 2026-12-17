@@ -1,6 +1,5 @@
 import { ImageResponse } from 'next/og'
 import { getSiteData } from '@/lib/api/siteData'
-import { enforceDynamicUnlessIsr } from '@/lib/renderGate'
 import {
   iconFallbackMark,
   isLightColor,
@@ -10,13 +9,9 @@ import {
 } from '@/lib/og/ogCard'
 import { loadDisplayFont } from '@/lib/og/ogCardRender'
 
-// ISR migration Phase 3. `revalidate` MUST be a literal — Next 16 parses route
-// segment config out of this file's source and hard-fails the build on any
-// expression, so the SITE_RENDER_MODE gate cannot live here. It lives in the
-// render, in `enforceDynamicUnlessIsr()`. Keep 300 in step with
-// ISR_REVALIDATE_SECONDS (`src/lib/renderMode.ts`); `renderMode.test.ts` fails
-// if they drift.
-export const revalidate = 300
+// Release E (hosting design 6.3): a root route stays dynamic and reads its site from the request (the middleware's
+// headers, through the one site context), never ISR: one server serves many sites at this path.
+export const dynamic = 'force-dynamic'
 
 export const size = {
   width: 32,
@@ -25,9 +20,6 @@ export const size = {
 export const contentType = 'image/png'
 
 export default async function Icon() {
-  // ISR gate. FIRST statement: with SITE_RENDER_MODE unset nothing below this
-  // line runs during `next build`.
-  await enforceDynamicUnlessIsr()
   const siteData = await getSiteData()
 
   const primaryColor = siteData?.primary || '#333333'

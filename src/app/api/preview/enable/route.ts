@@ -8,7 +8,7 @@ import {
   isWellFormedPreviewToken,
   resolvePreviewRedirectTarget,
 } from '@/lib/api/previewToken';
-import { PREVIEW_MARKER_COOKIE, newPreviewNonce, withPreviewNonce } from '@/lib/previewGuard';
+import { PREVIEW_COOKIE_PATH, PREVIEW_MARKER_COOKIE, newPreviewNonce, withPreviewNonce } from '@/lib/previewGuard';
 import { sitePath } from '@/lib/sitePath';
 
 // MUST be the Node.js runtime: `draftMode().enable()` writes the
@@ -68,7 +68,7 @@ export async function GET(request: NextRequest) {
       httpOnly: false,
       sameSite: process.env.NODE_ENV !== 'development' ? 'none' : 'lax',
       secure: process.env.NODE_ENV !== 'development',
-      path: '/',
+      path: PREVIEW_COOKIE_PATH,
       maxAge: PREVIEW_TOKEN_MAX_AGE_SECONDS,
     });
     (await cookies()).set({
@@ -77,7 +77,7 @@ export async function GET(request: NextRequest) {
       httpOnly: true,
       sameSite: process.env.NODE_ENV !== 'development' ? 'none' : 'lax',
       secure: process.env.NODE_ENV !== 'development',
-      path: '/',
+      path: PREVIEW_COOKIE_PATH,
       maxAge: PREVIEW_TOKEN_MAX_AGE_SECONDS,
     });
   }

@@ -26,7 +26,7 @@ import { SiteRendererProvider } from '../../../../node_modules/@hillbombcreation
  *  1. `photoBandPrompt: {}` added to the options literal in `buildPageContext.ts`
  *     turns the key set, the render REFUSE and the sweep red here, and the
  *     basePath file's key set, and `pageEmptinessDraws.test.ts`'s literal pin.
- *  2. `photoBandPrompt: {}` added to the options spread in `src/app/[slug]/page.tsx`
+ *  2. `photoBandPrompt: {}` added to the options spread in `src/app/sr/[site]/[v]/[slug]/page.tsx`
  *     turns the sweep red.
  */
 
@@ -132,7 +132,7 @@ function sourceTexts(): Map<string, string> {
 test('REFUSE (sweep): no file under src passes the Studio prompt option to a customer page', () => {
   const texts = sourceTexts();
   // It read the three files only it guards: the two option spreads and the literal.
-  assert.ok((texts.get('src/app/[slug]/page.tsx') ?? '').includes('suppressSrTitle'), 'read the [slug] options spread');
+  assert.ok((texts.get('src/app/sr/[site]/[v]/[slug]/page.tsx') ?? '').includes('suppressSrTitle'), 'read the [slug] options spread');
   assert.ok((texts.get('src/lib/renderComposedPage.tsx') ?? '').includes('suppressSrTitle'), 'read the renderComposedPage options spread');
   // Release D SEO B6: re-pointed at the literal with its new switch.
   assert.ok((texts.get('src/lib/api/composition/buildPageContext.ts') ?? '').includes("options: { mode: 'live', emitSectionAnchors: false, faqStructuredData: !isDemoSite(siteData),"), 'read the options literal');

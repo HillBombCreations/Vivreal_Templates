@@ -28,6 +28,17 @@ import type { PageConfig as RendererPageConfig, resolvePagePalette } from '@hill
  * every treatment and background. A renderer bump that changes the wrapper
  * turns that test red.
  *
+ * Three engine tokens are left to `composePage`'s own wrapper and never
+ * copied here (`ENGINE_FILL_LABEL_TOKENS`, engine 1.107.0): the label a filled
+ * button draws on a page painted its main or second colour (R4's swap label
+ * and R6's resting label, with R6's hand back for the site's grounds inside
+ * it). The engine judges them with contrast helpers its package does not
+ * export, so no hand copy can match them, and the title band this shell adds
+ * draws no filled button that reads them; the body inside the shell is
+ * `composePage`'s own wrapper and carries all three. `pageTreatment.test.ts`
+ * pins that the engine does set them, that nothing else is left out, and that
+ * the band reads none of them.
+ *
  * `undefined` whenever `composePage`'s wrapper carries no style (no treatment,
  * no page background), so the shell adds no element and an untreated page is
  * byte-identical to before.
@@ -70,6 +81,13 @@ export function pageTreatmentStyle(
     ...(paletteSurface ?? {}),
   } as CSSProperties; // CSSProperties declares no custom properties (`--surface`); React writes them as given.
 }
+
+/**
+ * The engine's label-on-fill tokens `composePage` sets on a page painted its main or second colour (1.107.0:
+ * `--surface-fill-readable` from R4, `--text-fill-readable` and `--vr-surface-text-fill` from R6), left to its own
+ * wrapper: see `pageTreatmentStyle` above.
+ */
+export const ENGINE_FILL_LABEL_TOKENS: readonly string[] = Object.freeze(['--text-fill-readable', '--vr-surface-text-fill', '--surface-fill-readable']);
 
 /** The site colour tokens `composePage` hands `resolvePagePalette` to dereference a relative treatment value. */
 export type SiteColourTokens = Partial<

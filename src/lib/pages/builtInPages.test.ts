@@ -46,7 +46,7 @@ test('checkoutcancel resolves to a cancel page on a site that stores none', () =
   assert.ok(resolved, 'must not fall through to notFound()');
   assert.equal(resolved.slug, 'checkoutcancel');
   assert.equal(resolved.format, 'checkout-cancel');
-  assert.equal(resolved.name, 'Checkout cancelled');
+  assert.equal(resolved.name, 'Checkout canceled'); // release E, VP-E-4a
 });
 
 test('the built-in pages are served even on a site with no pages at all', () => {
@@ -98,7 +98,7 @@ test('the built-in success page carries the exact format the confirmation trigge
   // Read that gate out of the route rather than restating the string, so a
   // rename on either side goes red here.
   const route = stripComments(
-    fs.readFileSync(new URL('../../app/[slug]/page.tsx', import.meta.url), 'utf8'),
+    fs.readFileSync(new URL('../../app/sr/[site]/[v]/[slug]/page.tsx', import.meta.url), 'utf8'),
   );
   const gate = route.match(/format === "([^"]+)" && <OrderConfirmationTrigger \/>/);
   assert.ok(gate, 'the route still gates the trigger on a format literal');
@@ -196,7 +196,7 @@ test('the slug list is exactly the two pages, frozen', () => {
 // ── privacy and terms: a stored page serves, no stored page 404s ────────────
 //
 // Owner decision 2026-10-14 (FP2-08, no invented legal text). The route has no
-// exemption for these slugs any more (pinned in src/app/[slug]/page.test.ts),
+// exemption for these slugs any more (pinned in src/app/sr/[site]/[v]/[slug]/page.test.ts),
 // so this resolver's answer IS the route's answer. 6 of 22 live sites store a
 // `privacy` and/or `terms` page (Waves of Grain, Dougs Kitchen, Comedy
 // Collective, Vivreal, globaldropsupply, Marlowe & Kept); the other 16 store

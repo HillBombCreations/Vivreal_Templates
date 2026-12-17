@@ -1,7 +1,9 @@
 /**
- * F648 (release D, design-f648-shop-filters.md 2.1, 2.3, 6; T-1, T-2, T-5 scan):
- * a page whose stored copy cannot read the address query offers no control the
- * server will not apply (SV-23, `holdShopControls`).
+ * F648 (release D, design-f648-shop-filters.md 2.1, 2.3, 6) as release E leaves it (TPL-F794): a page
+ * offers no control the server will not apply (SV-23, `holdShopControls`). The `[slug]` and
+ * `[slug]/[itemId]` pages have a per-request twin for any request that carries a query (the gate's
+ * `QUERY_TWIN_SEGMENT`), so their controls are never held; the home page has none and still holds its
+ * shop's.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -11,19 +13,8 @@ import * as decision from "./queryReadDecision.ts";
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
 const OVERRIDES = read("../components/PageTemplates/liveProductsOverrides.tsx");
 const RENDER = read("./renderComposedPage.tsx");
-const ROUTES = ["../app/[slug]/page.tsx", "../app/[slug]/[itemId]/page.tsx"].map((p) => [p, read(p)] as const);
-
-test("T-1 ALLOW: held exactly when the page reads the query and this render may not", () => {
-  assert.equal(typeof decision.shopControlsHeld, "function", "shopControlsHeld is exported");
-  assert.equal(decision.shopControlsHeld(true, false), true);
-});
-
-test("T-1 REFUSE: every other pair is not held", () => {
-  assert.equal(typeof decision.shopControlsHeld, "function", "shopControlsHeld is exported");
-  assert.equal(decision.shopControlsHeld(true, true), false);
-  assert.equal(decision.shopControlsHeld(false, false), false);
-  assert.equal(decision.shopControlsHeld(false, true), false);
-});
+const HOME = read("../app/sr/[site]/[v]/page.tsx");
+const ROUTES = ["../app/sr/[site]/[v]/[slug]/page.tsx", "../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx"].map((p) => [p, read(p)] as const);
 
 test("T-2 ALLOW: both shop elements get holdShopControls only behind a truthy check", () => {
   assert.match(OVERRIDES, /export function liveProductsOverrides\(query: ProductQuery, \{ holdShopControls \}: \{ holdShopControls: boolean \}\)/);
@@ -32,22 +23,18 @@ test("T-2 ALLOW: both shop elements get holdShopControls only behind a truthy ch
   assert.match(OVERRIDES, /<CoordinatedProductsComposed \{\.\.\.p\} \{\.\.\.hold\}/);
 });
 
-test("T-2 REFUSE: no one-argument call in src/app, and each call has shopControlsHeld( before it in its block", () => {
+test("TPL-F794 ALLOW: the home page, with no per-request twin, still holds its shop's controls", () => {
+  assert.match(HOME, /liveProductsOverrides\(parseProductQuery\(\{\}\), \{ holdShopControls: true \}\)/);
+});
+
+test("TPL-F794 REFUSE: the twinned pages never hold, at all three call sites, and nothing decides a hold any more", () => {
   let calls = 0;
   for (const [path, src] of ROUTES) {
     assert.doesNotMatch(src, /liveProductsOverrides\(\s*productQuery\s*\)/, `${path} calls the factory with one argument`);
-    for (const m of src.matchAll(/liveProductsOverrides\(productQuery, \{ holdShopControls \}\)/g)) {
-      calls += 1;
-      const before = src.slice(Math.max(0, m.index! - 1200), m.index);
-      assert.match(before, /const holdShopControls = shopControlsHeld\(pageReadsQuery\(\w+\), mayReadQuery\(\)\);/, `${path}: no hold decided before the call`);
-    }
+    assert.doesNotMatch(src, /holdShopControls: true|\{ holdShopControls \}|shopControlsHeld/, `${path} still holds`);
+    calls += [...src.matchAll(/liveProductsOverrides\(productQuery, \{ holdShopControls: false \}\)/g)].length;
   }
   assert.equal(calls, 3, "the three call sites of design 2.1");
-});
-
-test("T-5 scan: the generic arm hands the hold to renderComposedPage beside lookupQuery, which spreads it only when true", () => {
-  const generic = ROUTES[0][1];
-  assert.match(generic, /lookupQuery: readLookupQuery\(sp, composedPage\),\s*holdShopControls,/);
-  assert.match(RENDER, /\.\.\.\(holdShopControls \? \{ holdShopControls: true \} : \{\}\)/);
-  assert.doesNotMatch(RENDER, /holdShopControls: holdShopControls/, "never passed as false");
+  assert.equal("shopControlsHeld" in decision, false, "the hold decision is retired");
+  assert.doesNotMatch(RENDER, /holdShopControls/, "renderComposedPage passes no hold to the search page");
 });

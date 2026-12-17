@@ -46,6 +46,7 @@
 
 import { acceptAttribution, rejectAttribution, withdrawAttribution } from './attributionCapture.ts';
 import { COOKIE_CONSENT_KEY, CONSENT_COOKIE_NAME } from './consentKeys.ts';
+import { deleteVisitorId, mintVisitorId, vivrealCookieDomainAttr } from './visitorId.ts';
 
 // Defined in the leaf `consentKeys.ts` so the GA init (also server-loaded) can
 // read them without importing this client module; re-exported so every
@@ -63,23 +64,37 @@ export { COOKIE_CONSENT_KEY, CONSENT_COOKIE_NAME };
 export const LEGACY_CONSENT_KEYS: readonly string[] = Object.freeze(['cookie_consent_v1']);
 
 /**
- * A host-only mirror of an ACCEPT, so the server can tell (the choice itself
+ * A cookie mirror of an ACCEPT, so the server can tell (the choice itself
  * lives in localStorage, which a request does not carry). Set only on accept,
  * deleted on reject, withdrawal and any mount without a stored accept. The two
  * lead routes attach `vr_attr` only when it reads `accepted`
  * (`lib/leadAttribution.ts`). Recording a consent choice is strictly
  * necessary, and this one exists only for a visitor who accepted. Its name,
  * `CONSENT_COOKIE_NAME`, lives in `consentKeys.ts`.
+ *
+ * Release E (TPL-CONSENT-DOMAIN): on Vivreal's own sites served on vivreal.io
+ * or a subdomain of it, the mirror carries `Domain=.vivreal.io`, so the choice
+ * crosses to the app on app.vivreal.io, the same host rule `vr_attr` uses. On
+ * any other host it stays host-only, and on a customer's site it is host-only
+ * whatever the host, a `*.vivreal.io` name included: a customer's site never
+ * writes or deletes a cookie wider than itself.
  */
 const CONSENT_COOKIE_MAX_AGE = 180 * 24 * 60 * 60;
 
-function writeConsentCookie(accepted: boolean): void {
+function writeConsentCookie(accepted: boolean, ownSite: boolean): void {
   if (typeof document === 'undefined') return;
   try {
     const secure = typeof window !== 'undefined' && window.location?.protocol === 'https:' ? '; Secure' : '';
-    document.cookie = accepted
-      ? `${CONSENT_COOKIE_NAME}=${COOKIE_CONSENT_ACCEPTED}; Path=/; Max-Age=${CONSENT_COOKIE_MAX_AGE}; SameSite=Lax${secure}`
-      : `${CONSENT_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`;
+    const domain = ownSite ? vivrealCookieDomainAttr() : '';
+    const expired = `${CONSENT_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`;
+    if (accepted) {
+      // A host-only copy an earlier release wrote would sit beside the wide one: drop it first.
+      if (domain) document.cookie = expired;
+      document.cookie = `${CONSENT_COOKIE_NAME}=${COOKIE_CONSENT_ACCEPTED}${domain}; Path=/; Max-Age=${CONSENT_COOKIE_MAX_AGE}; SameSite=Lax${secure}`;
+      return;
+    }
+    document.cookie = expired;
+    if (domain) document.cookie = `${expired}${domain}`;
   } catch {
     // Cookies blocked: the server sees no accept, so no attribution is attached. Fail-closed.
   }
@@ -186,8 +201,8 @@ export function readStoredConsentChoice(): ConsentChoice | null {
   return null;
 }
 
-function writeStoredConsentChoice(choice: ConsentChoice): void {
-  writeConsentCookie(choice === COOKIE_CONSENT_ACCEPTED);
+function writeStoredConsentChoice(choice: ConsentChoice, ownSite: boolean): void {
+  writeConsentCookie(choice === COOKIE_CONSENT_ACCEPTED, ownSite);
   if (typeof localStorage === 'undefined') return;
   try {
     localStorage.setItem(COOKIE_CONSENT_KEY, choice);
@@ -196,8 +211,8 @@ function writeStoredConsentChoice(choice: ConsentChoice): void {
   }
 }
 
-function clearStoredConsentChoice(): void {
-  writeConsentCookie(false);
+function clearStoredConsentChoice(ownSite: boolean): void {
+  writeConsentCookie(false, ownSite);
   if (typeof localStorage === 'undefined') return;
   try {
     localStorage.removeItem(COOKIE_CONSENT_KEY);
@@ -347,10 +362,17 @@ export function runConsentMount(
 ): ConsentState {
   const state = resolveConsentState(vivrealOwnSite);
   if (!state.gated) return state;
+  const ownSite = opts.ownSite ?? true;
   removeLegacyConsentKeys();
   // Keep the server-side mirror in step with the stored choice on every page.
-  writeConsentCookie(state.choice === COOKIE_CONSENT_ACCEPTED);
-  if (state.choice === COOKIE_CONSENT_ACCEPTED) applyConsentedState((opts.ownSite ?? true) ? vendors : [], ga);
+  writeConsentCookie(state.choice === COOKIE_CONSENT_ACCEPTED, ownSite);
+  if (state.choice === COOKIE_CONSENT_ACCEPTED) {
+    // A stored accept keeps what it turned on, and mints no `vr_vid`: only an Accept pressed under
+    // the sentence that names it does (owner answer, 2026-12-10, "New Accepts only").
+    applyConsentedState(ownSite ? vendors : [], ga);
+  } else {
+    deleteVisitorId(ownSite);
+  }
   return state;
 }
 
@@ -363,10 +385,12 @@ export function grantConsent(
 ): ConsentState {
   if (!vivrealOwnSite) return DENIED_STATE;
   const ownSite = opts.ownSite ?? true;
-  writeStoredConsentChoice(COOKIE_CONSENT_ACCEPTED);
+  writeStoredConsentChoice(COOKIE_CONSENT_ACCEPTED, ownSite);
   applyConsentedState(ownSite ? vendors : [], ga);
   // `vr_attr` is written only now, from the landing page held since the first visit.
   acceptAttribution(ownSite);
+  // So is `vr_vid`, the experiments' visitor id, kept when one is already there (lib/visitorId.ts).
+  mintVisitorId(ownSite);
   if (ownSite && typeof window !== 'undefined') {
     window.gtag?.('event', 'cookie_consent_accept', { event_category: 'Privacy' });
   }
@@ -377,8 +401,9 @@ export function grantConsent(
 export function denyConsent(vivrealOwnSite: boolean, opts: ConsentOptions = {}): ConsentState {
   if (!vivrealOwnSite) return DENIED_STATE;
   const ownSite = opts.ownSite ?? true;
-  writeStoredConsentChoice(COOKIE_CONSENT_REJECTED);
+  writeStoredConsentChoice(COOKIE_CONSENT_REJECTED, ownSite);
   rejectAttribution(ownSite);
+  deleteVisitorId(ownSite);
   if (ownSite && typeof window !== 'undefined') {
     window.gtag?.('event', 'cookie_consent_reject', { event_category: 'Privacy' });
   }
@@ -400,9 +425,10 @@ export function denyConsent(vivrealOwnSite: boolean, opts: ConsentOptions = {}):
 export function withdrawConsent(vivrealOwnSite: boolean, reload?: () => void, opts: ConsentOptions = {}): ConsentState {
   if (!vivrealOwnSite) return DENIED_STATE;
   const ownSite = opts.ownSite ?? true;
-  clearStoredConsentChoice();
+  clearStoredConsentChoice(ownSite);
   resetConsentApplied();
   withdrawAttribution(ownSite);
+  deleteVisitorId(ownSite);
   if (typeof window !== 'undefined') {
     // Downgrade every signal the accept path granted, so withdrawal is complete
     // on the current page before the reload. `ad_personalization` was never

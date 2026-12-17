@@ -7,8 +7,9 @@
  * such as `pull_request_target`, `workflow_run` and `issue_comment` run in the
  * `main` context while a stranger decides when they fire. Two rules:
  *
- *   1. Only `promote-stable.yml` and `demo-catchup.yml` may request id-token,
- *      at workflow level or job level.
+ *   1. Only `promote-stable.yml` may request id-token, at workflow level or
+ *      job level (release E removed `demo-catchup.yml` with the per-site app
+ *      fan-out; the release workflow is the one AWS caller).
  *   2. A workflow that requests id-token may be triggered only by
  *      `workflow_dispatch`, `schedule` or `push`, which need write access to
  *      this repo. Every other trigger is refused, so an untrusted trigger that
@@ -33,8 +34,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import yaml from "js-yaml";
 
-/** Keep in step with the AWS role's purpose: these two run fleet-build.mjs. */
-export const ID_TOKEN_WORKFLOWS = Object.freeze(["promote-stable.yml", "demo-catchup.yml"]);
+/** Keep in step with the AWS role's purpose: the release workflow, the one AWS caller. */
+export const ID_TOKEN_WORKFLOWS = Object.freeze(["promote-stable.yml"]);
 
 /** Triggers that only someone with write access to this repo can fire. */
 const TRUSTED_TRIGGERS = new Set(["workflow_dispatch", "schedule", "push"]);

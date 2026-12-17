@@ -1,74 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {
-  ISR_RENDER_MODE,
-  ISR_REVALIDATE_SECONDS,
-  SITE_RENDER_MODE_ENV,
-  isIsrRenderMode,
-  optOutOfCachingDegradedRender,
-  optOutOfPrerenderUnlessIsr,
-  shouldOptOutOfPrerender,
-} from './renderMode.ts';
+import { ISR_REVALIDATE_SECONDS, optOutOfCachingDegradedRender } from './renderMode.ts';
 
 /**
- * Three layers, in increasing strength.
+ * Two layers. The per-app `SITE_RENDER_MODE` gate and its decision tests went
+ * with release E's hosting move (the `/sr/` pages are ISR on every site).
  *
- *  1. The decision function, called directly.
- *  2. `enforceDynamicUnlessIsr()` run inside NEXT'S REAL prerender work store,
- *     asserting on NEXT'S OWN bookkeeping — the same method
- *     `previewToken.test.ts` uses, and the only way to prove "the gate really
- *     does what `force-dynamic` did" rather than "the gate calls a function
- *     named connection".
+ *  2. The degraded-render bail run inside NEXT'S REAL work stores, asserting
+ *     on NEXT'S OWN bookkeeping, the same method `previewToken.test.ts` uses.
  *  3. The literal contract between `ISR_REVALIDATE_SECONDS` and the
- *     `export const revalidate = 300` in each gated route file.
- *
- * Layer 3 reads source on purpose, and it is the one case where that is the
- * CORRECT tool rather than a weaker substitute: Next 16 resolves route segment
- * config by parsing the route file's source, and rejects anything that is not a
- * literal with a hard build failure (measured on both bundlers, see
- * `renderMode.ts`). So the value genuinely is a source token, it genuinely
- * cannot be imported, and the only failure mode left — someone edits 300 in one
- * file and not the others — is exactly what a source comparison catches.
+ *     `export const revalidate = 300` in each `/sr/` page file. It reads source
+ *     on purpose: Next 16 resolves route segment config by parsing the route
+ *     file's source and rejects anything that is not a literal, so the value
+ *     genuinely is a source token and cannot be imported.
  */
-
-/* ------------------------------------------------------------------ */
-/*  Layer 1: the decision                                              */
-/* ------------------------------------------------------------------ */
-
-test('unset is OFF — this is the property that makes the change mergeable', () => {
-  assert.equal(isIsrRenderMode({}), false);
-  assert.equal(isIsrRenderMode({ [SITE_RENDER_MODE_ENV]: undefined }), false);
-});
-
-test('the exact opt-in value is ON, case and whitespace insensitive', () => {
-  assert.equal(isIsrRenderMode({ [SITE_RENDER_MODE_ENV]: ISR_RENDER_MODE }), true);
-  assert.equal(isIsrRenderMode({ [SITE_RENDER_MODE_ENV]: 'ISR' }), true);
-  assert.equal(isIsrRenderMode({ [SITE_RENDER_MODE_ENV]: '  Isr  ' }), true);
-});
-
-test('every other value is OFF — a typo must not flip a customer site', () => {
-  // The dangerous alternative implementation is "any non-empty value is on".
-  // Under it, `SITE_RENDER_MODE=false` would enable ISR.
-  for (const value of ['', ' ', 'true', 'false', '1', '0', 'on', 'dynamic', 'isr-mode', 'israel']) {
-    assert.equal(
-      isIsrRenderMode({ [SITE_RENDER_MODE_ENV]: value }),
-      false,
-      `${JSON.stringify(value)} must not enable ISR`,
-    );
-  }
-});
-
-test('an unrelated env var never enables it', () => {
-  assert.equal(isIsrRenderMode({ SITE_CACHE_TTL_SECONDS: '300', NODE_ENV: 'production' }), false);
-});
-
-test('opting out of prerender is the exact complement of ISR mode', () => {
-  for (const value of [undefined, '', 'isr', 'ISR', 'false', 'x']) {
-    const env = value === undefined ? {} : { [SITE_RENDER_MODE_ENV]: value };
-    assert.equal(shouldOptOutOfPrerender(env), !isIsrRenderMode(env));
-  }
-});
 
 /* ------------------------------------------------------------------ */
 /*  Layer 2: the gate inside Next's real prerender store               */
@@ -123,9 +69,6 @@ const { getCacheControlHeader } = await import('next/dist/server/lib/cache-contr
  * Next imports.
  */
 const { default: nextConfig } = await import('../../next.config.ts');
-
-/** The gate, wired the way `renderGate.ts` wires it. */
-const enforceDynamicUnlessIsr = () => optOutOfPrerenderUnlessIsr(connection);
 
 /** The degraded-render bail, wired the way `renderGate.ts` wires it. */
 const bailOutOfCachingDegradedRender = () => optOutOfCachingDegradedRender(connection);
@@ -207,7 +150,7 @@ async function underRequest<T>(fn: () => Promise<T>): Promise<{ error?: unknown 
  * Run `fn` inside an arbitrary work unit store type. Used for the two build-time
  * scopes where `connection()` is ILLEGAL and throws a plain `Error` rather than
  * a `DynamicServerError`: `generate-static-params` (E1125) and `unstable-cache`
- * (E840). `src/app/[slug]/page.tsx`'s `generateStaticParams()` calls
+ * (E840). `src/app/sr/[site]/[v]/[slug]/page.tsx`'s `generateStaticParams()` calls
  * `getSiteData()`, so the first of those is on the real fleet build path the
  * moment the upstream is down during a build.
  */
@@ -253,24 +196,6 @@ function emittedCacheControl(collectedRevalidate: unknown, expireTime: number): 
   return getCacheControlHeader(cacheControl);
 }
 
-/**
- * Mutate `process.env` around a single call. Restores the previous value,
- * including "absent" — assigning `undefined` would leave the string
- * `"undefined"` behind and silently break every later test.
- */
-async function withRenderMode<T>(value: string | undefined, fn: () => Promise<T>): Promise<T> {
-  const had = Object.prototype.hasOwnProperty.call(process.env, SITE_RENDER_MODE_ENV);
-  const previous = process.env[SITE_RENDER_MODE_ENV];
-  if (value === undefined) delete process.env[SITE_RENDER_MODE_ENV];
-  else process.env[SITE_RENDER_MODE_ENV] = value;
-  try {
-    return await fn();
-  } finally {
-    if (had) process.env[SITE_RENDER_MODE_ENV] = previous;
-    else delete process.env[SITE_RENDER_MODE_ENV];
-  }
-}
-
 test('CONTROL: connection() DOES abort Next static generation', async () => {
   // Without this control the next test would be vacuous — it would pass even if
   // `connection()` were a no-op in this store.
@@ -278,47 +203,6 @@ test('CONTROL: connection() DOES abort Next static generation', async () => {
   assert.ok(error, 'connection() must throw during a prerender');
   assert.equal(store.dynamicUsageDescription, 'connection');
   assert.equal(prerenderRevalidate, 0);
-});
-
-test('gate OFF aborts static generation, which is what force-dynamic did', async () => {
-  const { store, prerenderRevalidate, error } = await withRenderMode(undefined, () =>
-    underPrerender(() => enforceDynamicUnlessIsr()),
-  );
-  assert.ok(error, 'with SITE_RENDER_MODE unset the route must not prerender');
-  assert.equal(store.dynamicUsageDescription, 'connection');
-  assert.equal(prerenderRevalidate, 0);
-});
-
-test('gate ON leaves the route prerenderable', async () => {
-  const { store, prerenderRevalidate, error } = await withRenderMode(ISR_RENDER_MODE, () =>
-    underPrerender(() => enforceDynamicUnlessIsr()),
-  );
-  assert.equal(error, undefined);
-  assert.equal(store.dynamicUsageDescription, undefined);
-  assert.equal(prerenderRevalidate, false, 'the prerender store must be left untouched');
-});
-
-test('a typo in the env value leaves the route dynamic, it does not half-enable ISR', async () => {
-  const { store, error } = await withRenderMode('isr ', () =>
-    underPrerender(() => enforceDynamicUnlessIsr()),
-  );
-  // ' isr ' trims to the opt-in value, so this one is ON. The interesting case
-  // is a value that is NOT the opt-in value at all.
-  assert.equal(error, undefined);
-  assert.equal(store.dynamicUsageDescription, undefined);
-
-  const typo = await withRenderMode('irs', () =>
-    underPrerender(() => enforceDynamicUnlessIsr()),
-  );
-  assert.ok(typo.error, 'a misspelled value must fall back to dynamic');
-});
-
-test('gate OFF does not throw on a real request — it only blocks prerendering', async () => {
-  // The failure this guards against is a gate that 500s every live page view.
-  const { error } = await withRenderMode(undefined, () =>
-    underRequest(() => enforceDynamicUnlessIsr()),
-  );
-  assert.equal(error, undefined);
 });
 
 /* ------------------------------------------------------------------ */
@@ -408,7 +292,7 @@ test('CONTROL: connection() DOES throw inside generateStaticParams and unstable_
 });
 
 test('the bail does NOT fail a build that runs during an upstream outage', async () => {
-  // `src/app/[slug]/page.tsx` calls `getSiteData()` from `generateStaticParams`.
+  // `src/app/sr/[site]/[v]/[slug]/page.tsx` calls `getSiteData()` from `generateStaticParams`.
   // With the upstream down at build time that reaches the fallback branch, and a
   // re-throwing implementation would hard-fail `next build` for every site in
   // the fleet — in exactly the conditions this fix exists to survive. Nothing is
@@ -424,21 +308,6 @@ test('the bail does NOT fail a build that runs during an upstream outage', async
 /*  Layer 3: the literal contract with the route files                 */
 /* ------------------------------------------------------------------ */
 
-/**
- * Every route file the ISR gate touches. The two sitemap routes left this list
- * on purpose (RW-4 follow-up): they render per request in every mode, through
- * the site version fence, so a new page is in the list on the first read after
- * a save. Pinned below and in `cacheInvalidation.fence.test.ts`.
- */
-const GATED_ROUTES = [
-  '../app/page.tsx',
-  '../app/[slug]/page.tsx',
-  '../app/[slug]/[itemId]/page.tsx',
-  '../app/robots.tsx',
-  '../app/icon.tsx',
-  '../app/apple-icon.tsx',
-] as const;
-
 const sourceOf = (rel: string) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
 
 test('the sitemap routes render per request through the fence, never from a page cache', () => {
@@ -449,63 +318,25 @@ test('the sitemap routes render per request through the fence, never from a page
   }
 });
 
-test('every gated route exports the revalidate literal this module defines', () => {
-  for (const rel of GATED_ROUTES) {
-    assert.match(
-      sourceOf(rel),
-      // Trailing semicolon optional: icon.tsx / apple-icon.tsx are semicolon-free.
-      new RegExp(`^export const revalidate = ${ISR_REVALIDATE_SECONDS};?$`, 'm'),
-      `${rel} must export \`revalidate = ${ISR_REVALIDATE_SECONDS}\` as a literal`,
-    );
-  }
-});
+/*
+ * Release E (hosting design 6.3, A2): the ISR gate no longer touches a page or a root route, so the
+ * four pins of the gated route list went with it. Pages render ISR under /sr/[site]/[v] in every
+ * mode (src/app/sr/** specs and the hosting-boundaries lint's path-cache check, which refuses
+ * `revalidate` or `force-static` outside /sr/), root routes render per request
+ * (src/app/rootRoutesDynamic.test.ts), and the build-time page lists are gone, so no
+ * generateStaticParams is left to short-circuit.
+ */
 
-test('no gated route still exports `dynamic` — that would pin it, gate or no gate', () => {
-  for (const rel of GATED_ROUTES) {
-    assert.doesNotMatch(
-      sourceOf(rel),
-      /^export const dynamic\s*=/m,
-      `${rel} must not export \`dynamic\``,
-    );
-  }
-});
-
-test('every gated route actually calls the gate', () => {
-  for (const rel of GATED_ROUTES) {
-    assert.match(
-      sourceOf(rel),
-      /await enforceDynamicUnlessIsr\(\);?/,
-      `${rel} imports the gate but never awaits it`,
-    );
-  }
-});
-
-test('generateStaticParams is NOT gated on the env — an empty list 500s the fleet', () => {
-  // The single most dangerous edit anyone could make to this phase. An
-  // `if (gate off) return []` makes Next classify /[slug] as fully static, so
-  // every request becomes an on-demand prerender and the render gate's
-  // `connection()` throws inside it: measured, 45 DYNAMIC_SERVER_USAGE errors
-  // and HTTP 500 on every /[slug] URL with SITE_RENDER_MODE unset.
-  const slugRoute = sourceOf('../app/[slug]/page.tsx');
-  const start = slugRoute.indexOf('export async function generateStaticParams');
-  assert.ok(start >= 0, '[slug] must still export generateStaticParams');
-  // The function body ends at the first closing brace in column 0.
-  const body = slugRoute.slice(start).split(/^\}$/m)[0];
-  assert.doesNotMatch(
-    body,
-    /return \[\]/,
-    'generateStaticParams must never short-circuit to an empty list',
-  );
-});
-
-test('renderGate passes the REAL connection to the gate', () => {
+test('renderGate passes the REAL connection to the bail, and binds no render-mode gate', () => {
   // The one claim this suite cannot execute: `renderGate.ts` imports
   // `next/server`, which plain Node cannot resolve. Everything else about the
-  // gate is driven for real above, against the same `connection` this pins.
+  // bail is driven for real above, against the same `connection` this pins.
   const gateSource = sourceOf('./renderGate.ts');
   assert.match(gateSource, /import \{ connection \} from 'next\/server';/);
-  assert.match(gateSource, /return optOutOfPrerenderUnlessIsr\(connection\);/);
   assert.match(gateSource, /return optOutOfCachingDegradedRender\(connection\);/);
+  // REFUSE (release E A11): the per-app switch stays gone, here and in its module.
+  assert.doesNotMatch(gateSource, /enforceDynamicUnlessIsr|optOutOfPrerenderUnlessIsr/);
+  assert.doesNotMatch(sourceOf('./renderMode.ts'), /process\.env|SITE_RENDER_MODE_ENV|export (async )?function (isIsrRenderMode|shouldOptOutOfPrerender|optOutOfPrerenderUnlessIsr)/);
 });
 
 test('EVERY return of FALLBACK_SITE_DATA bails out of caching first', () => {

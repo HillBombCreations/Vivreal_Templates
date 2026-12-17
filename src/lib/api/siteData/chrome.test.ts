@@ -115,7 +115,7 @@ test('getSiteData spreads the chrome slice AFTER the values spread', () => {
   // the composition instead of inspecting it.
   //
   // Source read for the same reason as src/components/chromePreviewParity.test.ts
-  // and src/app/[slug]/page.test.ts: index.tsx is a .tsx that
+  // and src/app/sr/[site]/[v]/[slug]/page.test.ts: index.tsx is a .tsx that
   // `node --experimental-strip-types` cannot load, and it imports
   // `server-only`. Matching on NAMES, not formatting, so a reformat cannot
   // turn this red.

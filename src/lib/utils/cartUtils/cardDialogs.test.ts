@@ -12,6 +12,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as cartUtils from "./index.ts";
+import { buttonTagBefore, classTokens, drawCart, engineSource } from "../../../testSupport/cartWindowRender.ts";
 
 const CARD = new URL("../../../components/PageTemplates/ProductDetailClient/FloatingCartDialog.tsx", import.meta.url);
 const PANEL = new URL("../../../components/Navigation/CartDialog.tsx", import.meta.url);
@@ -64,12 +65,19 @@ test("T-2 REFUSE: the card draws no overlay of its own and closes on no wall-clo
   assert.match('<div className="fixed inset-0 z-[80] pointer-events-none">', HAND_BUILT_OVERLAY);
 });
 
-test("T-3 ALLOW: the cart panel draws its shell from Radix Dialog with a 44 px close", () => {
+test("T-3 ALLOW: the cart panel is the engine's window, whose shell behaves as the Radix Dialog did, with a 44 px close", async () => {
+  // TPL-F418 (REN-F418 (b)): the engine's window owns the shell: focus in and back, Tab kept inside,
+  // Escape and the scrim close it, never while checkout is starting, named by its title.
   const src = code(PANEL);
-  assert.match(src, /from "@radix-ui\/react-dialog"/);
-  assert.match(src, /<Dialog\.Content\b/);
-  assert.match(src, /<Dialog\.Title\b/);
-  assert.match(src, /className="h-11 w-11 [^"]*"\s*aria-label="Close cart"/, "Close cart is 44 by 44");
+  assert.match(src, /<EngineCartDialog\b/);
+  const html = await drawCart();
+  const panel = /<section role="dialog" aria-modal="true" aria-labelledby="([^"]+)"/.exec(html);
+  assert.ok(panel, "a modal dialog");
+  assert.match(html, new RegExp(`<div id="${panel[1]}"[^>]*>Your cart<`), "named by its title");
+  const close = classTokens(buttonTagBefore(html, 'aria-label="Close cart"'));
+  assert.ok(close.includes("h-11") && close.includes("w-11"), "Close cart is 44 by 44");
+  const shell = engineSource("chrome/dialogShell.js");
+  for (const part of ["Escape", "Tab", "focus("]) assert.ok(shell.includes(part), `the engine's shell handles ${part}`);
 });
 
 test("T-3 REFUSE: no hand-built section role=dialog and no overlay of its own", () => {

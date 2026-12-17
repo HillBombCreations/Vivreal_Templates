@@ -1,4 +1,5 @@
-import { test, beforeEach, afterEach } from "node:test";
+import { test, beforeEach, afterEach, mock } from "node:test";
+import { giveSite, giveNoSite } from "../testSupport/giveSite.ts";
 import assert from "node:assert/strict";
 import {
   resolveContactRecipient,
@@ -30,15 +31,13 @@ function stubFetch(reply: { status?: number; json: unknown } | Error) {
 }
 
 beforeEach(() => {
-  process.env.API_KEY = "test-key";
-  process.env.SITE_ID = "site-123";
+  giveSite(mock, { siteId: "site-123", credentials: { apiKey: "test-key" } });
   process.env.NEXT_PUBLIC_CLIENT_API = "https://client.vivreal.io";
 });
 
 afterEach(() => {
   globalThis.fetch = realFetch;
-  process.env.API_KEY = realEnv.API_KEY;
-  process.env.SITE_ID = realEnv.SITE_ID;
+  mock.restoreAll();
   process.env.NEXT_PUBLIC_CLIENT_API = realEnv.NEXT_PUBLIC_CLIENT_API;
 });
 
@@ -141,7 +140,7 @@ test("a request body cannot influence which siteId is looked up — there is no 
 });
 
 test("no SITE_ID configured resolves to null without a network call", async () => {
-  delete process.env.SITE_ID;
+  giveNoSite(mock);
   stubFetch({ json: siteDetailsEnvelope("owner@bakery.com") });
   const result = await resolveSiteContact();
   assert.equal(result, null);
@@ -198,7 +197,7 @@ test("onFailure reports 'http-error' with the status on a non-2xx", async () => 
 });
 
 test("onFailure is never called when SITE_ID is simply unset — a build condition, not a lost lead", async () => {
-  delete process.env.SITE_ID;
+  giveNoSite(mock);
   stubFetch({ json: siteDetailsEnvelope("owner@bakery.com") });
   const reports: unknown[] = [];
   const result = await resolveSiteContact({ onFailure: (...args) => reports.push(args) });

@@ -25,7 +25,12 @@ import { register } from 'node:module';
 register(new URL('./testSupport/middlewareLoader.mjs', import.meta.url).href);
 
 process.env.API_KEY = 'test-api-key';
-process.env.SITE_ID = 'test-site-id';
+// Release E (hosting design 6.3): the shared server finds its site by host, behind the edge secret,
+// which src/lib/hosting/gate.test.ts covers. These specs drive the rest of the real middleware, the
+// same code after the gate, through the fixed mode the two front-door builds run (one site, from
+// these values; an invented id built so no literal id sits in the source).
+process.env.VIVREAL_SITE_MODE = 'fixed';
+process.env.SITE_ID = 'a1'.repeat(12);
 delete process.env.SITE_LIFECYCLE;
 
 const { middleware } = await import('./middleware.ts');
@@ -89,7 +94,7 @@ async function answer(host: string, pathAndQuery: string): Promise<Record<string
   const response = (await middleware(request as never)) as unknown as Answer;
   const headers: Record<string, string> = {};
   for (const [key, value] of response.headers) {
-    if (key === 'location') continue;
+    if (key === 'location' || key === 'x-middleware-rewrite') continue;
     headers[key] = value;
   }
   const raw = response.headers.get('location');
@@ -99,6 +104,14 @@ async function answer(host: string, pathAndQuery: string): Promise<Record<string
     // A redirect stays on the host it was asked on; compared as a path.
     assert.equal(target.host, host, `${pathAndQuery} on ${host} redirects to its own host`);
     location = `${target.pathname}${target.search}`;
+  }
+  // A rewrite to the site's pages (release E, hosting design 6.3) stays on the host it was asked
+  // on as well; compared as a path, like a redirect.
+  const rewrite = response.headers.get('x-middleware-rewrite');
+  if (rewrite !== null) {
+    const target = new URL(rewrite, url);
+    assert.equal(target.host, host, `${pathAndQuery} on ${host} rewrites on its own host`);
+    headers['x-middleware-rewrite'] = `${target.pathname}${target.search}`;
   }
   return { kind: response.kind, status: response.status, location, headers };
 }

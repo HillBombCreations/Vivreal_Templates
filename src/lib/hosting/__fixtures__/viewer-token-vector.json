@@ -1,0 +1,14 @@
+{
+  "about": "Release E F416 (R-F416 7): the x-vivreal-viewer shared test vector. VR_Client_API owns it; Vivreal_Templates copies it byte for byte (TPL-F416-5). The verifier is called at nowMs, 60 s before expiresMs, as a mint at nowMs would set it.",
+  "master": "vivreal-viewer-vector-master-v1",
+  "groupID": "6a0000000000000000000f16",
+  "derivedKey": "808a04221729d04994a5094dbb949cc6640cc63bcb8423a8486e8bc3e81f0e3b",
+  "address": "2001:db8::7",
+  "expiresMs": 1796000060000,
+  "nowMs": 1796000000000,
+  "payload": "6a0000000000000000000f16:1796000060000:2001:db8::7",
+  "signingInput": "vivreal-viewer/v1|6a0000000000000000000f16:1796000060000:2001:db8::7",
+  "signature": "68c8e45c83ce402d58e52715e5c19b1c9d5a04e4ad7c35a569fe0e3dded71c5e",
+  "header": "x-vivreal-viewer",
+  "token": "v1.NmEwMDAwMDAwMDAwMDAwMDAwMDAwZjE2OjE3OTYwMDAwNjAwMDA6MjAwMTpkYjg6Ojc.68c8e45c83ce402d58e52715e5c19b1c9d5a04e4ad7c35a569fe0e3dded71c5e"
+}

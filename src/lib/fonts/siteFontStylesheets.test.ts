@@ -91,7 +91,7 @@ test('ALLOW: display and body on one uncurated family link once', () => {
 /* ── the layout wiring ─────────────────────────────────────────────────────── */
 
 test('the layout links the helper output, preconnects only when it is non-empty, and links no per-site href directly', () => {
-  const layout = read('../../app/layout.tsx');
+  const layout = read('../../app/sr/[site]/[v]/layout.tsx');
   assert.match(layout, /siteFontStylesheets\(\s*\{\s*display: siteFont,\s*body: siteFontBody,\s*typographyPreset:/);
   assert.match(layout, /\{ sheetFor: siteFontsHref, families: SITE_FONT_LITERAL_FAMILIES \}/);
   assert.match(layout, /fontStylesheets\.map\(\(href\) => \(\s*<link key=\{href\} rel="stylesheet" href=\{href\} precedence="default" \/>/);
@@ -135,7 +135,7 @@ test('REFUSE (find 3): an uncurated mono head requests no sheet and does not thr
 });
 
 test('the layout feeds the mono by the builder\'s own rule', () => {
-  const layout = read('../../app/layout.tsx');
+  const layout = read('../../app/sr/[site]/[v]/layout.tsx');
   assert.match(layout, /mono: resolveMonoFamily\(siteData as unknown as Record<string, unknown>\),/);
   assert.match(layout, /import \{ resolveMonoFamily \} from '@hillbombcreations\/site-renderer\/theme';/);
 });

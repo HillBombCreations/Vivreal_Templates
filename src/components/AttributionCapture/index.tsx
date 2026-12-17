@@ -21,12 +21,12 @@ import { readStoredConsentChoice, COOKIE_CONSENT_ACCEPTED, COOKIE_CONSENT_REJECT
  * 2026-09-22.
  *
  * The gate is now `vivrealOwnSite`, resolved on the server from
- * `process.env.SITE_ID` because a client component cannot read it. Rendering
+ * `currentSiteId()` because a client component cannot read it. Rendering
  * `null` was always true and still is; it was never the part that mattered.
  */
 export default function AttributionCapture({
   /**
-   * `isVivrealOwnSite(process.env.SITE_ID)` from the root layout. Required, so
+   * `isVivrealOwnSite(currentSiteId())` from the root layout. Required, so
    * a mount that forgets it does not compile.
    */
   vivrealOwnSite,

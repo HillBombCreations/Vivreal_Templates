@@ -18,15 +18,18 @@
  * of retrying on a fresh connection.
  */
 import { NextResponse } from 'next/server';
+import { currentSiteAndKey } from '@/lib/site/currentSite';
 import { DEFAULT_BACKOFF_MS, fetchWithReconnect } from '@/lib/api/fetchWithReconnect';
 import { DEMO_ROBOTS_HEADER, DEMO_ROBOTS_VALUE, edgeRouteIsDemo } from '@/lib/seo/demoRobotsHeader';
 
-export const runtime = 'edge';
+// Release E (hosting design 6.3): Node, so this route reads the one site resolver's keys (an edge route cannot).
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(): Promise<NextResponse> {
-  const apiKey = process.env.API_KEY;
-  const siteId = process.env.SITE_ID;
+  // T1: the site and key of this request (the one site context).
+  const current = await currentSiteAndKey();
+  const { siteId, apiKey } = current;
   const clientApiUrl =
     process.env.NEXT_PUBLIC_CLIENT_API ?? 'https://client.vivreal.io';
 
@@ -51,7 +54,7 @@ export async function GET(): Promise<NextResponse> {
       { label: 'mcpJsonProxy', backoffMs: DEFAULT_BACKOFF_MS },
     );
 
-    const [body, isDemo] = await Promise.all([upstream.text(), edgeRouteIsDemo()]);
+    const [body, isDemo] = await Promise.all([upstream.text(), edgeRouteIsDemo(current)]);
     return new NextResponse(body, {
       status: upstream.status,
       headers: {

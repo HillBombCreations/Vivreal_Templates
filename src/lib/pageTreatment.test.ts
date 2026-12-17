@@ -124,6 +124,21 @@ function firstTagStyle(markup: string): string | null {
   return /\sstyle="([^"]*)"/.exec(tag[0])?.[1] ?? null;
 }
 
+/**
+ * Engine 1.107.0: composePage's wrapper on a page painted its main or second colour also sets the label-on-fill
+ * tokens, which the shell leaves to that wrapper (`ENGINE_FILL_LABEL_TOKENS` in pageTreatment.ts says why). Parity
+ * compares everything else; the rows below pin that the engine sets them, that only they are left out, and that the
+ * band reads none of them.
+ */
+const FILL_LABEL_TOKENS = ['--text-fill-readable', '--vr-surface-text-fill', '--surface-fill-readable'];
+function withoutFillLabels(style: string | null): string | null {
+  if (style === null) return null;
+  return style
+    .split(';')
+    .filter((decl) => !FILL_LABEL_TOKENS.includes(decl.slice(0, decl.indexOf(':'))))
+    .join(';');
+}
+
 /** The style attribute `pageTreatmentStyle` produces, rendered by React exactly as the shell renders it. */
 function treatmentAttr(page: RendererPage): string | null {
   const style = pageTreatmentStyle(page, SITE, resolvePagePalette);
@@ -155,7 +170,7 @@ test('[N1 PARITY] the shell style is exactly the wrapper style composePage rende
   let unstyled = 0;
   for (const [name, extra] of MATRIX) {
     const page = bandPage(extra);
-    const rendered = firstTagStyle(studio(page));
+    const rendered = withoutFillLabels(firstTagStyle(studio(page)));
     assert.equal(treatmentAttr(page), rendered, `${name}: the shell's treatment differs from composePage's wrapper`);
     if (rendered === null) unstyled += 1;
     else styled += 1;
@@ -219,7 +234,33 @@ test('[N1 ALLOW] a chosen page background puts the band on that background, as t
   const style = treatmentAttr(page);
   assert.ok(style?.includes('background-color:var(--primary)'), `the band is not on the chosen background: ${style}`);
   assert.ok(style?.includes('--text-primary:var(--text-inverse, #ffffff)'), 'the band title does not read the inverse ink on an accent page');
-  assert.equal(firstTagStyle(shell(page)), firstTagStyle(studio(page)));
+  assert.equal(firstTagStyle(shell(page)), withoutFillLabels(firstTagStyle(studio(page))));
+});
+
+test('[N1 REFUSE, engine 1.107.0] only the three label-on-fill tokens are left to composePage, and only where it sets them', () => {
+  assert.ok(mod, 'src/lib/pageTreatment.ts did not load');
+  assert.deepEqual([...mod.ENGINE_FILL_LABEL_TOKENS].sort(), [...FILL_LABEL_TOKENS].sort(), 'the module and this test name the same three');
+  let setBy = 0;
+  for (const [name, extra] of MATRIX) {
+    const page = bandPage(extra);
+    const rendered = firstTagStyle(studio(page));
+    const left = (rendered ?? '').split(';').map((decl) => decl.slice(0, decl.indexOf(':'))).filter((prop) => FILL_LABEL_TOKENS.includes(prop));
+    if (left.length) setBy += 1;
+    // The body inside the shell is composePage's own wrapper: it still carries every token the Studio's does.
+    const body = firstTagStyle(html(liveBody(page)));
+    for (const prop of left) assert.ok(body?.includes(`${prop}:`), `${name}: the live body lost ${prop}`);
+  }
+  // Control, so the parity's strip is not vacuous: the engine sets them on the painted pages of the matrix.
+  assert.ok(setBy >= 2, `expected the primary and secondary backgrounds to set the label tokens, got ${setBy} rows`);
+});
+
+test('[N1 REFUSE, engine 1.107.0] the title band draws nothing that reads a label-on-fill token', () => {
+  for (const [name, extra] of MATRIX) {
+    const band = renderToStaticMarkup(TitleBand({ page: bandPage(extra) }));
+    assert.ok(band.includes('Our story</h1>'), `${name}: control, the band renders`);
+    for (const token of FILL_LABEL_TOKENS) assert.ok(!band.includes(token), `${name}: the band reads ${token}`);
+    assert.ok(!/bg-\[(color:)?var\(--text-primary/.test(band), `${name}: the band paints a text colour fill`);
+  }
 });
 
 test('[N1 ALLOW] a treatment that keeps the page surface rebases the band\'s colours and paints nothing new', () => {

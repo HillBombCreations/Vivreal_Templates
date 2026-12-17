@@ -17,11 +17,11 @@ import { integrationObjectsPath } from './readPaths.ts';
  *
  * What this file exists to stop is the shape that WAS in the tree until B1.1:
  * `src/lib/api/social/index.tsx` read `/tenant/integrationObjects` through
- * `clientFetchSafe`, which takes no tags. `/api/revalidate`'s `tagsForEvent`
- * only ever emits `site:<id>` and `integration:<type>`, so NO webhook could
- * ever have cleared that entry. On a dynamic site that is invisible; the
- * moment Part A flips a site to `SITE_RENDER_MODE=isr` it freezes the band at
- * the build artifact and a stale band is indistinguishable from a stale page.
+ * `clientFetchSafe`, which takes no tags. The (release E: removed)
+ * `/api/revalidate`'s `tagsForEvent` only ever emitted `site:<id>` and
+ * `integration:<type>`, so NO webhook could ever have cleared that entry. On a
+ * dynamic site that is invisible; on an ISR page (every `/sr/` page since
+ * release E) it freezes the band at the build artifact and a stale band is indistinguishable from a stale page.
  *
  * Deleting the reader removed the problem. This keeps it removed.
  *
@@ -127,7 +127,7 @@ test('[B1.6-G] no integration-object read goes through an untagged fetch', () =>
   );
   assert.match(
     sources.get('collections/index.ts')!,
-    /clientFetchCached<[\s\S]*?integrationTags\(SITE_ID, storedType\)/,
+    /clientFetchCached<[\s\S]*?integrationTags\(siteId, storedType\)/,
     'getIntegrationItems() must still be the cached+tagged read this gate assumes exists',
   );
 

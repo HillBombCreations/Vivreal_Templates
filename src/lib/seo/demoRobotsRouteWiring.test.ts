@@ -11,8 +11,9 @@ import { readFileSync } from 'node:fs';
 const routeSource = (relative: string) => readFileSync(new URL(relative, import.meta.url), 'utf8');
 
 for (const [route, marker] of [
-  ['../../app/llms.txt/route.ts', 'edgeRouteIsDemo()'],
-  ['../../app/.well-known/mcp.json/route.ts', 'edgeRouteIsDemo()'],
+  // Release E: each asks about its own request's site (the site context), never a process value.
+  ['../../app/llms.txt/route.ts', 'edgeRouteIsDemo(await currentSiteAndKey())'],
+  ['../../app/.well-known/mcp.json/route.ts', 'edgeRouteIsDemo(current)'],
   // The RETURNED response is the stamped one (T1 to T4 review): a call whose
   // result is dropped would leave this pin green and the feed unstamped.
   ['../../app/feeds/schedule.ics/route.ts', 'return withDemoRobotsHeader(feed, isDemo)'],

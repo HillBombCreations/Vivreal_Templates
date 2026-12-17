@@ -44,7 +44,7 @@ export function resetLeadEventForTests(): void {
 export interface LeadConversionParams {
   /**
    * Is this deployment one of Vivreal's own sites?
-   * `isVivrealOwnSite(process.env.SITE_ID)`, resolved in the server layout.
+   * `isVivrealOwnSite(currentSiteId())`, resolved in the server layout.
    *
    * REQUIRED, and it was the hole here. This function reads the Vivreal consent
    * state, and that state used to be gated on the vivreal.io apex, which

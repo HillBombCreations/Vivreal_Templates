@@ -1,6 +1,8 @@
 import "server-only";
 import { getCollectionItems } from "@/lib/api/collections";
 import { collectBindingTargets } from "@/lib/api/composition/bindings";
+import { collectionFloor } from "@/lib/api/floor/storefrontCollections";
+import { storefrontCollectionsOf } from "@/lib/api/floor/storefrontRead";
 import type { PageConfig, SiteData } from "@/types/SiteData";
 
 /**
@@ -21,8 +23,9 @@ export async function resolveServiceNames(siteData: SiteData, ids: readonly stri
   for (const page of siteData.pageConfigs ?? []) {
     for (const id of collectBindingTargets(page as PageConfig).collectionIds) collectionIds.add(id);
   }
+  const storefront = storefrontCollectionsOf(siteData.pageConfigs);
   for (const collectionId of collectionIds) {
-    const { items } = await getCollectionItems(collectionId, { limit: 100 });
+    const { items } = await getCollectionItems(collectionId, { limit: 100 }, collectionFloor(storefront, collectionId));
     for (const item of items) {
       if (wanted.has(item.id) && item.title) names.set(item.id, item.title);
     }

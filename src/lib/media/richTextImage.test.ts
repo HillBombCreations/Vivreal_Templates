@@ -142,7 +142,7 @@ test('SOURCE PIN: the route is keyed by this site, reads nothing from the reques
 });
 
 test('SOURCE PIN: the post detail arm resolves its own body pictures to the stable address in both renders', () => {
-  const page = source('../../app/[slug]/[itemId]/page.tsx');
+  const page = source('../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx');
   const start = page.indexOf('if (servesCollectionDetail(pageConfig)) {');
   assert.ok(start > 0, 'sanity: the collection arm was found');
   const end = page.indexOf('// Menu item detail', start);

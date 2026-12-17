@@ -1,4 +1,5 @@
-import { test } from "node:test";
+import { test, mock } from "node:test";
+import { giveNoSite, giveSite } from "../../../testSupport/giveSite.ts";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 
@@ -24,8 +25,7 @@ const PRODUCTS = [{ price: "price_1", quantity: 2 }];
 
 // The edge map reads the Client API base at module load, so the env is set before any import below.
 process.env.NEXT_PUBLIC_CLIENT_API = CLIENT_API;
-process.env.API_KEY = "test-site-key";
-process.env.SITE_ID = SITE_ID;
+giveSite(mock, { siteId: SITE_ID, credentials: { apiKey: "test-site-key" } });
 delete process.env.NEXT_PUBLIC_SITE_URL;
 
 type SiteFields = { domainName?: string; live_url?: string; canonicalUrl?: string };
@@ -51,7 +51,7 @@ async function checkout(
   const forwarded: Array<Record<string, unknown>> = [];
   let siteReads = 0;
   const realFetch = globalThis.fetch;
-  if (!siteId) delete process.env.SITE_ID;
+  if (!siteId) giveNoSite(mock);
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input);
     if (url.startsWith(`${CLIENT_API}/tenant/siteDetails`)) {
@@ -71,11 +71,11 @@ async function checkout(
     throw new Error(`unexpected fetch: ${url}`);
   };
   try {
-    const reply = await POST({ json: async () => body });
+    const reply = await POST({ headers: new Headers(), json: async () => body });
     return { reply, forwarded, siteReads };
   } finally {
     globalThis.fetch = realFetch;
-    process.env.SITE_ID = SITE_ID;
+    if (!siteId) giveSite(mock, { siteId: SITE_ID, credentials: { apiKey: "test-site-key" } });
   }
 }
 

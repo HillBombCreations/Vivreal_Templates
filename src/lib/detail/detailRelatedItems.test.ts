@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as detailItems from "./detailItems.ts";
 
-const ROUTE = readFileSync(new URL("../../app/[slug]/[itemId]/page.tsx", import.meta.url), "utf8");
+const ROUTE = readFileSync(new URL("../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx", import.meta.url), "utf8");
 const ENGINE = readFileSync(
   new URL("../../../node_modules/@hillbombcreations/site-renderer/dist/DetailPage/DetailRelated.js", import.meta.url),
   "utf8",

@@ -13,7 +13,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { execFile, execSync, spawn, spawnSync } from "node:child_process";
 
-import { createAwsCliClient } from "./fleet-build.mjs";
+import { S3Client } from "@aws-sdk/client-s3";
+import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 
 /** Copied, not imported: importing the guard here would load it. */
 const FAKE_KEY = "AKIATESTGUARDNOTREAL";
@@ -46,14 +47,15 @@ test("REFUSE: a test process carries only fake AWS credentials, and a child proc
   assert.equal(child.stdout, FAKE_KEY);
 });
 
-test("REFUSE: the real fleet-build AWS client cannot start the CLI from a test", async () => {
+test("REFUSE: the server's AWS SDK clients resolve only the fake key in a test process", async () => {
   assertGuarded();
-  const client = createAwsCliClient({ region: "us-east-1" });
-  await assert.rejects(client.listApps(), REFUSED);
-  await assert.rejects(
-    client.startJob({ appId: "dtestnotreal", branch: "stable", jobType: "RELEASE", commitId: "a".repeat(40), jobReason: "test", commitMessage: "test" }),
-    REFUSED,
-  );
+  for (const client of [new SecretsManagerClient({ region: "us-east-1" }), new S3Client({ region: "us-east-1" })]) {
+    const credentials = await client.config.credentials();
+    // A boolean, never `assert.equal`, for the same reason as assertGuarded.
+    assert.ok(credentials.accessKeyId === FAKE_KEY, `${client.constructor.name} resolves the fake key from the environment`);
+    assert.equal(credentials.sessionToken, undefined, "and no session token");
+    client.destroy();
+  }
 });
 
 test("REFUSE: every child_process door to the AWS CLI throws before a process starts; ALLOW: other programs run", async () => {

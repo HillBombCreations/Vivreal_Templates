@@ -86,3 +86,39 @@ test('the merged map is a fresh object and never aliases an input', () => {
   assert.notEqual(merged, shell);
   assert.deepEqual(shell, { a: URL_A });
 });
+
+// Release E TPL-F376-PREFER (design-F-R1-6 section 6). Client (CL-F376-BOTH)
+// ships `richTextImageStableUrls` beside the signed map on every read. The one
+// reader every content read goes through prefers the stable link, which never
+// expires, so a cached page never holds an expired inline picture.
+const STABLE_A = 'https://client.vivreal.io/media?bucket=b&key=groupObjects%2Fa%2Fslot-2.jpg';
+
+test('F376 ALLOW: a read with both maps draws the stable link', () => {
+  const map = readRichTextImageUrls({
+    richTextImageUrls: { 'k/1.jpg': URL_A, 'k/2.jpg': URL_B },
+    richTextImageStableUrls: { 'k/1.jpg': STABLE_A },
+  });
+  assert.equal(map['k/1.jpg'], STABLE_A);
+  // A key the stable map lacks keeps its signed link.
+  assert.equal(map['k/2.jpg'], URL_B);
+});
+
+test('F376 ALLOW: a key only the stable map holds is still drawn', () => {
+  assert.deepEqual(readRichTextImageUrls({ richTextImageStableUrls: { 'k/1.jpg': STABLE_A } }), { 'k/1.jpg': STABLE_A });
+});
+
+test('F376 REFUSE: a read with only the signed map (Client rolled back) draws the signed link', () => {
+  assert.deepEqual(readRichTextImageUrls({ richTextImageUrls: { 'k/1.jpg': URL_A } }), { 'k/1.jpg': URL_A });
+});
+
+test('F376 REFUSE: a malformed stable map or value never replaces the signed link', () => {
+  for (const stable of [null, [STABLE_A], 'x', { 'k/1.jpg': '' }, { 'k/1.jpg': 7 }, { 'k/1.jpg': { url: STABLE_A } }]) {
+    const map = readRichTextImageUrls({ richTextImageUrls: { 'k/1.jpg': URL_A }, richTextImageStableUrls: stable });
+    assert.deepEqual(map, { 'k/1.jpg': URL_A }, JSON.stringify(stable));
+  }
+});
+
+test('F376 REFUSE: a key in neither map stays address-less', () => {
+  const map = readRichTextImageUrls({ richTextImageUrls: { 'k/1.jpg': URL_A }, richTextImageStableUrls: { 'k/1.jpg': STABLE_A } });
+  assert.equal(Object.hasOwn(map, 'k/9.jpg'), false);
+});

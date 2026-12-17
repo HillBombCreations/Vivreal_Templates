@@ -123,10 +123,20 @@ export interface CookieStoreLike {
  * Inverting these two lines silently re-introduces the exact blocker Phase 1
  * removes, and nothing else in the app would fail. `previewToken.test.ts`
  * pins it against Next's real prerender store.
+ *
+ * Release E (hosting design 6.6, boundary 7): one server renders every site,
+ * and Next's draft-mode cookie is one value per build, so draft mode alone
+ * says nothing about WHICH site the preview was opened for. The token does:
+ * its payload names the group it was minted for. A token is relayed only on
+ * a render of a site of that same group (`readSiteGroupID`, read after the
+ * cookie, so the public path still reads nothing); any other site renders
+ * the public, metered page. VR_Client_API refuses a mismatched token as well
+ * (`verifyPreviewBypass(token, groupID)`); this is the server's own half.
  */
 export async function resolvePreviewToken(
   readDraftMode: () => Promise<DraftModeLike>,
   readCookies: () => Promise<CookieStoreLike>,
+  readSiteGroupID: () => Promise<string | null>,
 ): Promise<string | null> {
   const { isEnabled } = await readDraftMode();
   if (!isEnabled) return null;
@@ -134,7 +144,25 @@ export async function resolvePreviewToken(
   const value = (await readCookies()).get(PREVIEW_TOKEN_COOKIE)?.value;
   // A draft-mode session whose token cookie has expired is not an error: the
   // render stays uncached and correct, the call is simply metered again.
-  return isWellFormedPreviewToken(value) ? value : null;
+  if (!isWellFormedPreviewToken(value)) return null;
+  const siteGroupID = await readSiteGroupID();
+  return siteGroupID && previewTokenGroupID(value) === siteGroupID ? value : null;
+}
+
+/**
+ * The group a preview token was minted for: the part of
+ * `base64url(groupID:expires_ms)` before the last ':', when it is a 24-hex
+ * id; null for anything else. Not a verifier (this app holds no secret); it
+ * only says which site's render may carry the token.
+ */
+export function previewTokenGroupID(token: string): string | null {
+  const dot = token.lastIndexOf('.');
+  if (dot <= 0) return null;
+  const payload = Buffer.from(token.slice(0, dot), 'base64url').toString('utf8');
+  const colon = payload.lastIndexOf(':');
+  if (colon <= 0) return null;
+  const groupID = payload.slice(0, colon);
+  return /^[0-9a-f]{24}$/.test(groupID) ? groupID : null;
 }
 
 /**

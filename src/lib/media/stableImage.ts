@@ -96,6 +96,34 @@ function oversizeRedirect(signedUrl: string): Response {
   });
 }
 
+/** F165 G1-07 (release E): at most this many redirects are followed, each to a media host. */
+const MAX_MEDIA_HOPS = 2;
+
+/**
+ * F165 G1-07 (release E, R-F165): fetch with `redirect: 'manual'` and follow a
+ * redirect only to a Vivreal media host, at most `MAX_MEDIA_HOPS` times. The
+ * stable `client.vivreal.io/media` link answers 302 to its signed
+ * `media.vivreal.io` address, so that hop still works; a redirect anywhere else
+ * (another host, plain http, another port) answers `null` and is never fetched.
+ */
+async function fetchMediaHops(url: string, fetchImpl: typeof fetch): Promise<Response | null> {
+  let next = url;
+  for (let hop = 0; hop <= MAX_MEDIA_HOPS; hop++) {
+    const answer = await fetchImpl(next, { cache: 'no-store', redirect: 'manual' });
+    if (answer.status < 300 || answer.status > 399) return answer;
+    const location = answer.headers.get('location');
+    let target: string | undefined;
+    try {
+      target = location ? new URL(location, next).href : undefined;
+    } catch {
+      return null; // an unreadable Location names no media host
+    }
+    if (!isMediaUrl(target)) return null;
+    next = target;
+  }
+  return null;
+}
+
 /**
  * Fetch a picture and answer with it, or `null` when there is nothing to
  * give (the callers decide what "nothing" means: a 404 here, the generated
@@ -125,8 +153,8 @@ export async function proxyImage(
   const tooLarge = () => (oversize === 'redirect' ? oversizeRedirect(signedUrl as string) : null);
   if (!signedUrl || (mediaOnly && !isMediaUrl(signedUrl))) return null;
   try {
-    const upstream = await fetchImpl(signedUrl, { cache: 'no-store', redirect: 'follow' });
-    if (!upstream.ok) return null;
+    const upstream = await fetchMediaHops(signedUrl, fetchImpl);
+    if (!upstream?.ok) return null;
     const declared = upstream.headers.get('content-type');
     if (mediaOnly && !declared?.startsWith('image/')) return null;
     const contentType = declared || 'image/jpeg';

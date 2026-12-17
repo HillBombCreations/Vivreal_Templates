@@ -31,7 +31,7 @@ const Providers = ({
     children: ReactNode;
     siteData: SiteData;
     /**
-     * `isVivrealOwnSite(process.env.SITE_ID)` from the root layout. Forwarded
+     * `isVivrealOwnSite(currentSiteId())` from the root layout. Forwarded
      * to `trackLeadConversion` below, which is the only thing in here that
      * reads Vivreal's consent state.
      */
@@ -166,6 +166,11 @@ const Providers = ({
             <AppToaster />
             <Sonner />
             {children}
+            {/* Release E, ORDER-PAUSE (engine review 1 N3): the cart sits inside
+                the engine provider, so it reads the provider's
+                `commerce.ordersPause`, which ends at the back on moment. Same
+                place in the page as before (after the content). */}
+            {hasProducts ? <CartDialogWrapper /> : null}
         </TooltipProvider>
         </QueryClientProvider>
         </NextProvider>
@@ -176,7 +181,6 @@ const Providers = ({
         {hasProducts ? (
             <CartProvider>
                 {content}
-                <CartDialogWrapper />
             </CartProvider>
         ) : content}
     </SiteDataProvider>

@@ -12,8 +12,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as cart from './cartSettings.ts';
 import { CHECKOUT_SHOP_RULE, checkoutRefusal } from '../checkoutRequest.ts';
+import { cartWindowChoices } from './cartWindow.ts';
+import { choicesInput, renderCartChoices } from '../../testSupport/cartWindowRender.ts';
 
-const choicesSrc = fs.readFileSync(new URL('../../components/Navigation/CartChoices.tsx', import.meta.url), 'utf8');
+// TPL-F418: the choices are the engine's (moved whole from Templates' CartChoices); the mapper decides their props.
+const cartWindow = fs.readFileSync(new URL('./cartWindow.ts', import.meta.url), 'utf8');
 const dialog = fs.readFileSync(new URL('../../components/Navigation/CartDialog.tsx', import.meta.url), 'utf8');
 
 type Fn = (...args: unknown[]) => unknown;
@@ -59,7 +62,7 @@ test('REFUSE: no deliveryOn when the switch is off, or the way is not Delivery',
   );
 });
 
-test('ALLOW (render): the days show only on an in-area quote; REFUSE: before the ZIP is checked, out of the area, switch off', () => {
+test('ALLOW (render): the days show only on an in-area quote; REFUSE: before the ZIP is checked, out of the area, switch off', async () => {
   const section = helper('deliveryDaySection');
   const on = cart.readCartSettings({ deliveryDay: { on: true } });
   const off = cart.readCartSettings({});
@@ -69,14 +72,17 @@ test('ALLOW (render): the days show only on an in-area quote; REFUSE: before the
   assert.deepEqual(section(on, out), { show: 'none' });
   assert.deepEqual(section(on, quote({ deliveryDates: [] })), { show: 'note' }, 'in area with no day free: the shop arranges it');
   assert.deepEqual(section(off, quote()), { show: 'note' }, 'switch off: today\'s note even when days arrive');
-  // The section draws what the helper decides, inside the Delivery block only.
-  const delivery = choicesSrc.indexOf('{kind === "delivery" ? (');
-  const days = choicesSrc.indexOf('{daySection.show === "days" ? (');
-  const pickupNote = choicesSrc.indexOf('{noPickupTimes ? (');
-  assert.ok(delivery > 0 && days > delivery && days < pickupNote, 'the day list sits inside the Delivery section');
-  assert.match(choicesSrc, /\{daySection\.show === "note" \? <div className="mt-1\.5 text-xs text-black\/60">\{DELIVERY_DAY_NOTE\}<\/div> : null\}/, 'today\'s note, unchanged, when off');
-  assert.match(choicesSrc, /const daySection = deliveryDaySection\(settings, delivery\);/);
-  assert.match(choicesSrc, /\{CHOOSE_DELIVERY_DAY\}/);
+  // The engine's choices draw what the helper decides, inside the Delivery block only.
+  assert.match(cartWindow, /const daySection = deliveryDaySection\(input\.settings, input\.delivery\);/);
+  const draw = (settings: cart.CartSettings, delivery: cart.DeliveryQuote | null, kind: cart.FulfilmentKind = 'delivery') =>
+    renderCartChoices(cartWindowChoices(choicesInput({ settings, choices: ['pickup', 'delivery'], kind, zip: '85004', delivery })));
+  const shown = await draw(on, quote());
+  assert.ok(shown.includes(cart.CHOOSE_DELIVERY_DAY), 'the days, under their name');
+  assert.ok(shown.includes(String(helper('cartDayLabel')(DAYS[0]))), 'each day in the product\'s words');
+  assert.ok(!(await draw(on, quote(), 'pickup')).includes(cart.CHOOSE_DELIVERY_DAY), 'only inside Delivery');
+  assert.ok(!(await draw(on, null)).includes(cart.CHOOSE_DELIVERY_DAY), 'nothing before the ZIP is checked');
+  const noted = await draw(off, quote());
+  assert.ok(noted.includes(cart.DELIVERY_DAY_NOTE) && !noted.includes(cart.CHOOSE_DELIVERY_DAY), 'today\'s note, unchanged, when off');
   assert.equal(cart.CHOOSE_DELIVERY_DAY, 'Choose your delivery day');
   assert.equal(helper('cartDayLabel')('2026-11-07'), 'Sat Nov 7');
 });

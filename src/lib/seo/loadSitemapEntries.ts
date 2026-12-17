@@ -7,6 +7,7 @@ import { DOMAINS_PAGE_UPDATED, withDomainsSitemapEntry } from '@/lib/domains/pub
 import { SITEMAP_REFUSED, sitemapRefusedLine } from './sitemapSignals';
 import { getHiddenPaths } from './getSeedOnlyPaths';
 import { withoutSeedOnlyEntries } from './seedOnlyPaths';
+import { currentSiteId } from '@/lib/site/currentSite';
 
 /**
  * Every address the page list names, for `/sitemap.xml` and its parts.
@@ -17,7 +18,8 @@ import { withoutSeedOnlyEntries } from './seedOnlyPaths';
  * list it already has. An empty list is never served in its place.
  */
 export async function loadSitemapEntries(): Promise<MetadataRoute.Sitemap> {
-  const siteId = process.env.SITE_ID || '';
+  // T1: the site of this request (the one site context).
+  const siteId = await currentSiteId();
   try {
     // W25 review C2: a seed-only page answers 404, so the list never names it.
     // getHiddenPaths (the seed-only and the empty pages, F815) reads getSiteData() itself (this route has no siteData).

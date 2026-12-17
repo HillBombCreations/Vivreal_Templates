@@ -598,7 +598,7 @@ test('SOURCE PIN: both guards refuse through the SAME helper, so they cannot dri
   // under a "cannot drift" comment and drifted anyway. Routing both through one
   // function makes agreement structural; this pin is what stops a future edit
   // from inlining one of them again and taking the Sentry capture with it.
-  for (const relative of ['../../renderComposedPage.tsx', '../../../app/[slug]/page.tsx']) {
+  for (const relative of ['../../renderComposedPage.tsx', '../../../app/sr/[site]/[v]/[slug]/page.tsx']) {
     const code = source(relative);
     assert.ok(
       code.includes('refuseUnknownEmptiness(') &&
@@ -636,7 +636,7 @@ test('SOURCE PIN: the [slug] mirror of the guard refuses first as well', () => {
   // renderComposedPage), which is exactly why a test has to hold it correct:
   // nothing else exercises it, and the transitional title band already drifted
   // once under the same conditions.
-  const whole = source('../../../app/[slug]/page.tsx');
+  const whole = source('../../../app/sr/[site]/[v]/[slug]/page.tsx');
   const bodyAt = whole.indexOf('async function ComposedFormatBody');
   assert.ok(bodyAt > 0, 'sanity: this test read nothing');
   const body = whole.slice(bodyAt);
@@ -749,8 +749,8 @@ test('SOURCE PIN (RW4-6): every composed body renders the notice on a failed rea
   // sliced to its own function so a mention elsewhere in the file cannot pass.
   const sites: [string, string][] = [
     ['../../renderComposedPage.tsx', 'async function ComposedPageBody('],
-    ['../../../app/[slug]/page.tsx', 'async function ComposedFormatBody('],
-    ['../../../app/page.tsx', 'async function Resolved('],
+    ['../../../app/sr/[site]/[v]/[slug]/page.tsx', 'async function ComposedFormatBody('],
+    ['../../../app/sr/[site]/[v]/page.tsx', 'async function Resolved('],
   ];
   for (const [file, fn] of sites) {
     const whole = source(file);

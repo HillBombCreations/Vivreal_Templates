@@ -14,7 +14,8 @@
  * that has ended, a paused site) is a sentence written for the person typing,
  * and passes through as before.
  */
-const NOT_FOR_VISITORS = new Set(['VALIDATION', 'INTERNAL']);
+// TPL-F416-3 (release E, R-F416): the key ceiling's 429 says 'Rate limit exceeded', which is not a visitor's sentence.
+const NOT_FOR_VISITORS = new Set(['VALIDATION', 'INTERNAL', 'RATE_LIMITED']);
 
 export function upstreamErrorForVisitor(body: unknown, fallback: string): string {
   if (!body || typeof body !== 'object') return fallback;

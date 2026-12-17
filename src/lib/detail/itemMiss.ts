@@ -72,8 +72,8 @@ export interface DetailItemRead {
   /** See `../api/degradedRead.ts`. An empty list is the same value either way. */
   readonly degraded: boolean;
   /**
-   * The read was answered from the build-time snapshot (the live read failed).
-   * Build-time data cannot prove an item created after the build is absent, so
+   * The read was answered from the floor copy (the live read failed). An
+   * earlier read cannot prove an item created since is absent, so
    * a miss on it is "not knowable", never "not there". Required, so a call
    * site that forgets it does not compile rather than failing open to a 404.
    */

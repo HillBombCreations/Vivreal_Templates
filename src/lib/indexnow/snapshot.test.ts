@@ -4,7 +4,7 @@ import { createHmac } from 'node:crypto';
 import type { SiteData } from '@/types/SiteData';
 import { buildSiteMapForSite } from '../seo/siteMapPolicy.ts';
 import { DegradedUpstreamError } from '../api/siteData/degraded.ts';
-import { markFloorValue } from '../api/snapshot/floorValue.ts';
+import { markFloorValue } from '../api/floor/floorValue.ts';
 import { SNAPSHOT_MAX_SKEW_MS, snapshotAnswer, verifySnapshotRequest } from './snapshot.ts';
 
 // Discovery batch 2.4 (design section 6, row "Snapshot route"). Every ALLOW has

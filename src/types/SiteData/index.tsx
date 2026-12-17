@@ -6,6 +6,7 @@ import type {
   NavSwitcherConfig,
   FooterColumn,
   FooterLegal,
+  FooterFact,
   FooterBrand,
   NavbarBrand,
   CartIcon,
@@ -538,6 +539,8 @@ export interface SiteData {
     footer?: {
         columns?: FooterColumn[] | null;
         legal?: FooterLegal | null;
+        /** Release E F917: the practice facts the engine's columns footer draws (`facts`). */
+        facts?: FooterFact[] | null;
         hidePoweredBy?: boolean | null;
         /**
          * Group B — per-field inherit/override footer brand (logo + name + email
@@ -610,12 +613,26 @@ export interface SiteData {
      */
     paymentsProvider?: 'stripe' | 'square' | null;
     /**
+     * CART-TAX-FLAG (release E): true only when this shop's checkout adds sales
+     * tax (VR_Client_API's top-level `salesTax`, sent only as `true`). The cart
+     * passes it to the engine, which then says tax is added at checkout.
+     * getSiteData sets it from the top level alone, so a `siteDetails.values`
+     * copy never reaches it.
+     */
+    salesTax?: boolean;
+    /**
      * F2: the business wide "Show Only 3 left" switch from the group record.
      * `true` shows it on every site, `false` hides it, ABSENT means each
      * template's own default (release plan contract C5). Only a boolean is ever
      * mapped here; see `lib/api/siteData/showLowStock.ts`.
      */
     showLowStock?: boolean;
+    /**
+     * Release E, ORDER-PAUSE (SV-9, SV-10): the business is not taking orders. Present only while VR_Client_API
+     * finds the pause in effect, already cleaned by the engine's `readOrdersPause`
+     * (`lib/api/siteData/ordersPause.ts`). Absent: the shop is selling, exactly as before.
+     */
+    ordersPause?: { message: string; backOn?: string | null; until?: string | null };
     /**
      * Site-wide "get in touch" floating action button (parity #3). Stored flat on
      * the site doc (like `chrome` / `emailPopup`); the root layout mounts
@@ -771,6 +788,12 @@ export interface SiteData {
      * owner never switched requests on.
      */
     booking?: import('@/lib/api/siteData/booking').SiteBookingSubset;
+    /**
+     * Release E, TPL-F52: the site's new-client status (F917), from the TOP
+     * LEVEL of VR_Client_API's site details (`lib/api/siteData/availability.ts`).
+     * Absent on every site that never set one.
+     */
+    availability?: import('@hillbombcreations/site-renderer').SiteAvailability;
     /**
      * Owner ideas 2026-10-29 (3.9, D51): the cart's words and switches,
      * `siteDetails.values.cart`, written by VR_Secure_API's `cartSettingsRule`.

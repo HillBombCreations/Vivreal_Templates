@@ -39,7 +39,20 @@ export type RichTextImageUrlMap = Record<string, string>;
  */
 export function readRichTextImageUrls(raw: unknown): RichTextImageUrlMap {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-  const candidate = (raw as { richTextImageUrls?: unknown }).richTextImageUrls;
+  // Release E TPL-F376-PREFER (design-F-R1-6 section 6): Client also ships
+  // `richTextImageStableUrls`, each value the stable `client.vivreal.io/media`
+  // link, which never expires. The stable link wins for a key both maps hold;
+  // a read with only the signed map (Client rolled back) keeps the signed link.
+  // Every content read goes through this reader, so this is the one merge.
+  // Client drops the signed map at CL-F376-RETIRE; this keeps reading both.
+  const envelope = raw as { richTextImageUrls?: unknown; richTextImageStableUrls?: unknown };
+  return mergeRichTextImageUrls(
+    readStringMap(envelope.richTextImageUrls),
+    readStringMap(envelope.richTextImageStableUrls),
+  );
+}
+
+function readStringMap(candidate: unknown): RichTextImageUrlMap {
   if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return {};
   const out: RichTextImageUrlMap = {};
   for (const [key, value] of Object.entries(candidate as Record<string, unknown>)) {

@@ -11,7 +11,8 @@ import type {
   SiteData as RendererSiteData,
   ScheduleView,
 } from "@hillbombcreations/site-renderer";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
+import { usePublicPathname } from "@/hooks/usePublicPathname";
 import { useCallback } from "react";
 import { useSiteData } from "@/contexts/SiteDataContext";
 
@@ -75,7 +76,7 @@ export default function CoordinatedScheduleComposed({
 }: CoordinatedScheduleProps) {
   const siteData = useSiteData();
   const router = useRouter();
-  const pathname = usePathname();
+  const pathname = usePublicPathname();
 
   // S2/OD#3 — URL-sync callback. Called by ScheduleProvider's setView wrapper.
   // router.replace is used (not push) so tab switches don't pollute history —
@@ -85,7 +86,7 @@ export default function CoordinatedScheduleComposed({
     (v: "agenda" | "month" | "map") => {
       const url = new URL(window.location.href);
       url.searchParams.set("view", v);
-      // `usePathname()`, never `url.pathname`: the router adds the site's base
+      // `usePublicPathname()` (the visitor's path, T5), never `url.pathname`: the router adds the site's base
       // path itself, and the browser's path already carries it, so under
       // /help that was /help/help/... (F270, TP-8).
       router.replace(pathname + url.search, { scroll: false });

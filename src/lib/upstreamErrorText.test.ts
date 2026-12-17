@@ -27,3 +27,15 @@ test('REFUSE: a pre-contract Joi array, a blank, or a non-object body is the fal
   assert.equal(upstreamErrorForVisitor(null, FALLBACK), FALLBACK);
   assert.equal(upstreamErrorForVisitor('Internal Server Error', FALLBACK), FALLBACK);
 });
+
+test('TPL-F416-3 REFUSE: the key ceiling refusal (RATE_LIMITED) never reaches a visitor as "Rate limit exceeded"', () => {
+  const coupon = 'We could not check that code. Please try again.';
+  assert.equal(
+    upstreamErrorForVisitor({ success: false, data: null, error: 'Rate limit exceeded', errorCode: 'RATE_LIMITED' }, coupon),
+    coupon,
+  );
+});
+
+test('TPL-F416-3 ALLOW: an upstream error with no listed code still reaches the visitor as today', () => {
+  assert.equal(upstreamErrorForVisitor({ error: 'Too many requests, please wait.', errorCode: 'SOMETHING_ELSE' }, FALLBACK), 'Too many requests, please wait.');
+});

@@ -58,3 +58,55 @@ export async function readAllPages<T>(
   }
   return { items, totalCount, degraded, truncated: items.length < totalCount && items.length >= maxItems, reads };
 }
+
+/** One page of a content list read: the page plus the fields a whole list combines. */
+export interface ListPageRead<T> extends PageRead<T> {
+  /** Rows the read returned before any mapper dropped one. */
+  sourceCount: number;
+  /** The page came from the floor store, not a live read. */
+  fromFloor: boolean;
+  richTextImageUrls: Record<string, string>;
+}
+
+export interface AllListPagesRead<T> {
+  items: T[];
+  totalCount: number;
+  sourceCount: number;
+  degraded: boolean;
+  fromFloor: boolean;
+  richTextImageUrls: Record<string, string>;
+  truncated: boolean;
+}
+
+/**
+ * Every page of a content list, combined the way one read's fields combine
+ * (F286r item 2: the detail route's `getAllCollectionItems` and the page
+ * list's `readCollectionPageList` each held a copy of this): `sourceCount`
+ * sums, any floor page marks the list `fromFloor`, the rich-text maps merge
+ * (a later page wins a key, the same picture either way), and `degraded` and
+ * `truncated` are `readAllPages`'.
+ */
+export async function readAllListPages<T>(
+  readPage: (skip: number, limit: number) => Promise<ListPageRead<T>>,
+  opts: { pageSize?: number; maxItems?: number } = {},
+): Promise<AllListPagesRead<T>> {
+  const richTextImageUrls: Record<string, string> = {};
+  let sourceCount = 0;
+  let fromFloor = false;
+  const all = await readAllPages<T>(async (skip, limit) => {
+    const page = await readPage(skip, limit);
+    Object.assign(richTextImageUrls, page.richTextImageUrls);
+    sourceCount += page.sourceCount;
+    fromFloor ||= page.fromFloor;
+    return { items: page.items, totalCount: page.totalCount, degraded: page.degraded };
+  }, opts);
+  return {
+    items: all.items,
+    totalCount: all.totalCount,
+    sourceCount,
+    degraded: all.degraded,
+    fromFloor,
+    richTextImageUrls,
+    truncated: all.truncated,
+  };
+}

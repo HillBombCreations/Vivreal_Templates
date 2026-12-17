@@ -373,14 +373,24 @@ function bestMs(fn: (value: string) => unknown, value: string): number {
   return ms;
 }
 
-/** The ratio check: 4x the input may cost at most 8x the time, plus the jitter floor. */
+/**
+ * The ratio check: 4x the input may cost at most 8x the time, plus the jitter floor. Measured up to three times,
+ * passing on the first linear measurement: under the full suite's load a pause during one size read as growth
+ * (KNOWN-REDS-FIX, release E: 1.93 ms then 20.58 ms in the full run, linear when run alone). A quadratic scan's
+ * growth is in the work, not the timing, so it fails every attempt (the CONTROL test below).
+ */
 function scalesLinearly(fn: (value: string) => unknown, shape: (n: number) => string): { ok: boolean; detail: string } {
   const small = shape(3900);
   const large = shape(15600);
   assert.ok(large.length >= 180_000 && large.length >= 3.9 * small.length, `sizes ${small.length} / ${large.length}`);
-  const tSmall = bestMs(fn, small);
-  const tLarge = bestMs(fn, large);
-  return { ok: tLarge <= 8 * tSmall + 2, detail: `${small.slice(0, 24)}...: ${tSmall.toFixed(2)} ms at ${small.length}, ${tLarge.toFixed(2)} ms at ${large.length}` };
+  const details: string[] = [];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const tSmall = bestMs(fn, small);
+    const tLarge = bestMs(fn, large);
+    details.push(`${tSmall.toFixed(2)} ms at ${small.length}, ${tLarge.toFixed(2)} ms at ${large.length}`);
+    if (tLarge <= 8 * tSmall + 2) return { ok: true, detail: `${small.slice(0, 24)}...: ${details.join('; ')}` };
+  }
+  return { ok: false, detail: `${small.slice(0, 24)}...: ${details.join('; ')}` };
 }
 
 test('W25f-1: matching stays linear, 4x the input costs about 4x the time, not 16x', () => {

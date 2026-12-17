@@ -2,14 +2,13 @@
  * The request paths of the three VR_Client_API reads a site's floor holds,
  * built in ONE place.
  *
- * WHY THIS IS ITS OWN MODULE. The build-time site snapshot
- * (`./snapshot/`, vivreal-hq docs/bugs/site-first-read-fallback/plan.md) is
- * keyed by the exact path string `clientFetchCached` was called with, and a
- * runtime read finds its floor by a map lookup on that same string. A key the
- * build writes in a different parameter order from the one the runtime asks
- * for is a floor that is present and never used, and every test still passes.
- * So the runtime readers (`./collections`, `./siteData`) and the build's fill
- * pass (`./snapshot/fill.ts`) build their paths through these functions and
+ * WHY THIS IS ITS OWN MODULE. The floor (`./floor/`, vivreal-hq
+ * docs/bugs/site-first-read-fallback/plan.md) is keyed by the exact path
+ * string `clientFetchCached` was called with, and a read finds its floor copy
+ * by that same string. A key kept in a different parameter order from the one
+ * a later read asks for is a floor that is present and never used, and every
+ * test still passes. So the readers (`./collections`, `./siteData`,
+ * `./floor/pageList.ts`) build their paths through these functions and
  * nothing else.
  *
  * The parameter ORDER is part of the contract: `limit`, then `skip`, `sort`,

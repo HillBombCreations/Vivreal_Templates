@@ -61,22 +61,14 @@ test('lifecycleState=live ⇒ NOT a demo (indexable)', () => {
   assert.equal(isDemoSite({ lifecycleState: 'live' }), false);
 });
 
-test('SITE_LIFECYCLE env is a fallback when the doc has no flag', () => {
+test('REFUSE (release E): the SITE_LIFECYCLE env is never read; the doc flag alone decides', () => {
+  // One server answers every site (hosting design 6.3): a process-wide env
+  // would mark every site a demo, or none.
   process.env.SITE_LIFECYCLE = 'demo';
-  assert.equal(isDemoSite(undefined), true, 'env protects a demo before the doc flag is written');
-  assert.equal(isDemoSite({}), true);
-});
-
-test('the doc flag takes precedence over the env fallback', () => {
-  process.env.SITE_LIFECYCLE = 'demo';
-  assert.equal(isDemoSite({ lifecycleState: 'live' }), false, 'cutover (doc=live) wins over a stale env=demo');
-});
-
-test('a non-"demo" env value does not trigger the gate', () => {
-  process.env.SITE_LIFECYCLE = 'live';
-  assert.equal(isDemoSite(undefined), false);
-  process.env.SITE_LIFECYCLE = 'production';
-  assert.equal(isDemoSite(undefined), false);
+  assert.equal(isDemoSite(undefined), false, 'no doc flag stays indexable whatever the env says');
+  assert.equal(isDemoSite({}), false);
+  assert.equal(isDemoSite({ lifecycleState: 'live' }), false);
+  assert.equal(isDemoSite({ lifecycleState: 'demo' }), true, 'ALLOW: the doc flag still withholds a demo');
 });
 
 
@@ -91,7 +83,7 @@ test('a non-"demo" env value does not trigger the gate', () => {
 //
 //   - the robots demo gate        (was src/app/robots.tsx:30)
 //   - the sitemap demo gate       (was src/lib/api/siteData/index.tsx:355)
-//   - the layout noindex          (was src/app/layout.tsx:58)
+//   - the layout noindex          (was src/app/sr/[site]/[v]/layout.tsx:58)
 //
 // A gate with no behavioural test is a gate that will be refactored away by
 // someone who has never heard of it. Each gate now lives in a plain, JSX-free

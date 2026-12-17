@@ -13,6 +13,9 @@ import { resolveThemeTokens } from '@hillbombcreations/site-renderer/contrast';
 // what they give on THIS site's colours, not against any hex colour.
 import { brandTextTokens, chipTokenStyle, CUTOUT_CARD_FALLBACK } from '../../../node_modules/@hillbombcreations/site-renderer/dist/contrast/pairings/chips.js';
 import { parseColor } from '../../../node_modules/@hillbombcreations/site-renderer/dist/contrast/color.js';
+import { createHash } from 'node:crypto';
+// Engine 1.106.0 (CONTRAST-GUARD): the root properties the builder newly derives, from the engine's own helpers.
+import { CHIP_INK_PROPERTIES, contrastGuardTokens } from '../../testSupport/contrastGuardTokens.ts';
 
 /**
  * Owner find 3, gate G-T step 6: the parity run for the theme builder.
@@ -71,6 +74,22 @@ import { parseColor } from '../../../node_modules/@hillbombcreations/site-render
  * `brandFallbackBorder` for this site's colours; the fleet run pins the exact
  * 25 rows of `mockups/fleet-default-lines.txt` (Blackbird Hall's the readable
  * brand colour). A stored border is still emitted as stored (group (ii)).
+ *
+ * Engine 1.106.0 (CONTRAST-GUARD, release E; `design-contrast-guard.md` 6.1, the
+ * engine's sample diff approved with the publish GO, ENGINE-1060-ADMIN-MERGE)
+ * adds group (vi): the root properties the builder newly derives from four of
+ * the engine's helpers (`src/testSupport/contrastGuardTokens.ts` names them:
+ * the hover label, brand line, demo frame, brand on a dark band and the
+ * secondary's inks where each pair fails; the quiet and on-tint brand words;
+ * the focus indicator's two tones; each ground's ink, muted ink and link). A
+ * gain is group (vi) only when the old writers had no value for that property
+ * at all and the value is exactly what those helpers give for this site; the
+ * fleet run pins the count per property and a digest of every row. One
+ * value the old writers set may change, by the engine's SAMPLE-DIFF-FIX: a
+ * site storing neither `text-primary` nor `surface` draws its derived muted
+ * text at 62% of the default text instead of 55% (4.48 to 1 on white before),
+ * and only that exact pair of values counts. No fixture site stores neither,
+ * so the fleet run has no such row; any other change is still a violation.
  *
  * Fleet data: `__fixtures__/fleetThemeSettings.json`, built by
  * `scripts/theme-parity-fixture.mjs` from the Client API responses the gate
@@ -249,12 +268,12 @@ type SiteResult = {
   groupIV: Array<[string, string]>;
   /** Group (v): [property, value], the derived border of a site that stores none (BRAND-FALLBACK). */
   groupV: Array<[string, string]>;
+  /** Group (vi): [property, value], a root property engine 1.106.0 newly derives (CONTRAST-GUARD). */
+  groupVI: Array<[string, string]>;
   dropped: string[];
   violations: string[];
 };
 
-/** Renderer 1.102.1's derived chip and price inks (`contrast/pairings/chips`, not a public export). */
-const CHIP_INK_PROPERTIES = ['--inverse-readable', '--accent-on-white', '--brand-text-readable', '--brand-text-readable-alt'] as const;
 
 const NEW_KEYS = THEME_TOKEN_KEYS.filter((key) => !(LEGACY_THEME_TOKEN_KEYS as readonly string[]).includes(key));
 
@@ -266,7 +285,7 @@ const NEUTRAL_BORDER = (rendererTheme as Record<string, unknown>).NEUTRAL_BORDER
 
 /** `build` is injectable only so the controls below can prove a wrong builder is caught. */
 function checkSite(siteData: Site, hasReader: (property: string) => boolean, build: (siteData: Site) => Style = newServerRender): SiteResult {
-  const result: SiteResult = { groupI: [], groupII: [], groupIII: [], groupIV: [], groupV: [], dropped: [], violations: [] };
+  const result: SiteResult = { groupI: [], groupII: [], groupIII: [], groupIV: [], groupV: [], groupVI: [], dropped: [], violations: [] };
   const oldServer = legacyThemeVarStyle(siteData);
   const newServer = build(siteData);
   const oldStamps = legacyProvidersStamps(siteData);
@@ -297,6 +316,20 @@ function checkSite(siteData: Site, hasReader: (property: string) => boolean, bui
   const storesBorder = typeof siteData.border === 'string' && siteData.border.trim() !== '';
   const isGroupV = (property: string, after: string | undefined) =>
     property === '--border' && !storesBorder && after !== undefined && typeof brandFallbackBorder === 'function' && brandFallbackBorder(resolved) === after;
+  // Group (vi): a property the old writers never had, with exactly the value the engine's 1.106.0 helpers give.
+  const additions = contrastGuardTokens(siteData);
+  const storesNeither = !(typeof siteData['text-primary'] === 'string' && siteData['text-primary'].trim()) && !(typeof siteData.surface === 'string' && siteData.surface.trim());
+  const isMutedNoPair = (property: string, before: string | undefined, after: string | undefined) =>
+    property === '--text-secondary' &&
+    storesNeither &&
+    before === 'color-mix(in oklab, #1c1c1c 55%, #ffffff)' &&
+    after === 'color-mix(in oklab, #1c1c1c 62%, #ffffff)';
+  const isGroupVI = (property: string, before: string | undefined, after: string | undefined) =>
+    before === undefined &&
+    !oldLoopValue.has(property) &&
+    !(CHIP_INK_PROPERTIES as readonly string[]).includes(property) &&
+    after !== undefined &&
+    additions[property] === after;
 
   for (const property of new Set([...Object.keys(oldServer), ...Object.keys(newServer)])) {
     const before = oldServer[property];
@@ -304,6 +337,8 @@ function checkSite(siteData: Site, hasReader: (property: string) => boolean, bui
     if (before === after) continue;
     if (before !== undefined && isGroupIII(property, after)) {
       result.groupIII.push([property, before, after]);
+    } else if (isMutedNoPair(property, before, after)) {
+      result.groupVI.push([property, after as string]); // isMutedNoPair holds only for the one defined value
     } else if (before !== undefined) {
       result.violations.push(`server render: ${property} ${JSON.stringify(before)} became ${JSON.stringify(after)}`);
     } else if (isGroupIV(property, before, after)) {
@@ -312,6 +347,8 @@ function checkSite(siteData: Site, hasReader: (property: string) => boolean, bui
       result.groupI.push(after);
     } else if (isGroupV(property, after)) {
       result.groupV.push([property, after]);
+    } else if (isGroupVI(property, before, after)) {
+      result.groupVI.push([property, after as string]); // isGroupVI holds only for a defined value
     } else if ((NEW_KEYS as readonly string[]).includes(property.slice(2))) {
       if (oldLoopValue.get(property) === after) result.groupII.push([property, after]);
       else result.violations.push(`server render: ${property} gained ${JSON.stringify(after)}, the old loop stamped ${JSON.stringify(oldLoopValue.get(property))}`);
@@ -333,9 +370,13 @@ function checkSite(siteData: Site, hasReader: (property: string) => boolean, bui
       continue;
     } else if (before !== undefined && isGroupIII(property, after)) {
       continue;
+    } else if (isMutedNoPair(property, before, after)) {
+      continue;
     } else if (isGroupIV(property, before, after)) {
       continue;
     } else if (before === undefined && isGroupV(property, after)) {
+      continue;
+    } else if (isGroupVI(property, before, after)) {
       continue;
     } else if (hasReader(property)) {
       result.violations.push(`after load: ${property} ${JSON.stringify(before)} became ${JSON.stringify(after)}`);
@@ -399,11 +440,13 @@ test('G-T step 6: old writers against the renderer builder, over every fetched s
   const groupIII: string[] = [];
   const groupIV: string[] = [];
   const groupV: string[] = [];
+  const groupVI: string[] = [];
   const dropped = new Map<string, number>();
   for (const { id, siteData } of fixture.sites) {
     const r = checkSite(siteData, hasReader);
     for (const v of r.violations) violations.push(`${id}: ${v}`);
     for (const [property, value] of r.groupV) groupV.push(`${id}: ${property} ${value}`);
+    for (const [property, value] of r.groupVI) groupVI.push(`${id}: ${property} ${value}`);
     for (const mono of r.groupI) groupI.push(`${id}: --font-mono ${mono}`);
     for (const [property, value] of r.groupII) groupII.push(`${id}: ${property} ${value}`);
     for (const [property, before, after] of r.groupIII) groupIII.push(`${id}: ${property} ${before} -> ${after}`);
@@ -418,6 +461,7 @@ test('G-T step 6: old writers against the renderer builder, over every fetched s
   t.diagnostic(`group (iii), approved contrast correction: ${groupIII.length}`);
   t.diagnostic(`group (iv), release C chip and price ink: ${groupIV.length}`);
   t.diagnostic(`group (v), BRAND-FALLBACK derived border: ${groupV.length}`);
+  t.diagnostic(`group (vi), engine 1.106.0 CONTRAST-GUARD root properties: ${groupVI.length}: ${groupVI.join('; ')}`);
   assert.deepEqual(violations, []);
   // Every row is a root-token row of the approved list (fixture of 2026-10-27,
   // names redacted, matched by stored colours): the warm light gray site,
@@ -482,7 +526,43 @@ test('G-T step 6: old writers against the renderer builder, over every fetched s
     '6ad9d07b27baf29bffdf80d4: --border rgba(104, 132, 179, 0.25)',
     '6adb31f95537a00f6013166d: --border rgba(165, 17, 122, 0.25)',
   ]);
+  // Engine 1.106.0 (CONTRAST-GUARD): the root properties the builder newly derives on this fixture, each the value
+  // the engine's own helpers give (checkSite judges every row). The count per property and a digest of the sorted
+  // rows (the full list is the diagnostic above) are pinned: a new or changed row is a colour the engine's approved
+  // sample diff did not show, so STOP and show it.
+  const perProperty: Record<string, number> = {};
+  for (const row of groupVI) {
+    const property = row.split(' ')[1];
+    perProperty[property] = (perProperty[property] ?? 0) + 1;
+  }
+  t.diagnostic(`group (vi) per property: ${JSON.stringify(perProperty)}`);
+  const digest = createHash('sha256').update([...groupVI].sort().join('\n')).digest('hex');
+  t.diagnostic(`group (vi) digest: ${digest}`);
+  assert.deepEqual(perProperty, GROUP_VI_PER_PROPERTY);
+  assert.equal(digest, GROUP_VI_DIGEST);
 });
+
+/** Group (vi) on the fixture at engine 1.106.0: rows per property. */
+const GROUP_VI_PER_PROPERTY: Record<string, number> = {
+  '--vr-demo-frame': 18,
+  '--brand-text-on-tint': 4,
+  '--brand-text-quiet': 23,
+  '--vr-focus-ink': 26,
+  '--vr-focus-halo': 26,
+  '--vr-ink-surface': 26,
+  '--vr-muted-surface': 26,
+  '--vr-ink-alt': 26,
+  '--vr-muted-alt': 26,
+  '--vr-link-surface': 26,
+  '--vr-link-alt': 26,
+  '--secondary-text-readable': 9,
+  '--secondary-label-readable': 8,
+  '--accent-on-dark-readable': 6,
+  '--inverse-readable-hover': 7,
+  '--outline-readable': 2,
+};
+/** Group (vi) on the fixture at engine 1.106.0: sha256 of the sorted rows joined by newlines. */
+const GROUP_VI_DIGEST = 'cae26c0fd275f5cb887787381c7d15ab2a12594a194dbd3e770bb180a9a94542';
 
 /* ── the check is not blind ───────────────────────────────────────────────── */
 
@@ -536,15 +616,19 @@ test('REFUSE control: a blank stored reader key, which the old loop used to clea
   assert.match(r.violations[0], /^after load: --text-secondary undefined became "/);
 });
 
+// Engine 1.106.0: a site storing neither text colour nor surface draws the 62% muted text (group (vi)), so the
+// group (iii) controls store their white surface, which keeps the 1.95.0 correction path.
+const MUTED_SITE = { primary: '#1f3a5f', surface: '#ffffff' };
+
 test('ALLOW control (iii): a default palette whose muted text the contrast module corrects is group (iii)', () => {
-  const r = checkSite({ primary: '#1f3a5f' }, hasReader);
-  assert.deepEqual(r.groupIII, [['--text-secondary', 'color-mix(in oklab, #1c1c1c 55%, #ffffff)', resolveThemeTokens({ primary: '#1f3a5f' }).mutedShown]]);
+  const r = checkSite(MUTED_SITE, hasReader);
+  assert.deepEqual(r.groupIII, [['--text-secondary', 'color-mix(in oklab, #1c1c1c 55%, #ffffff)', resolveThemeTokens(MUTED_SITE).mutedShown]]);
   assert.deepEqual(r.violations, []);
 });
 
 test('REFUSE control (iii): a muted text the contrast module did not choose is reported', () => {
   const wrong = (site: Site): Style => ({ ...newServerRender(site), '--text-secondary': '#000000' });
-  const r = checkSite({ primary: '#1f3a5f' }, hasReader, wrong);
+  const r = checkSite(MUTED_SITE, hasReader, wrong);
   assert.deepEqual(r.groupIII, []);
   assert.deepEqual(r.violations, [
     'server render: --text-secondary "color-mix(in oklab, #1c1c1c 55%, #ffffff)" became "#000000"',
@@ -625,4 +709,42 @@ test('T2, T3: the root line is the engine\'s NEUTRAL_BORDER, and the bare border
   assert.doesNotMatch(css, /hsl\(var\(--border\)\)/, 'never the HSL-triplet form');
   // Control: a site with no brand colour gets that same neutral line from the builder.
   assert.equal((themeTokenStyle({ surface: '#ffffff' }) as Style)['--border'], NEUTRAL_BORDER);
+});
+
+/* ── group (vi), engine 1.106.0 CONTRAST-GUARD root properties ───────────── */
+
+test('ALLOW control (vi): a site gains the 1.106.0 root properties as group (vi), each the engine helpers\' value', () => {
+  const site = { primary: '#1f3a5f' };
+  const r = checkSite(site, hasReader);
+  const expected = contrastGuardTokens(site);
+  assert.ok(Object.keys(expected).length >= 8, `the helpers gave ${Object.keys(expected).length} properties; this control proves nothing`);
+  for (const [property, value] of Object.entries(expected)) {
+    assert.ok(r.groupVI.some(([p, v]) => p === property && v === value), `${property} ${value} is not group (vi): ${JSON.stringify(r.groupVI)}`);
+  }
+  // SAMPLE-DIFF-FIX: this site stores neither text colour nor surface, so its derived muted text is the 62% mix.
+  assert.ok(r.groupVI.some(([p, v]) => p === '--text-secondary' && v === 'color-mix(in oklab, #1c1c1c 62%, #ffffff)'), JSON.stringify(r.groupVI));
+  assert.deepEqual(r.violations, []);
+});
+
+test('REFUSE control (vi): a 1.106.0 property the engine helpers did not give is reported', () => {
+  const wrong = (site: Site): Style => ({ ...newServerRender(site), '--vr-focus-ink': '#123456' });
+  const r = checkSite({ primary: '#1f3a5f' }, hasReader, wrong);
+  assert.ok(!r.groupVI.some(([property]) => property === '--vr-focus-ink'), JSON.stringify(r.groupVI));
+  assert.ok(r.violations.includes('server render: --vr-focus-ink gained "#123456", outside groups (i) and (ii)'), JSON.stringify(r.violations));
+});
+
+test('REFUSE control (vi): a 1.106.0 property the old loop stamped from a stored key is reported, not group (vi)', () => {
+  const r = checkSite({ primary: '#1f3a5f', 'vr-focus-ink': '#abcdef' }, hasReader);
+  assert.ok(!r.groupVI.some(([property]) => property === '--vr-focus-ink'), JSON.stringify(r.groupVI));
+  assert.ok(r.violations.some((v) => v.startsWith('server render: --vr-focus-ink gained')), JSON.stringify(r.violations));
+});
+
+test('REFUSE control (vi): a muted text moved anywhere but the 62% mix, or on a site storing a surface, is reported', () => {
+  const seventy = (site: Site): Style => ({ ...newServerRender(site), '--text-secondary': 'color-mix(in oklab, #1c1c1c 70%, #ffffff)' });
+  const r = checkSite({ primary: '#1f3a5f' }, hasReader, seventy);
+  assert.ok(r.violations.includes('server render: --text-secondary "color-mix(in oklab, #1c1c1c 55%, #ffffff)" became "color-mix(in oklab, #1c1c1c 70%, #ffffff)"'), JSON.stringify(r.violations));
+  const sixtyTwo = (site: Site): Style => ({ ...newServerRender(site), '--text-secondary': 'color-mix(in oklab, #1c1c1c 62%, #ffffff)' });
+  const s = checkSite(MUTED_SITE, hasReader, sixtyTwo);
+  assert.ok(!s.groupVI.some(([property]) => property === '--text-secondary'), JSON.stringify(s.groupVI));
+  assert.ok(s.violations.some((v) => v.startsWith('server render: --text-secondary')), JSON.stringify(s.violations));
 });

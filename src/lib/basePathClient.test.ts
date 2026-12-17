@@ -72,7 +72,8 @@ test('[TP-10 ALLOW] the renderer gets the base: provider prop, composition optio
 
 test('[TP-8 REFUSE] the schedule tab switch never feeds the browser path (which has the base) to the router', () => {
   const code = source('../components/PageTemplates/CoordinatedScheduleComposed/index.tsx');
-  assert.match(code, /const pathname = usePathname\(\);/);
+  // Release E (hosting design 6.3): the visitor's path, through the one helper.
+  assert.match(code, /const pathname = usePublicPathname\(\);/);
   assert.match(code, /router\.replace\(pathname \+ url\.search, \{ scroll: false \}\);/);
   assert.doesNotMatch(code, /router\.replace\(url\.pathname/);
 });

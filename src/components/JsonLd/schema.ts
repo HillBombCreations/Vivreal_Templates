@@ -89,6 +89,22 @@ function httpsLink(value: unknown): string | undefined {
 }
 
 /**
+ * BLESSED-BOWL-E (release E, plan row 36; R-BB): the networks whose bare front
+ * page a kit ships as a placeholder "profile" (`https://www.instagram.com/`).
+ * The engine's rule (`socialProfileUrl`, 1.104.0, not exported: its find F18);
+ * `blessedBowlSameAs.test.ts` pins this copy to the engine's function.
+ */
+const SOCIAL_NETWORK_HOST = /(?:^|\.)(?:instagram|facebook|twitter|x|tiktok|pinterest|youtube|linkedin|threads)\.(?:com|net)$/i;
+
+/** A social link `sameAs` may claim: https, and never a network's bare front page (no path, or only `/`). */
+function socialProfileLink(value: unknown): string | undefined {
+  const href = httpsLink(value);
+  if (!href) return undefined;
+  const { hostname, pathname } = new URL(href);
+  return SOCIAL_NETWORK_HOST.test(hostname) && pathname.replace(/\/+$/, '') === '' ? undefined : href;
+}
+
+/**
  * The site node's `@id`, `<origin>/#organization`, or `undefined` when the
  * site has no durable public origin (a demo, or no domain yet).
  *
@@ -137,7 +153,8 @@ export function buildSiteJsonLd(
   const address = siteData.businessInfo?.address;
   const googleListing = httpsLink(siteData.businessInfo?.googleBusinessUrl);
   const socialLinks = [
-    ...(siteData.socialLinks ?? []).map((s) => s.link).filter((link): link is string => Boolean(link)),
+    // BLESSED-BOWL-E: a kit's placeholder front page is no account of this business.
+    ...(siteData.socialLinks ?? []).map((s) => socialProfileLink(s.link)).filter((link): link is string => Boolean(link)),
     ...(googleListing ? [googleListing] : []),
   ];
   const areaServed = (siteData.businessInfo?.serviceArea ?? [])

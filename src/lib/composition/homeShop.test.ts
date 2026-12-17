@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import * as payments from "../payments.ts";
 
 const HOME_SHOP = new URL("./homeShop.ts", import.meta.url);
-const HOME_ROUTE = readFileSync(new URL("../../app/page.tsx", import.meta.url), "utf8")
+const HOME_ROUTE = readFileSync(new URL("../../app/sr/[site]/[v]/page.tsx", import.meta.url), "utf8")
   .replace(/\{\s*\/\*[\s\S]*?\*\/\s*\}/g, "")
   .replace(/\/\*[\s\S]*?\*\//g, "")
   .replace(/(^|[^:])\/\/[^\n]*/g, "$1");

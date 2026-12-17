@@ -30,14 +30,17 @@ test('ALLOW: own site on vivreal.io, no staff cookie, external referrer', () => 
   assert.equal(shouldSendBeacon({ ...OWN, referrer: 'https://vivreal.io/pricing' }), true);
 });
 
-test('ALLOW: a customer site with vr_internal=1 on x.vivreal.io still sends (fleet unchanged)', () => {
+// Release E, F842 re-pin: this was "a customer site with vr_internal=1 still sends (fleet unchanged)".
+// The owner's own visits now leave the count on every site, so the cookie stops a customer site's
+// beacon too; a customer site with no cookie still sends from a staging referrer, as before.
+test('ALLOW: a customer site with no owner cookie still sends, whatever its referrer', () => {
   assert.equal(
     shouldSendBeacon({
       siteId: 'customer-site-id',
       vivrealOwnSite: false,
       hostname: 'x.vivreal.io',
       referrer: 'https://next.vivreal.io/pricing',
-      cookie: 'vr_internal=1',
+      cookie: 'other=1',
     }),
     true,
   );

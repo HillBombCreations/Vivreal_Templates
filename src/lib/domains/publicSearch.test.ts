@@ -532,6 +532,21 @@ test('the search result title carries both phrasings people search for', () => {
   assert.ok(DOMAIN_SEARCH_COPY.metaDescription.length <= 160, 'descriptions past ~160 characters get cut');
 });
 
+// Release E, MU-02-G (walk row C-MU-02-G): the page's search summary, word for word as VP-MU02 passed it.
+const MU02_DOMAINS_SUMMARY =
+  'Search for the web address you want and see what it costs each year. Buy a new one, use one you already own, or move one to Vivreal. No account needed to look.';
+
+test('MU-02-G ALLOW: the /domains search summary is the passed words, within 160 characters', () => {
+  assert.equal(DOMAIN_SEARCH_COPY.metaDescription, MU02_DOMAINS_SUMMARY);
+  assert.ok(MU02_DOMAINS_SUMMARY.length <= 160, String(MU02_DOMAINS_SUMMARY.length));
+});
+
+test('MU-02-G REFUSE: the old summary, or any other wording, fails', () => {
+  const old = 'Search for the web address you want and see what it costs each year. Buy a new web address, use one you already own, or move one over to Vivreal.';
+  assert.notEqual(DOMAIN_SEARCH_COPY.metaDescription, old);
+  assert.notEqual(old, MU02_DOMAINS_SUMMARY, 'control: the two differ');
+});
+
 test('the FAQ structured data says exactly what the page shows, and nothing else', () => {
   const schema = domainFaqSchema() as { '@type': string; mainEntity: Array<{ name: string; acceptedAnswer: { text: string } }> };
   assert.equal(schema['@type'], 'FAQPage');

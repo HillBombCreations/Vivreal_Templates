@@ -1,7 +1,7 @@
 /**
  * Google Analytics on Vivreal's own site loads ONLY after the visitor accepts
  * (owner decision, 2026-10-12). The banner says "If you accept, we turn on
- * Google Analytics ... Reject, and neither runs", and until this change GA's
+ * Google Analytics ... Reject, and none of this runs", and until this change GA's
  * `gtag.js` was rendered in <head> on every page view, before any choice and
  * after a reject (consent-denied, but loaded and sending).
  *

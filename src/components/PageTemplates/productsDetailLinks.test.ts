@@ -44,7 +44,7 @@ const stripComments = (src: string): string =>
   src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
 const read = (rel: string): string => stripComments(readFileSync(new URL(rel, import.meta.url), 'utf8'));
 
-const ROUTE = read('../../app/[slug]/[itemId]/page.tsx');
+const ROUTE = read('../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx');
 const MONOLITH = read('./ProductsPageComposed/index.tsx');
 const COORDINATED = read('./CoordinatedProductsComposed/index.tsx');
 
@@ -162,7 +162,8 @@ test('D-116 read: the shop is served and not turned off, and its Detail pages sw
 test('D-116 read: /shop/<id> answers at the Detail pages guard, after the page checks and before any item read', () => {
   const offGuard = ROUTE.indexOf('if (isPageTurnedOff(pageConfig)) {');
   const detailGuard = ROUTE.indexOf('if (pageConfig.detailPage?.enabled === false) return notFound();');
-  const firstItemRead = ROUTE.indexOf('getShowsRead(collectionId)');
+  // F-TPL-5: the shows read carries the site's storefront set (owner decision 2).
+  const firstItemRead = ROUTE.indexOf('getShowsRead(collectionId, ');
   const productRead = ROUTE.indexOf('const { integrationTypes } = collectBindingTargets(pageConfig);');
   assert.ok(offGuard > 0 && detailGuard > 0 && firstItemRead > 0 && productRead > 0, 'every marker is found in the route');
   assert.ok(offGuard < detailGuard, 'the page-off guard runs first');
@@ -198,15 +199,18 @@ test('D-116 ALLOW: the coordinated wrapper hands the same switch to the engine p
   assert.match(elementAttributes(COORDINATED, 'ProductsProvider'), /\bdetailEnabled=\{shaped\.detailEnabled\}/);
 });
 
-// D-116's engine half, re-pinned (1.103.2): the engine's own shop, drawn for QA scratch-2's page.
-test('D-116 REFUSE (engine 1.103.2): with Detail pages off no tile links to /shop/<id>; every tile opens the in-page view', async () => {
+// D-116's engine half, re-pinned for engine 1.104.0 (release E row 269, DETAIL-PAGES-OFF-NO-CLICK, owners
+// by 2026-12-04T23:21:31Z): with Detail pages off a card opens nothing, neither the item page (a 404) nor
+// the in-page view 1.103.2 opened instead, whose Quick view added to the cart from a product view the owner
+// turned off. The engine's own shop, drawn for QA scratch-2's page.
+test('row 269 REFUSE (engine 1.104.0): with Detail pages off no tile links to /shop/<id> and no tile opens the in-page view', async () => {
   const off = await drawnTiles(SHOP);
   assert.equal(off.tiles, PRODUCTS.length, 'control: the two tiles are drawn');
   assert.deepEqual(off.links, [], 'no tile links to an item page the route answers 404 to');
-  assert.equal(off.openers, off.tiles, 'each tile opens the in-page view instead');
+  assert.equal(off.openers, 0, 'no tile opens the in-page view, so its Quick view never offers Add');
 });
 
-test('D-116 ALLOW (engine 1.103.2): with Detail pages on, or never set, every tile links to its item page', async () => {
+test('row 269 ALLOW (engine 1.104.0): with Detail pages on, or never set, every tile links to its item page', async () => {
   for (const page of [SHOP_ON, SHOP_UNSET]) {
     const on = await drawnTiles(page);
     assert.deepEqual(on.links, PRODUCTS.map((p) => `/shop/${p.id}`), JSON.stringify(page.detailPage));

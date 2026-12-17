@@ -107,7 +107,7 @@ test('OQ-3 readers: the Navbar, Footer, sitemap and privacy link read getHiddenP
   assert.match(src('../../components/Navigation/Navbar.tsx'), /hiddenPaths=\{await getHiddenPaths\(\)\}/);
   assert.match(src('../../components/Footer/index.tsx'), /hiddenPaths=\{await getHiddenPaths\(\)\}/);
   assert.match(src('./loadSitemapEntries.ts'), /withoutSeedOnlyEntries\(await getSiteMap\(\), await getHiddenPaths\(\)\)/);
-  assert.match(src('../../app/layout.tsx'), /resolvePrivacyPolicyHref\(siteData\.pageConfigs, await getHiddenPaths\(\)\)/);
+  assert.match(src('../../app/sr/[site]/[v]/layout.tsx'), /resolvePrivacyPolicyHref\(siteData\.pageConfigs, await getHiddenPaths\(\)\)/);
   const wrapper = src('./getSeedOnlyPaths.ts');
   assert.match(wrapper, /pageMustDecideEmptiness\(/, 'candidates are the empty-404 candidates');
   assert.match(wrapper, /site\.hiddenPaths\.capped/, 'one log line counts the capped pages');

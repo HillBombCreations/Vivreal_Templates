@@ -1,11 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BookingManage, type BookingCancelResult, type ManagedBooking } from "@hillbombcreations/site-renderer";
+import {
+  BOOKING_COPY,
+  BookingManage,
+  couldNotLoadBookingLine,
+  type BookingCancelResult,
+  type ManagedBooking,
+} from "@hillbombcreations/site-renderer";
 import { MANAGE_TOKEN, readCancel, readLookup } from "@/lib/booking/bookingClient";
 import { sitePath } from "@/lib/sitePath";
 
-type View = { kind: "loading" } | { kind: "ready"; booking: ManagedBooking | null } | { kind: "error" };
+type View = { kind: "loading" } | { kind: "ready"; booking: ManagedBooking | null } | { kind: "error"; rateLimited: boolean };
 
 /**
  * The customer's cancel link (owner ideas 2026-10-29, plan 3.4, T4):
@@ -17,6 +23,12 @@ type View = { kind: "loading" } | { kind: "ready"; booking: ManagedBooking | nul
  * the history or a screenshot), and sent only in a POST body to the site's own
  * `/api/booking/{lookup,cancel}`. A missing or malformed token is the expired
  * link state with no request made.
+ *
+ * TPL-8 (release E walk, the B6 note): a booking that fails to load says why in
+ * the engine's words: a rate limit is WF-W37 (`BOOKING_COPY.tooManyTries`; load
+ * and cancel share Client's 30 in 600 s, so "10 minutes" is always true), any
+ * other failure WF-W39 (`couldNotLoadBookingLine`). A rate-limited cancel press
+ * keeps the engine's own `couldNotCancelLine` (`readCancel` answers `error`).
  */
 export default function BookingManageClient({
   shopName,
@@ -57,9 +69,9 @@ export default function BookingManageClient({
         if (!live) return;
         if (found.kind === "found") setView({ kind: "ready", booking: found.booking });
         else if (found.kind === "invalid") setView({ kind: "ready", booking: null });
-        else setView({ kind: "error" });
+        else setView({ kind: "error", rateLimited: found.kind === "rate-limited" });
       } catch {
-        if (live) setView({ kind: "error" });
+        if (live) setView({ kind: "error", rateLimited: false });
       }
     })();
     return () => {
@@ -85,7 +97,7 @@ export default function BookingManageClient({
   if (view.kind === "error") {
     return (
       <p className="text-base" role="alert">
-        We couldn&apos;t load your booking. Please try again in a minute.
+        {view.rateLimited ? BOOKING_COPY.tooManyTries : couldNotLoadBookingLine(shopPhone)}
       </p>
     );
   }

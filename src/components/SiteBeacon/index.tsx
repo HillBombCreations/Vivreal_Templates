@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { usePathname } from 'next/navigation';
+import { usePublicPathname } from '@/hooks/usePublicPathname';
 import { beaconEndpoint } from '@/lib/beaconEndpoint';
-import { shouldSendBeacon } from '@/lib/beaconPolicy';
+import { ownerMarkCookie, shouldSendBeacon } from '@/lib/beaconPolicy';
 import { adVisitMarked, browserBeaconTransport, buildPageViewPayload, configureSiteEvents, type VisitStore } from '@/lib/siteEvents';
 import { beaconPagePath } from '@/lib/sitePath';
 
@@ -47,14 +47,23 @@ export default function SiteBeacon({
   vivrealOwnSite,
 }: {
   siteId?: string;
-  /** `isVivrealOwnSite(process.env.SITE_ID)` from the root layout. Required, so a mount that forgets it does not compile. */
+  /** `isVivrealOwnSite(currentSiteId())` from the root layout. Required, so a mount that forgets it does not compile. */
   vivrealOwnSite: boolean;
 }) {
-  const pathname = usePathname();
+  const pathname = usePublicPathname();
   const lastSent = useRef<string | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.navigator) return;
+    // F842: the app's "view my site" link marks the owner's browser, first-party.
+    const ownerMark = ownerMarkCookie(window.location.search || '');
+    if (ownerMark) {
+      try {
+        document.cookie = ownerMark;
+      } catch {
+        // A locked-down browser refuses the cookie; this visit is still left out below.
+      }
+    }
     let cookie = '';
     try {
       cookie = document.cookie;
@@ -68,6 +77,7 @@ export default function SiteBeacon({
         hostname: window.location.hostname,
         referrer: document.referrer || '',
         cookie,
+        search: window.location.search || '',
       })
     ) {
       return;

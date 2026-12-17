@@ -1,7 +1,7 @@
 /**
  * browser-console: read what a real browser logs while it loads and hydrates a
  * page (F648 T-4, release D, vivreal-hq design-f648-shop-filters.md 6; review
- * pass 1 B2). Used by `scripts/isr-build-check.mjs`. NOT in `npm test`.
+ * pass 1 B2). Used by `scripts/view-transition-motion.mjs`. NOT in `npm test`.
  *
  * NO DEPENDENCY. It drives a Chromium already on the machine over the Chrome
  * DevTools Protocol with Node's own `WebSocket` (Node 22): `CHROME_PATH` when

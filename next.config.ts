@@ -5,10 +5,11 @@ import { withSentryConfig } from "@sentry/nextjs";
 import { routerHeaderRefusalRewrites } from "./src/lib/routerHeaderGuard.ts";
 import { KEY_FILE_REWRITE } from "./src/lib/indexnow/keyFileRewrite.ts";
 import { ISR_REVALIDATE_SECONDS } from "./src/lib/renderMode.ts";
-import { scriptPolicyHeaders, scriptPolicyMode } from "./src/lib/scriptPolicy.ts";
+import { scriptPolicyMode } from "./src/lib/scriptPolicy.ts";
 import { baseSecurityHeaders, FRAME_ANCESTORS_DIRECTIVE, imageRouteHeaderRules } from "./src/lib/securityHeaders.ts";
 import { parseSiteCacheTtlSeconds } from "./src/lib/siteCacheTtl.ts";
 import { readSitePathSites, readSiteBasePath } from "./src/lib/siteBasePath.ts";
+import { readSiteMode } from "./src/lib/hosting/siteMode.ts";
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/i;
 
@@ -64,10 +65,40 @@ const siteBasePath = readSiteBasePath(process.env.SITE_BASE_PATH);
 // the run-time environment (src/lib/seo/robotsPolicy.ts). Unset everywhere
 // else: an empty value, robots.txt unchanged.
 const sitePathSites = readSitePathSites(process.env.SITE_PATH_SITES);
+// Release E (hosting design 6.3, plan 7.2 "Front-door site mode"): `fixed` on the two front-door
+// builds only, unset on the shared server. Baked in here like the base path, because a name reaches
+// the running server through the environment only if the app's stored build spec copies it, and this
+// one is not copied. Any other value throws and fails the build (src/lib/hosting/siteMode.ts).
+const siteMode = readSiteMode(process.env.VIVREAL_SITE_MODE);
+// PRL-RA11: a front-door build's VIVREAL_SCRIPT_POLICY is checked here, so a bad value fails its
+// build, and inlined, because the running server sees only the names a stored build spec copies; the
+// middleware reads it per answer on a front-door build (src/middleware.ts). The shared server takes
+// each site's mode from the resolver instead.
+scriptPolicyMode(process.env.VIVREAL_SCRIPT_POLICY);
+const buildScriptPolicy = process.env.VIVREAL_SCRIPT_POLICY ?? "";
 
 const nextConfig: NextConfig = {
   ...(siteBasePath ? { basePath: siteBasePath } : {}),
-  env: { VIVREAL_SITE_BASE_PATH: siteBasePath, VIVREAL_SITE_PATH_SITES: sitePathSites.join(",") },
+  env: {
+    VIVREAL_SITE_BASE_PATH: siteBasePath,
+    VIVREAL_SITE_PATH_SITES: sitePathSites.join(","),
+    VIVREAL_SITE_MODE: siteMode === "fixed" ? "fixed" : "",
+    VIVREAL_SCRIPT_POLICY_BUILD: siteMode === "fixed" ? buildScriptPolicy : "",
+  },
+  // Release E (hosting design 6.3): the shared server is the origin function's standalone bundle,
+  // and its file system is read only, so ISR never flushes to disk there. The two front-door builds
+  // (fixed mode) stay Amplify builds, unchanged.
+  ...(siteMode === "shared" ? { output: "standalone" as const } : {}),
+  // Next's own trailing slash redirect runs before the middleware, on the path as it reached this
+  // server, so a site's home (`/_h/<host>/`) would answer 308 to `/_h/<host>` and send the visitor to
+  // an internal path. The gate answers the trailing slash itself, on the visitor's path
+  // (src/lib/hosting/gate.ts).
+  skipTrailingSlashRedirect: true,
+  // The middleware's request URL is then the router's own. Without it a Node middleware's URL names
+  // `localhost` while the router's names the server's HOSTNAME, so every rewrite looked like another
+  // origin and was proxied back through the middleware without the edge secret (measured on the
+  // phase 0 standalone bundle: every page answered 403).
+  skipProxyUrlNormalize: true,
   allowedDevOrigins: ['10.0.0.90'],
   transpilePackages: ['@hillbombcreations/site-renderer'],
   // F698 (release D): a build copy is dated at its build (`routeCacheLastModified`,
@@ -135,6 +166,10 @@ const nextConfig: NextConfig = {
   // enters the page cache that way (`bailOutOfCachingDegradedRender()` in
   // src/lib/renderGate.ts). The first visitor after each 300 s window waits
   // for one render (0.6 to 2.6 s measured locally).
+  //
+  // Release E (hosting design 6.3): one fleet constant. The shared server is one
+  // function whose one SITE_CACHE_TTL_SECONDS is the fleet's, so every site
+  // gets the same expireTime; no per-site app value is left to differ.
   expireTime: Math.min(ISR_REVALIDATE_SECONDS, parseSiteCacheTtlSeconds(process.env.SITE_CACHE_TTL_SECONDS)),
   // v5 search R4: HSTS on every response. Every fleet host (custom domains,
   // *.vivreal.io subdomains, vivreal.io) is already HTTPS-only behind a 301,
@@ -169,12 +204,11 @@ const nextConfig: NextConfig = {
         source: '/:path*',
         headers: [
           ...baseSecurityHeaders(),
-          ...scriptPolicyHeaders(
-            process.env.NEXT_PUBLIC_SENTRY_DSN,
-            process.env.SITE_ID,
-            scriptPolicyMode(process.env.VIVREAL_SCRIPT_POLICY),
-            FRAME_ANCESTORS_DIRECTIVE,
-          ),
+          // Release E (hosting design 6.3): the script policy is per site, so the middleware sets it
+          // on every site answer from the site's stored mode (src/middleware.ts, scriptPolicyFor); a
+          // middleware header wins over this one. What no site answer covers (the build's static
+          // files) keeps the frame rule alone. The build never reads a site id.
+          { key: "Content-Security-Policy", value: FRAME_ANCESTORS_DIRECTIVE },
         ],
       },
       // AFTER the every-route rule, so it wins on the picture routes: their
@@ -228,6 +262,7 @@ const nextConfig: NextConfig = {
     // recognising the key name.
     turbopackFileSystemCacheForDev: false,
     turbopackFileSystemCacheForBuild: false,
+    ...(siteMode === "shared" ? { isrFlushToDisk: false } : {}),
   },
   images: {
     // Pre-cutover migration previews carry source-domain media URLs

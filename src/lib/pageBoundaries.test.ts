@@ -67,16 +67,16 @@ function sourceFiles(): string[] {
 const read = (rel: string): string => fs.readFileSync(path.join(path.dirname(SRC), rel), 'utf8');
 
 const PAGE_ROUTES = [
-  'src/app/page.tsx',
-  'src/app/[slug]/page.tsx',
-  'src/app/[slug]/[itemId]/page.tsx',
-  'src/app/[...segments]/page.tsx',
+  'src/app/sr/[site]/[v]/page.tsx',
+  'src/app/sr/[site]/[v]/[slug]/page.tsx',
+  'src/app/sr/[site]/[v]/[slug]/[itemId]/page.tsx',
+  'src/app/sr/[site]/[v]/[...segments]/page.tsx',
   'src/lib/renderComposedPage.tsx',
 ];
 
 /** The boxes left in the app: the progress bar alone. */
 const BOX_ALLOWLIST: Record<string, number> = {
-  'src/app/layout.tsx': 1,
+  'src/app/sr/[site]/[v]/layout.tsx': 1,
 };
 
 const OVERRIDES = 'src/components/PageTemplates/liveProductsOverrides';
@@ -117,7 +117,7 @@ test('REFUSE: no loading.tsx or loading.ts under src/app (one would box every pa
 });
 
 test('ALLOW: the layout keeps exactly one box, around the progress bar alone', () => {
-  const layout = code(read('src/app/layout.tsx'));
+  const layout = code(read('src/app/sr/[site]/[v]/layout.tsx'));
   assert.equal(countBoxes(layout), 1);
   assert.match(layout, /<Suspense fallback=\{null\}>\s*<RouteProgress \/>\s*<\/Suspense>/);
 });

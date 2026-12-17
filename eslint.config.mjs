@@ -2,6 +2,7 @@
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 import ownerVisibleCopy from "./eslint-rules/owner-visible-copy.mjs";
+import hostingBoundaries from "./eslint-rules/hosting-boundaries.mjs";
 
 const eslintConfig = [
   ...nextVitals,
@@ -53,6 +54,19 @@ const eslintConfig = [
     files: ["src/**/*.test.ts", "src/**/*.test.tsx", "src/**/__fixtures__/**"],
     rules: {
       "vivreal/owner-visible-copy": ["error", { allowLegacyDashes: true }],
+    },
+  },
+  {
+    /**
+     * Hosting boundaries (release E, hosting design 6.3 and 6.6): one server serves many sites, so a
+     * site's id and keys never come from the process (eslint-rules/hosting-boundaries.mjs names each
+     * check and the one file each allows). Tests are exempt: they set the values to prove them ignored.
+     */
+    files: ["src/**/*.ts", "src/**/*.tsx"],
+    ignores: ["src/**/*.test.ts", "src/**/*.test.tsx"],
+    plugins: { hosting: { rules: { "hosting-boundaries": hostingBoundaries } } },
+    rules: {
+      "hosting/hosting-boundaries": "error",
     },
   },
   {

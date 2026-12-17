@@ -62,7 +62,7 @@ const before = (code: string, first: string, then: string, what: string) => {
 
 test('PIN: the detail pool, the menu arm and the page list enter items before scope or lookup', () => {
   before(source('./lookupItem.ts'), 'enterDetailItems(read.items, detailFieldMap(pageConfig, collectionId))', 'applyScope(unscopedItems', 'lookupDetailItem');
-  const route = source('../../app/[slug]/[itemId]/page.tsx');
+  const route = source('../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx');
   before(route, 'enterDetailItems(read.items, detailFieldMap(pageConfig, itemsCollectionId))', 'resolveItem(items, itemId, menuItemKeyField)', 'menu items');
   before(route, 'enterDetailItems(read.items, detailFieldMap(pageConfig, cid))', 'resolveItem(items, itemId, menuItemKeyField)', 'menu siblings');
   before(source('../api/siteData/index.tsx'), 'enterDetailItems(stored, detailFieldMap(page, c.collectionId))', 'restrictToLinked(applyScope(all', 'page list');

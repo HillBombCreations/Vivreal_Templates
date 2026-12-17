@@ -55,9 +55,11 @@ test("control: those assertions really do catch the draft's lines", () => {
 // The trust boundary. Nothing a browser sends may choose a recipient or a word.
 // ---------------------------------------------------------------------------
 
-test("only the session id is forwarded; the shop comes from the build env", () => {
+test("only the session id is forwarded; the shop comes from the site context", () => {
   assert.match(code, /JSON\.stringify\(\{\s*sessionId,\s*siteId\s*\}\)/, "exactly two fields go upstream");
-  assert.match(code, /process\.env\.SITE_ID/, "siteId is a build env var, never a body field");
+  // Release E: the request's own site (src/lib/site/currentSite.ts), never a body field.
+  assert.match(code, /const \{ siteId, apiKey \} = await currentSiteAndKey\(\);/, "siteId is the request's own site, never a body field");
+  assert.doesNotMatch(code, /body\.siteId/);
 });
 
 test("no recipient, no shop name and no cart is ever read off the request body", () => {

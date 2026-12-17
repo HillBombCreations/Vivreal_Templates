@@ -8,10 +8,12 @@
  * sitemap: it IS the sitemap, uncached (`private, no-store`) so the worker
  * never reads a CDN copy.
  *
- * AUTH. Signed exactly like `/api/revalidate`: `x-vivreal-signature:
- * sha256=<hex HMAC-SHA256(REVALIDATE_WEBHOOK_SECRET, rawBody)>`, the per-site
- * secret the worker already holds (it reads the site's revalidate webhook
- * row). The body is `{ "ts": <epoch ms> }` and is refused when `ts` is more than
+ * AUTH. On the shared server, the fleet signature (release E, INDEXNOW-FLEET-SIGN,
+ * ./fleetSignature.ts). On the two front-door builds only (INDEXNOW-FRONTDOORS-KEEP),
+ * `verifySnapshotRequest` below, signed exactly like the old `/api/revalidate`
+ * (removed, release E): `x-vivreal-signature: sha256=<hex HMAC-SHA256(REVALIDATE_WEBHOOK_SECRET,
+ * rawBody)>`, the app's own secret the worker reads from that app's revalidate
+ * webhook row. The body is `{ "ts": <epoch ms> }` and is refused when `ts` is more than
  * five minutes from now, so a captured request cannot be replayed later. No
  * secret configured means every request is refused, as for revalidate.
  *
@@ -31,7 +33,7 @@ import { isDemoSite } from '../seo/demoSafety.ts';
 import { resolveSiteOrigin, resolveSitePublicBase } from '../og/siteOrigin.ts';
 import { readIndexNowKey } from './keyFile.ts';
 import { DegradedUpstreamError } from '../api/siteData/degraded.ts';
-import { isFloorValue } from '../api/snapshot/floorValue.ts';
+import { isFloorValue } from '../api/floor/floorValue.ts';
 
 /** How far `ts` may be from the clock, either way. */
 export const SNAPSHOT_MAX_SKEW_MS = 5 * 60 * 1000;

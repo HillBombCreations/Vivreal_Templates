@@ -1,4 +1,5 @@
-import { test } from "node:test";
+import { test, mock } from "node:test";
+import { giveSite } from "../../testSupport/giveSite.ts";
 import assert from "node:assert/strict";
 import { register as registerLoader } from "node:module";
 
@@ -78,8 +79,12 @@ test("the shared scrub strips a visitor's details from what the real Sentry SDK 
   // and the .invalid host (RFC 2606) cannot resolve if that swap is ever removed.
   process.env.NEXT_PUBLIC_SENTRY_DSN = "https://public@sentry.invalid/0";
   process.env.NEXT_PUBLIC_SENTRY_ENVIRONMENT = "production";
-  process.env.SITE_ID = SITE_ID;
+  giveSite(mock, { siteId: SITE_ID });
 
+  // Release E: the shared server's start reads its fleet credential first (TPL-FLEET-CRED), which
+  // this Sentry spec does not exercise; it starts in the fixed mode a front-door build runs, whose
+  // Sentry start is the same code.
+  process.env.VIVREAL_SITE_MODE = "fixed";
   const { register } = await import("../../instrumentation.ts");
   await register();
   // See `RealSentryModule`: the loader resolves this to `realSentry.mjs`.

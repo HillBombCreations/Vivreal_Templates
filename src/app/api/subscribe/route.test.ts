@@ -1,4 +1,5 @@
-import { test } from "node:test";
+import { test, mock } from "node:test";
+import { giveSite } from "../../../testSupport/giveSite.ts";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 
@@ -58,10 +59,9 @@ async function drain() {
 }
 
 const realFetch = globalThis.fetch;
-const realSiteId = process.env.SITE_ID;
 
 test("/api/subscribe reports a lost sign-up to Sentry, never the address", async (t) => {
-  process.env.SITE_ID = SITE_ID;
+  giveSite(mock, { siteId: SITE_ID });
   const { POST } = await import("./route.tsx");
   // See `SentryStubModule` for why this cast is the true runtime shape.
   const { __sentryStubControl: sentry } = (await import("@sentry/nextjs")) as unknown as SentryStubModule;
@@ -140,8 +140,7 @@ test("/api/subscribe reports a lost sign-up to Sentry, never the address", async
     globalThis.fetch = realFetch;
   });
   t.after(() => {
-    if (realSiteId === undefined) delete process.env.SITE_ID;
-    else process.env.SITE_ID = realSiteId;
+    mock.restoreAll();
   });
 
   await t.test("REFUSE: an upstream 400 answers 500 and sends one status-only capture", async () => {

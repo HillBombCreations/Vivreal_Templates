@@ -22,7 +22,7 @@
  * <SiteAnalytics> is a SERVER component in <head> and reading the request host
  * via `headers()` would opt the entire site out of static rendering (the trap
  * documented in Vivreal_SSR_Landing/src/app/layout.tsx). That remains true of
- * the host, but the fleet gate reads `process.env.SITE_ID` rather than a host
+ * the host, but the fleet gate reads `currentSiteId()` rather than a host
  * and would cost nothing, so it is no longer the reason. A config flag is
  * server-safe and keeps the emitted bytes provably unchanged for every site
  * that does not set it.

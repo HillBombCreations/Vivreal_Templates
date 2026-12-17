@@ -28,14 +28,18 @@ const BANNER_TEXT =
   'which counts visits, and Microsoft Clarity, which shows us how people move around a page, with anything you type hidden. ' +
   'Accepting also lets Google measure whether a visit that began with one of our ads led to a signup, so we can see which ' +
   'ads are worth running. It does not build a personalized ad profile of you. ' +
-  'Reject, and neither runs. You can change your mind any time under Cookie settings at the bottom of the page. ' +
+  // Release E, TPL-VID-8 (W-E-36 as VP-E-14 passed it): the visitor id sentence, Vivreal's own banner only.
+  'Accepting also lets us show some visitors a different version of a page and remember which one you saw, so we ' +
+  'can keep the one that works better. ' +
+  'Reject, and none of this runs. You can change your mind any time under Cookie settings at the bottom of the page. ' +
   'See our Privacy Policy.';
 
 const source = fs.readFileSync(new URL('./index.tsx', import.meta.url), 'utf8');
 
 /** The banner paragraph's visible text: tags and `{' '}` removed, whitespace collapsed. */
 function bannerParagraphText(): string {
-  const open = source.indexOf('<p className="text-sm"');
+  // COOKIE-START-FREE-E added the scroll classes (layout only); the words are this test's.
+  const open = source.indexOf('<p className="text-sm min-h-0 overflow-y-auto"');
   const close = source.indexOf('</p>', open);
   assert.ok(open > 0 && close > open, 'found the banner paragraph');
   return source
@@ -73,6 +77,18 @@ test('the banner text is the owner-approved sentence, exactly, on both Vivreal s
     const closing = renderOwnSiteClosing(siteId, pages).replace(/<[^>]*>/g, '');
     assert.equal(`${base}${closing}`, BANNER_TEXT, site);
   }
+});
+
+test("TPL-VID-8 REFUSE: the visitor id sentence is in Vivreal's own banner only, never the customer-site branch", () => {
+  const sentence = /Accepting also lets us show some visitors a different version of a page/;
+  const customerOpen = source.indexOf('data-consent-copy="renderer"');
+  const customerClose = source.indexOf('</p>', customerOpen);
+  assert.ok(customerOpen > 0 && customerClose > customerOpen, 'found the customer-site branch');
+  const customerBranch = source.slice(customerOpen, customerClose);
+  assert.match(customerBranch, /consentBannerSentences\(customerTags\)/, 'control: the customer branch draws the renderer words');
+  assert.doesNotMatch(customerBranch, /different version/);
+  assert.match(bannerParagraphText(), sentence, "control: Vivreal's own paragraph carries it");
+  assert.equal(source.replace(/\s+/g, ' ').match(/different version of a page/g)?.length, 1, 'once, in one place');
 });
 
 test('the Privacy Policy link points at the real policy on each Vivreal site, and Cookie settings is still there', () => {
@@ -257,7 +273,7 @@ test('the component renders null before anything else unless gated, and takes it
 });
 
 test('the layout renders no head GA tag on the Vivreal site, and hands GA to the consent controller', () => {
-  const layout = fs.readFileSync(new URL('../../app/layout.tsx', import.meta.url), 'utf8');
+  const layout = fs.readFileSync(new URL('../../app/sr/[site]/[v]/layout.tsx', import.meta.url), 'utf8');
   // Owner ideas T6: still never on the Vivreal site (`!vivrealOwnSite` first,
   // and `customerTags` is null there), now also not on a customer site that
   // asks its visitors first about GA.

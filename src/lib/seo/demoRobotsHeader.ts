@@ -22,7 +22,7 @@
  * Pure apart from `edgeRouteIsDemo`, which reads the edge map (edge safe, no
  * `next/*`), so the whole module loads under `node --test`.
  */
-import { getEdgeSiteMap } from '../edgeSiteMap.ts';
+import { getEdgeSiteMap, type EdgeSite } from '../edgeSiteMap.ts';
 
 export const DEMO_ROBOTS_HEADER = 'X-Robots-Tag';
 export const DEMO_ROBOTS_VALUE = 'noindex, nofollow';
@@ -69,7 +69,7 @@ export function withDemoRobotsHeader(response: Response, isDemo: boolean | undef
  * fail-open posture the map has everywhere else: a header withheld for one
  * response is undone by the next, and noindex on a live site's file is not.
  */
-export async function edgeRouteIsDemo(): Promise<boolean> {
-  const siteMap = await getEdgeSiteMap();
+export async function edgeRouteIsDemo(site: EdgeSite | null): Promise<boolean> {
+  const siteMap = await getEdgeSiteMap(site);
   return siteMap?.isDemo === true;
 }

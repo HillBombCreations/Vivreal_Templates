@@ -83,7 +83,7 @@ test('is case-sensitive and does not fuzzy-match (design doc §10 — no fuzzy m
 // isSameOriginRedirectTarget — relocated here from `@/lib/edgeSiteMap`
 // (docs/bugs/templates-soft-404-and-301-status, Change A) when it became a
 // shared guard: `middleware.ts` follows it with an authoritative
-// resolved-URL origin check; `src/app/[slug]/[itemId]/page.tsx`'s
+// resolved-URL origin check; `src/app/sr/[site]/[v]/[slug]/[itemId]/page.tsx`'s
 // `redirectOrNotFound()` has no request object to check against, so this
 // predicate is its ONLY guard before calling `permanentRedirect()`.
 
@@ -250,7 +250,7 @@ test('isSameOriginRedirectTarget: a legitimate printable-ASCII target ("/pages/c
 });
 
 // resolveMissingItemRedirect — the pure decision table behind
-// `redirectOrNotFound()` in `src/app/[slug]/[itemId]/page.tsx`
+// `redirectOrNotFound()` in `src/app/sr/[site]/[v]/[slug]/[itemId]/page.tsx`
 // (docs/bugs/templates-soft-404-and-301-status, Open Question 2 fix /
 // Change A). The route file's `redirectOrNotFound()` is an untested thin
 // wrapper (`permanentRedirect(target)` / `notFound()`) around this.
@@ -385,7 +385,7 @@ test('middleware.ts wiring: calls the composed resolveMissingItemRedirect(), nev
 // resolveMissingItemRedirect() unit test — the function has no notion of
 // item existence by design (matching resolveRedirect()'s own documented
 // contract above). The invariant is enforced structurally instead: every
-// call site in src/app/[slug]/[itemId]/page.tsx invokes
+// call site in src/app/sr/[site]/[v]/[slug]/[itemId]/page.tsx invokes
 // redirectOrNotFound()/resolveMissingItemRedirect() ONLY from a format arm's
 // own "item not found" branch (`if (!item) return redirectOrNotFound(...)`),
 // never on the success path — so an existing item can never reach this
@@ -423,6 +423,7 @@ test('middleware.ts wiring: the authored 301 copies publicSearch(), never the ra
     .split(/\r?\n/)
     .map((line) => line.replace(/\/\/.*$/, ''))
     .join('\n');
-  assert.match(code, /redirectUrl\.search = publicSearch\(request\.nextUrl\)/);
-  assert.doesNotMatch(code, /redirectUrl\.search = request\.nextUrl\.search/);
+  // Release E (hosting design 6.3): the visitor's URL (`viewer`, the /_h/<host> prefix taken off).
+  assert.match(code, /redirectUrl\.search = publicSearch\(viewer\)/);
+  assert.doesNotMatch(code, /redirectUrl\.search = (request\.nextUrl|viewer)\.search/);
 });

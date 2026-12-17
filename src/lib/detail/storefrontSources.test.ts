@@ -77,7 +77,7 @@ test('REFUSE (W25-10ca): a catalog with no payments binding does not read the pr
 });
 
 test('PIN (W25-10ca): the detail metadata gates the product title on readsProviderProduct, not on the format', () => {
-  const route = fs.readFileSync(new URL('../../app/[slug]/[itemId]/page.tsx', import.meta.url), 'utf8');
+  const route = fs.readFileSync(new URL('../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx', import.meta.url), 'utf8');
   const meta = route.slice(route.indexOf('export async function generateMetadata'));
   assert.ok(meta.length > 100, 'generateMetadata not found, this pin is vacuous');
   assert.ok(meta.includes('if (readsProviderProduct(pageConfig, metaPaymentsProvider)) {'), 'metadata must ask the render arm\'s question');

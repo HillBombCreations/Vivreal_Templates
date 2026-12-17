@@ -2,6 +2,7 @@ import 'server-only';
 import { applyScope } from '@hillbombcreations/site-renderer';
 import { getAllCollectionItems, getCollectionItems } from '@/lib/api/collections';
 import { getPageCollectionId } from '@/lib/api/siteData';
+import { collectionFloorFor } from '@/lib/api/floor/storefrontRead';
 import { resolveItem } from './resolveItem';
 import { linkedItemScopes, restrictToLinked } from './linkedItems';
 import { detailFieldMap, enterDetailItems } from './detailItems';
@@ -72,7 +73,7 @@ export async function lookupDetailItem(
   // API 502s on larger limits, and the list view already caps at 100.
   // Every item, not the first 100 (v5 search R4): the page list names every
   // item, so every item's address must resolve.
-  const read = await getAllCollectionItems(collectionId);
+  const read = await getAllCollectionItems(collectionId, collectionFloorFor(siteData.pageConfigs, collectionId));
   const { degraded, fromFloor, richTextImageUrls } = read;
   // As composition enters a binding's items (renderer 1.85.1): `_system`
   // values readable, then the page binding's field map, BEFORE scope, so the

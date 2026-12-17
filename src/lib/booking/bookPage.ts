@@ -18,7 +18,7 @@
  * next release 2026-11 (N3) the public subset names a service whose item is
  * public; any other is named from the site's own pages (`serviceNames.ts`).
  */
-import type { BookingChoice, BookingDay } from '@hillbombcreations/site-renderer';
+import type { BookingChoice, BookingDay, SiteAvailability } from '@hillbombcreations/site-renderer';
 import { resolvePageForSlug } from '../pages/builtInPages.ts';
 
 /** The owner page `/book` falls back to while booking is off. */
@@ -26,7 +26,40 @@ export const BOOK_SLUG = 'book';
 
 export interface BookPageSite {
   pageConfigs?: ReadonlyArray<{ slug?: string; format?: string; enabled?: boolean }>;
-  booking?: { mode?: unknown; staff?: unknown; services?: unknown; timeZone?: unknown; closedWeekdays?: unknown } | null;
+  booking?: { mode?: unknown; staff?: unknown; services?: unknown; timeZone?: unknown; closedWeekdays?: unknown; hideNote?: unknown } | null;
+  availability?: SiteAvailability | null;
+}
+
+/** What both booking forms read to draw the new-client note and its link (the engine's `AvailabilitySite`). */
+export interface BookAvailabilitySite {
+  booking: { mode: unknown };
+  pageConfigs: Array<{ slug?: string; format?: string }>;
+}
+
+/** The `/book` props beyond the booking subset: the note switch and the new-client status. */
+export interface BookFormExtras {
+  hideNote: boolean;
+  availability: SiteAvailability | null;
+  availabilitySite: BookAvailabilitySite;
+}
+
+/**
+ * Release E, F932 and TPL-F52 (F941 note 1). `hideNote` is on only for
+ * exactly `true` (delta 2: absent means off, so the note box shows).
+ * `availability` is the stored status, or null (the forms then draw as
+ * before). `availabilitySite` carries only what the engine resolves the
+ * status link from, the booking mode and each page's slug and format, so the
+ * client form is not handed the whole page list.
+ */
+export function bookFormExtras(site: BookPageSite): BookFormExtras {
+  return {
+    hideNote: site.booking?.hideNote === true,
+    availability: site.availability ?? null,
+    availabilitySite: {
+      booking: { mode: site.booking?.mode ?? null },
+      pageConfigs: (site.pageConfigs ?? []).map((p) => ({ slug: p.slug, format: p.format })),
+    },
+  };
 }
 
 export type BookPageDecision =

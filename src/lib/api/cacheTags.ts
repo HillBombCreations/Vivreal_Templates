@@ -1,10 +1,10 @@
 /**
  * Cache tags for VR_Client_API reads.
  *
- * These strings are one half of a contract whose other half lives in
- * `src/app/api/revalidate/route.ts` (`tagsForEvent`). A read is only
- * invalidatable if the tag it was cached under is byte-identical to the tag
- * the webhook computes. When they drift, nothing fails, throws or logs — the
+ * These strings were one half of a contract whose other half lived in the
+ * revalidate webhook (`tagsForEvent`), removed in release E: a save bumps the site version, which every content read carries as `v=`.
+ * While it ran, a read was only invalidatable if the tag it was cached under
+ * was byte-identical to the tag the webhook computed. When they drift, nothing fails, throws or logs — the
  * customer's edit is simply invisible until the time TTL expires, which is
  * exactly the failure mode the 2026-08-30 investigation had to reconstruct
  * from access-log byte counts (vivreal-hq site-cache-invalidation/findings.md

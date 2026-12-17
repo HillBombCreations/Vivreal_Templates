@@ -1,7 +1,6 @@
 import { workAsyncStorage } from "next/dist/server/app-render/work-async-storage.external";
 import { workUnitAsyncStorage } from "next/dist/server/app-render/work-unit-async-storage.external";
 import { queryReadAllowed } from "./queryReadDecision";
-export { shopControlsHeld } from "./queryReadDecision";
 
 /**
  * May this render read the address query? (owner ideas PR 11, review B2; owner
@@ -19,12 +18,12 @@ export { shopControlsHeld } from "./queryReadDecision";
  *    that bailed at build, a page added after the build, gate off, dev;
  *  - the BUILD's own prerender (`isBuildTimePrerendering`), where reading it is
  *    what makes a storefront page bail to dynamic in the first place.
- * Anywhere else (a runtime ISR regeneration of a prerendered path) the page is
- * rendered with the empty query: the storefront, search or schedule shows its
- * unfiltered default until the next build lists the page as dynamic. Never a
- * 500. F648 (release D): in that window the shared shop draws no search, sort
- * or filters and a search page no field or chips (`shopControlsHeld`, passed
- * as `holdShopControls`), so no control offers what the server will not apply.
+ * Anywhere else (an ISR render) the page is rendered with the empty query.
+ * Never a 500. Release E (TPL-F794): a `[slug]` or `[slug]/[itemId]` request
+ * that carries a query is rendered per request by the page's twin (the gate's
+ * `QUERY_TWIN_SEGMENT`), so their ISR renders only ever serve the empty query
+ * and hold no control; the home page, with no twin, still holds its shop's
+ * (`holdShopControls: true`).
  *
  * Both stores are Next internals (pinned `~16.4.1`; `queryReadGate.test.ts`
  * fails when a bump moves them). If neither answers, the answer is false: an

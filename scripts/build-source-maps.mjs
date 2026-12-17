@@ -17,7 +17,7 @@
  * is on by default in 16.4.1). That is why this is a sweep after the build
  * rather than turning source maps off in next.config.ts.
  *
- * ORDER. `build-with-snapshot.mjs` calls this only after `next build` has
+ * ORDER. `build.mjs` calls this only after `next build` has
  * exited 0, so anything that reads the maps inside the build (a source map
  * upload, if one is ever turned on) has finished first. A failed build is left
  * as it is.

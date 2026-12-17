@@ -73,6 +73,10 @@ process.env.NEXT_PUBLIC_SENTRY_DSN = "https://public@sentry.invalid/0";
 process.env.NEXT_PUBLIC_SENTRY_ENVIRONMENT = "production";
 process.env._sentryRelease = RELEASE;
 
+// Release E: the shared server's start reads its fleet credential first (TPL-FLEET-CRED), which
+// this Sentry spec does not exercise; it starts in the fixed mode a front-door build runs, whose
+// Sentry start is the same code.
+process.env.VIVREAL_SITE_MODE = "fixed";
 const { register } = await import("../../instrumentation.ts");
 const Sentry = (await import("@sentry/nextjs")) as unknown as RealSentryModule;
 

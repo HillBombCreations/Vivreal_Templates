@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePublicPathname } from "@/hooks/usePublicPathname";
 import { SubscribeDialog } from "@hillbombcreations/site-renderer";
 import type { EmailPopupConfig } from "@hillbombcreations/site-renderer";
 import type { SiteData } from "@/types/SiteData";
@@ -11,6 +11,7 @@ import { trackLeadConversion } from "@/lib/analytics";
 import { normalizePageSlug, isPageAllowed } from "@hillbombcreations/site-renderer";
 import { PHONE_MEDIA_QUERY, classifyPopupPath, resolvePopupTrigger } from "./popupPolicy";
 import { popupConsentProps } from "./popupConsent";
+import { ordersPauseOpenedInThisView } from "@/components/OrdersPausePopup/ordersPausePopup";
 
 // REUSE the live wrapper's existing keys so users mid-cap aren't reset.
 // vivreal_subscribed = permanent "never again" (set on subscribe).
@@ -35,7 +36,7 @@ export interface EmailPopupProps {
   config?: EmailPopupConfig | null;
   siteData: SiteData;
   /**
-   * `isVivrealOwnSite(process.env.SITE_ID)` from the root layout. Forwarded to
+   * `isVivrealOwnSite(currentSiteId())` from the root layout. Forwarded to
    * `trackLeadConversion`, which is the only thing here that reads Vivreal's
    * consent state.
    */
@@ -63,7 +64,7 @@ export interface EmailPopupProps {
  */
 const EmailPopup = ({ config, siteData, vivrealOwnSite, privacyHref }: EmailPopupProps) => {
   const cfg = config ?? {};
-  const pathname = usePathname();
+  const pathname = usePublicPathname();
   const [open, setOpen] = useState(false);
 
   // ── Enabled: explicit override, else legacy implicit-on (subscribers exists).
@@ -138,6 +139,10 @@ const EmailPopup = ({ config, siteData, vivrealOwnSite, privacyHref }: EmailPopu
 
     const fire = () => {
       if (firedRef.current) return;
+      // ORDER-PAUSE (plan 4.4): one window per page view. Where the orders
+      // paused popup opened in this view, this one stays shut; its own caps
+      // are untouched, so it may open on a later page view.
+      if (ordersPauseOpenedInThisView(pathname)) return;
       firedRef.current = true;
       setOpen(true);
     };

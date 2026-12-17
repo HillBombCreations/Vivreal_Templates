@@ -1,4 +1,5 @@
-import { test, afterEach } from 'node:test';
+import { test, afterEach, mock } from 'node:test';
+import { giveSite, giveNoSite } from '../testSupport/giveSite.ts';
 import assert from 'node:assert/strict';
 // Explicit .ts extension: runs under `node --experimental-strip-types --test`,
 // same convention as redirects.test.ts.
@@ -40,8 +41,7 @@ const SAMPLE_LLMS_TXT = [
 ].join('\n');
 
 test('returns the upstream body, status, and content type when the site is configured', async () => {
-  process.env.API_KEY = 'test-api-key';
-  process.env.SITE_ID = 'test-site-id';
+  giveSite(mock, { siteId: 'test-site-id', credentials: { apiKey: 'test-api-key' } });
   process.env.NEXT_PUBLIC_CLIENT_API = 'https://client.vivreal.io';
 
   // Narrower than the full `fetch` overload set — this stub only needs to
@@ -67,8 +67,7 @@ test('returns the upstream body, status, and content type when the site is confi
 });
 
 test('falls back to a markdown content type when the upstream omits one', async () => {
-  process.env.API_KEY = 'test-api-key';
-  process.env.SITE_ID = 'test-site-id';
+  giveSite(mock, { siteId: 'test-site-id', credentials: { apiKey: 'test-api-key' } });
 
   // A string body makes the Response constructor auto-populate
   // Content-Type (per the Fetch spec's "extract a body" step), so a
@@ -85,8 +84,7 @@ test('falls back to a markdown content type when the upstream omits one', async 
 });
 
 test('503s with no upstream call when the site has no API_KEY/SITE_ID configured', async () => {
-  delete process.env.API_KEY;
-  delete process.env.SITE_ID;
+  giveNoSite(mock);
 
   let called = false;
   globalThis.fetch = (async () => {
@@ -101,8 +99,7 @@ test('503s with no upstream call when the site has no API_KEY/SITE_ID configured
 });
 
 test('502s when the upstream fetch throws', async () => {
-  process.env.API_KEY = 'test-api-key';
-  process.env.SITE_ID = 'test-site-id';
+  giveSite(mock, { siteId: 'test-site-id', credentials: { apiKey: 'test-api-key' } });
 
   globalThis.fetch = (async () => {
     throw new Error('network down');

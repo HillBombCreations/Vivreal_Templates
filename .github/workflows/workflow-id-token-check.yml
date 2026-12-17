@@ -1,8 +1,7 @@
 name: Workflow id-token check
 
-# V7.279. Runs scripts/workflow-id-token.test.mjs: only promote-stable.yml and
-# demo-catchup.yml may request `id-token`, and only from workflow_dispatch,
-# schedule or push. The AWS role VivrealTemplatesFleetBuild trusts this repo's
+# V7.279. Runs scripts/workflow-id-token.test.mjs: only promote-stable.yml may
+# request `id-token`, and only from workflow_dispatch, schedule or push. The AWS role VivrealTemplatesFleetBuild trusts this repo's
 # `main` ref, not a file, so any other main-context workflow with id-token
 # could assume it. See the header of scripts/workflow-id-token.mjs.
 #
@@ -65,5 +64,5 @@ jobs:
           mkdir -p node_modules
           cp -R "$RUNNER_TEMP/yaml/node_modules/." node_modules/
 
-      - name: Only the two fleet-build workflows may request id-token
+      - name: Only the release workflow may request id-token
         run: node --test scripts/workflow-id-token.test.mjs

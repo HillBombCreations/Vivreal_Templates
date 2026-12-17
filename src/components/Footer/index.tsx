@@ -64,9 +64,11 @@ const Footer = async () => {
     ? getSignedUrl(brand!.logo)
     : businessLogoUrl;
 
-  const pageConfigs = (siteData?.pageConfigs ?? []) as unknown as RendererPageConfig[];
-  // The menus get the home page too, as in the Studio (see menuPageConfigs).
-  // Cast: Templates' PageConfig mirror of the renderer's, as on the line above.
+  // The menus and the derived footer columns get the home page too, as in the
+  // Studio (see menuPageConfigs). Release E F3 (RW-w3-1): the columns used to get
+  // `siteData.pageConfigs`, which has the home page split out, so a Home with
+  // "Show in footer" on was listed in the Studio's footer and not on the live one.
+  // Cast: Templates' PageConfig mirror of the renderer's.
   const menuPages = menuPageConfigs(siteData) as unknown as RendererPageConfig[];
   const navItems = deriveNav(menuPages);
   const footerPages = deriveFooterPages(menuPages);
@@ -102,11 +104,14 @@ const Footer = async () => {
       hidePoweredBy={siteData?.footer?.hidePoweredBy ?? false}
       footerColumns={siteData?.footer?.columns ?? null}
       legal={siteData?.footer?.legal ?? null}
+      // Release E F917 hookup (engine 1.104.0): the practice facts under the brand (the engine drops
+      // an entry with no value and draws an unsafe link as text). Absent draws byte-identical.
+      facts={siteData?.footer?.facts ?? null}
       footerPages={footerPages}
       // W25 review C2 (renderer 1.85.8): seed-only pages answer 404, so their
       // links go. Empty ⇒ the renderer's footer, byte-identical.
       hiddenPaths={await getHiddenPaths()}
-      pageConfigs={pageConfigs}
+      pageConfigs={menuPages}
       chrome={siteData?.chrome as 'dark' | 'light' | undefined}
       // N-C6: a site with no list says sign ups are not open, not "valid email".
       newsletter={withSignupUnavailableCopy(

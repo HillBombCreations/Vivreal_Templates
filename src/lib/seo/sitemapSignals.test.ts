@@ -25,5 +25,5 @@ test('REFUSE: a degraded read is logged, sent to Sentry as sitemap.refused, and 
 
 test('ALLOW: a build logs sitemap.built from getSiteMap', () => {
   const code = readFileSync(new URL('../api/siteData/index.tsx', import.meta.url), 'utf8');
-  assert.match(code, /logSitemapBuilt\(\{ siteId: SITE_ID, urls: entries\.length, items: itemCount, ms: Date\.now\(\) - startedAt \}\);/);
+  assert.match(code, /logSitemapBuilt\(\{ siteId: await currentSiteId\(\), urls: entries\.length, items: itemCount, ms: Date\.now\(\) - startedAt \}\);/);
 });

@@ -2,8 +2,8 @@
  * What a reader that runs no scripts sees on a page (F323; vivreal-hq
  * docs/projects/next-release-C/design-home-pages.md 4.3).
  *
- * One measure shared by the unit test, the build check (`isr-build-check.mjs`
- * `checkNoScriptReads`) and the live probe:
+ * One measure shared by the unit test and the live probe (release E retired
+ * the per-app build check, `isr-build-check.mjs`, with the per-app builds):
  *
  *   node scripts/no-script-read.mjs <url>... [--json <file>]
  *

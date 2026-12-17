@@ -14,9 +14,11 @@
  *    nine, each a 404, live, D-116);
  *  - ALLOW (`on`): at least one tile link, and every one answers 200 (the
  *    product page opens);
- *  - ALLOW (`off`): no tile link at all, and every tile opens the in-page view
- *    without one (1.103.2: the tile itself focusable as a link or button, or an
- *    element marked `data-vivreal-tile-open` inside it).
+ *  - ALLOW (`off`): no tile link at all, and no tile opens anything (engine
+ *    1.104.0, release E row 269 DETAIL-PAGES-OFF-NO-CLICK: 1.103.2's in-page
+ *    opener, the tile itself focusable as a link or button or an element marked
+ *    `data-vivreal-tile-open` inside it, now FAILS, since its Quick view added
+ *    to the cart from a product view the owner turned off).
  * Exit 0 PASS, 1 FAIL. Pressing that opener in a browser is the re-walk's (and
  * the affected-sites diff's `tile-click.mjs`), not this reader's.
  */
@@ -86,7 +88,7 @@ export function shopVerdict({ shopPath, mode, pageStatus, counts, links }) {
     for (const link of links) if (link.status !== 200 && link.status !== 404) failures.push(`${shopPath}: ${link.href} answers ${link.status}, not its product page`);
   } else {
     if (links.length > 0) failures.push(`${shopPath} (Detail pages off) still draws ${links.length} tile link(s)`);
-    if (counts.tiles > 0 && counts.openers < counts.tiles) failures.push(`${shopPath} (Detail pages off): ${counts.tiles - counts.openers} of ${counts.tiles} tiles open nothing`);
+    if (counts.openers > 0) failures.push(`${shopPath} (Detail pages off): ${counts.openers} of ${counts.tiles} tiles still open the in-page view`);
   }
   return failures;
 }

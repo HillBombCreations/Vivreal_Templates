@@ -9,7 +9,7 @@ import { installCtaClickTracking } from '@/lib/ctaTracking';
  * it is unit-testable without a browser.
  */
 export default function CtaClickTracking({
-  /** `isVivrealOwnSite(process.env.SITE_ID)` from the root layout. Required, so a mount that forgets it does not compile. */
+  /** `isVivrealOwnSite(currentSiteId())` from the root layout. Required, so a mount that forgets it does not compile. */
   vivrealOwnSite,
 }: {
   vivrealOwnSite: boolean;

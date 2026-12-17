@@ -231,7 +231,7 @@ test('SOURCE PIN: the route derives the claim from the SAME function as the butt
   // Sliced to the product arm so the file's dense comments cannot satisfy this
   // on their own: an earlier pin in this family was found to be vacuous because
   // both strings it searched for appeared only in prose.
-  const whole = source('../../app/[slug]/[itemId]/page.tsx');
+  const whole = source('../../app/sr/[site]/[v]/[slug]/[itemId]/page.tsx');
   const start = whole.indexOf('const productJsonLd = buildDetailJsonLd({');
   assert.ok(start > 0, 'sanity: the product JSON-LD call site was not found');
   const arm = whole.slice(start, whole.indexOf('});', start));

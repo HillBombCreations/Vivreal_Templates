@@ -20,7 +20,8 @@ test('the upstream path sits under /sites/:siteId, where the rate limiter is', (
 test('the runtime is declared explicitly', () => {
   // Routes here declare it per route and both values are in real use; an
   // undeclared runtime is a decision nobody made.
-  assert.match(source, /export const runtime = 'edge'/);
+  // Release E: every route runs on Node, beside the one resolver (spike T13).
+  assert.match(source, /export const runtime = 'nodejs'/);
 });
 
 test('the body is forwarded from the prepared object, never rebuilt field by field', () => {
@@ -42,11 +43,14 @@ test('upstream caching and back-off headers are passed through, not invented', (
   assert.match(source, /upstream\.headers\.get\('retry-after'\)/);
 });
 
-test('the visitor IP is read the way public edge routes here read it', () => {
-  // CloudFront strips `x-real-ip`, so a route trusting it scopes every visitor
-  // to one empty bucket.
-  assert.match(source, /headers\.get\('cloudfront-viewer-address'\)/);
-  assert.match(source, /headers\.get\('x-forwarded-for'\)/);
+test('the visitor IP is read the way public routes here read it', () => {
+  // Release E (TPL-F416-1): the visitor's address reaches Client inside the signed visitor token,
+  // read from CloudFront-Viewer-Address alone (src/lib/hosting/viewerToken.ts and its spec), so the
+  // route forwards the site's upstream headers and reads no address header itself. CloudFront strips
+  // `x-real-ip`, and a visitor can write `x-forwarded-for`.
+  assert.match(source, /\.\.\.\(await siteUpstreamHeaders\(request\)\)/);
+  assert.doesNotMatch(source, /headers\.get\('x-forwarded-for'\)/);
+  assert.doesNotMatch(source, /headers\.get\('cloudfront-viewer-address'\)/);
   // Matched on the header READ, not the word: the docblock names `x-real-ip`
   // to explain why it is never consulted.
   assert.doesNotMatch(source, /headers\.get\('x-real-ip'\)/);

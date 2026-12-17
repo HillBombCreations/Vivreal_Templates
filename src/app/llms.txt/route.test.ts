@@ -21,8 +21,9 @@ import fs from 'node:fs';
 
 const source = fs.readFileSync(new URL('./route.ts', import.meta.url), 'utf8');
 
-test('runtime is edge', () => {
-  assert.match(source, /export const runtime = 'edge';/);
+// Release E: every route runs on Node, beside the one resolver (spike T13, hosting design 6.3).
+test('runtime is nodejs', () => {
+  assert.match(source, /export const runtime = 'nodejs';/);
 });
 
 test('dynamic is force-dynamic — without it the per-tenant content would be statically cached per build', () => {

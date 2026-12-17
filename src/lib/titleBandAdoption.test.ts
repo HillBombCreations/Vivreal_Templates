@@ -25,7 +25,7 @@ import {
  *
  * It used to have three definitions of one condition — `lib/heroBanner.ts` plus
  * a spelled-out gate in each of the two page wrappers — and two copies of the
- * markup, in `renderComposedPage.tsx` and `app/[slug]/page.tsx`. Every copy
+ * markup, in `renderComposedPage.tsx` and `app/sr/[site]/[v]/[slug]/page.tsx`. Every copy
  * carried a comment asking the next person to keep it in step. They drifted
  * twice: /studio-demo printed "Build a site in under 60 seconds" once bare and
  * once inside the synthetic banner, and the dark-chrome band that
@@ -47,7 +47,7 @@ import {
 
 const SOURCES = {
   renderComposedPage: '../lib/renderComposedPage.tsx',
-  slugPage: '../app/[slug]/page.tsx',
+  slugPage: '../app/sr/[site]/[v]/[slug]/page.tsx',
 } as const;
 
 function read(relative: string): string {

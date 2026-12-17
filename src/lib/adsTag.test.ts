@@ -133,7 +133,7 @@ test('REFUSE: the customer banner speaks the renderer\'s words, and the layout d
   const banner = fs.readFileSync(new URL('../components/SiteConsent/index.tsx', import.meta.url), 'utf8');
   assert.match(banner, /data-consent-copy="renderer"/);
   assert.match(banner, /consentBannerSentences\(customerTags\)/);
-  const layout = fs.readFileSync(new URL('../app/layout.tsx', import.meta.url), 'utf8');
+  const layout = fs.readFileSync(new URL('../app/sr/[site]/[v]/layout.tsx', import.meta.url), 'utf8');
   assert.match(layout, /!vivrealOwnSite && !customerTags\?\.analytics && <SiteAnalytics/);
   assert.match(layout, /customerTags=\{customerTags\}/);
 });

@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import { collectionTags, integrationTags } from './cacheTags.ts';
 
 /**
- * These tags only do anything if they are byte-identical to the ones
- * `POST /api/revalidate` computes from a webhook event. When they are not,
+ * These tags were only useful while byte-identical to the ones the removed
+ * revalidate webhook computed (release E: a save bumps the site version, which every content read carries as `v=`). When they were not,
  * nothing throws and nothing logs — the customer's edit is simply invisible
  * until the time TTL expires. That silence is why the 2026-08-30 investigation
  * had to reconstruct the tag from HTTP response byte counts to prove it was
@@ -42,32 +42,6 @@ test('a blank id is dropped, never emitted as a bare prefix', () => {
 });
 
 /* ------------------------------------------------------------------ */
-/*  Contract with the webhook route                                    */
-/* ------------------------------------------------------------------ */
-
-// Owner ideas T10 moved the tag mapping out of the route, unchanged, into
-// lib/revalidateTags.ts (so a test can call it); the route calls it. Read the
-// module the tags are minted in, and pin that the route still reaches it.
-const routeSource = fs.readFileSync(new URL('../revalidateTags.ts', import.meta.url), 'utf8');
-assert.match(
-  fs.readFileSync(new URL('../../app/api/revalidate/route.ts', import.meta.url), 'utf8'),
-  /tagsForEvent\(event, body\.data, SITE_ID\)/,
-);
-
-test('every tag this module mints is a tag /api/revalidate knows how to clear', () => {
-  for (const tag of [
-    ...collectionTags(SITE, COLLECTION),
-    ...integrationTags(SITE, 'stripe'),
-  ]) {
-    const prefix = tag.slice(0, tag.indexOf(':') + 1);
-    assert.ok(
-      routeSource.includes(`\`${prefix}\${`),
-      `/api/revalidate must clear a "${prefix}" tag, or reads tagged with it are uninvalidatable`,
-    );
-  }
-});
-
-/* ------------------------------------------------------------------ */
 /*  Wiring pins — the Phase 2 migrations                               */
 /* ------------------------------------------------------------------ */
 
@@ -82,12 +56,12 @@ const teamSource = fs.readFileSync(new URL('./team/index.tsx', import.meta.url),
 
 test('the shows read backing detail pages is cached AND tagged', () => {
   assert.match(showsSource, /clientFetchCached</);
-  assert.match(showsSource, /collectionTags\(SITE_ID, id\)/);
+  assert.match(showsSource, /collectionTags\(siteId, id\)/);
 });
 
 test('the team read backing detail pages is cached AND tagged', () => {
   assert.match(teamSource, /clientFetchCached</);
-  assert.match(teamSource, /collectionTags\(SITE_ID, id\)/);
+  assert.match(teamSource, /collectionTags\(siteId, id\)/);
 });
 
 test('the paginated shows read stays UNCACHED — its key comes off a public query string', () => {

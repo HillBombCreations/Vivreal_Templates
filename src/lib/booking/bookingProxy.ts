@@ -22,8 +22,9 @@
  *    visitor per business from `x-forwarded-for` (`checkRateLimit.js`
  *    `extractVisitorIp`). This app calls it from the server, so without the
  *    visitor's address every visitor of a site would share ONE bucket and the
- *    sixth request in ten minutes would be refused for the whole site. Read
- *    the way `/api/delivery-quote` reads it (`visitorAddress`).
+ *    sixth request in ten minutes would be refused for the whole site. The
+ *    caller passes `upstreamHeaders` (release E TPL-F416-1): the address from
+ *    CloudFront-Viewer-Address only, with the server-minted visitor token.
  *  - NO-STORE both ways. An open time or a booking is only true now.
  *  - What reaches the browser is the upstream `data` on success, and on a
  *    refusal only its stable `errorCode` (`BOOKING_OFF`, `SLOT_TAKEN`, ...),
@@ -59,11 +60,15 @@ const FIELDS: Record<Exclude<BookingRoute, 'slots'>, readonly string[]> = {
 const OBJECT_ID = /^[0-9a-f]{24}$/i;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-/** The upstream codes a refusal may carry to the browser. */
+/**
+ * The upstream codes a refusal may carry to the browser. TPL-8 (release E walk, the B6 note):
+ * `RATE_LIMITED` is Client's per-visitor limit (its 429), so a booking form can tell a rate limit
+ * from any other refusal; `BOOKING_LIMIT` is the shop's own daily ceiling, a different answer.
+ */
 const PASSTHROUGH_CODES: ReadonlySet<string> = new Set([
   'BOOKING_OFF', 'BOOKING_LIMIT', 'UNKNOWN_SERVICE', 'UNKNOWN_STAFF', 'DAY_OUT_OF_RANGE',
   'ONLINE_BOOKING_OFF', 'SLOT_TAKEN', 'BOOKING_LINK_INVALID', 'CANCEL_TOO_LATE', 'ALREADY_CANCELED',
-  'VALIDATION', 'GroupFrozen',
+  'VALIDATION', 'GroupFrozen', 'RATE_LIMITED',
 ]);
 
 export interface BookingRequestLike {
@@ -77,6 +82,8 @@ export interface BookingEnv {
   apiKey: string | undefined;
   clientApiUrl: string;
   siteId: string | undefined;
+  /** TPL-F416-1: the server token and the visitor's (src/lib/hosting/siteUpstream.ts), from CloudFront-Viewer-Address only. */
+  upstreamHeaders?: Record<string, string>;
 }
 
 export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; cache?: 'no-store' }) => Promise<{
@@ -153,21 +160,6 @@ export function mapUpstream(status: number, json: unknown): BookingAnswer {
   return { status: status >= 500 ? 502 : status, body: out };
 }
 
-/**
- * The visitor's address, as `/api/delivery-quote` reads it: CloudFront's
- * `CloudFront-Viewer-Address` (`ip:port`, IPv6 bracketed) first, else the
- * incoming `x-forwarded-for`. Empty when neither is present.
- */
-export function visitorAddress(headers: { get(name: string): string | null }): string {
-  const viewer = headers.get('cloudfront-viewer-address');
-  if (viewer) {
-    const lastColon = viewer.lastIndexOf(':');
-    const address = lastColon > 0 ? viewer.slice(0, lastColon) : viewer;
-    return address.replace(/^\[|\]$/g, '');
-  }
-  return headers.get('x-forwarded-for') ?? '';
-}
-
 const BAD_REQUEST: BookingAnswer = { status: 400, body: { errorCode: 'VALIDATION' } };
 
 /** The whole route: read, refuse or forward, map. Never throws. */
@@ -179,9 +171,7 @@ export async function handleBookingRoute(
 ): Promise<BookingAnswer> {
   if (!env.apiKey) return { status: 503, body: {} };
   const upstream = UPSTREAM[route];
-  const headers: Record<string, string> = { Authorization: env.apiKey };
-  const visitor = visitorAddress(request.headers);
-  if (visitor) headers['x-forwarded-for'] = visitor;
+  const headers: Record<string, string> = { ...(env.upstreamHeaders ?? {}), Authorization: env.apiKey };
   let url = `${env.clientApiUrl}${upstream.path}`;
   let body: string | undefined;
 

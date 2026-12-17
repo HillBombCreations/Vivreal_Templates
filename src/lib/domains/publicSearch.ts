@@ -411,8 +411,9 @@ export const DOMAIN_SEARCH_COPY = Object.freeze({
   // someone who has not heard of Vivreal yet. The heading below stays in the
   // owner's word.
   metaTitle: 'Get a Web Address (Domain Name) for Your Business | Vivreal',
+  // Release E, MU-02-G: MU-02's summary for this page (row 36), passed as drafted by VP-MU02 (release D).
   metaDescription:
-    'Search for the web address you want and see what it costs each year. Buy a new web address, use one you already own, or move one over to Vivreal.',
+    'Search for the web address you want and see what it costs each year. Buy a new one, use one you already own, or move one to Vivreal. No account needed to look.',
   heading: 'Get the web address for your business',
   intro:
     'Type the name you want and we will tell you whether it is free and what it costs. You do not need an account to look.',

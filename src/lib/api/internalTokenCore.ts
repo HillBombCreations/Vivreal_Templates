@@ -82,6 +82,26 @@ export function readInternalMeterConfig(env: Readonly<Record<string, string | un
  * non-empty `search`. A repeated `search` is a search (Express parses it to an
  * array, which Client counts as one), so the rule fails toward metering.
  */
+/**
+ * The minter's config from a site's credentials (release E, hosting design 6.2 review B4): the site's
+ * own derived key and group, validated by the same rule as the env values, or null when the site has
+ * none. One server serves many sites, so the key is the resolved site's, never a process value.
+ */
+export function meterConfigFor(credentials: { internalMeterKey: string | null; groupID: string } | null): InternalMeterConfig | null {
+  if (!credentials?.internalMeterKey) return null;
+  return readInternalMeterConfig({ INTERNAL_METER_KEY: credentials.internalMeterKey, INTERNAL_METER_GROUP_ID: credentials.groupID });
+}
+
+/**
+ * TPL-F416-4 (release E, R-F416): the token on EVERY Client API call, the version read included, so
+ * the Client API's key ceiling counts the shared server's reads in its `server` lane. Billing is not
+ * moved by it: the meter still counts a call as internal only when it is a render read
+ * (`isRenderReadRequest`, the Client API's own rule). Null without a config.
+ */
+export async function serverCallToken(config: InternalMeterConfig | null, nowMs: number): Promise<string | null> {
+  return config ? mintInternalToken(config, nowMs + INTERNAL_TOKEN_TTL_MS) : null;
+}
+
 export function isRenderReadRequest(path: string, method?: string): boolean {
   if ((method ?? 'GET').toUpperCase() !== 'GET') return false;
   let url: URL;

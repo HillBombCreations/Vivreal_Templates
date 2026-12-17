@@ -7,12 +7,13 @@ import { resolveVariant, getSafeFieldValue, resolveVariantableString } from "../
 import type { Dispatch, SetStateAction } from "react";
 import { parseCartQuote, type CartQuote } from "../../cartQuote.ts";
 import { bagLineStock, capQuantity, isOptionStock, isSharedStock, sharedAllowance } from "../../cartStock.ts";
-import { CHECKOUT_NO_LONGER_AVAILABLE, CHECKOUT_OUT_OF_STOCK, CHECKOUT_SHOP_RULE, type ShortStockLine } from "../../checkoutRequest.ts";
+import { CHECKOUT_NO_LONGER_AVAILABLE, CHECKOUT_ORDERS_PAUSED, CHECKOUT_OUT_OF_STOCK, CHECKOUT_SHOP_RULE, type ShortStockLine } from "../../checkoutRequest.ts";
 import { readDeliveryQuote, type CheckoutExtras, type DeliveryQuote } from "../../cart/cartSettings.ts";
 import { sitePath } from "../../sitePath.ts";
 import { cartMoney, parseCartPrice } from "../../cartPrice.ts";
 import { storefrontOf } from "../../storefront/storefrontConfig.ts";
 import { readSeasonOut, SEASON_ONLY_HEADLINE, type SeasonOut } from "../../seasonOut.ts";
+import { COUPON_UNCHECKED_COPY } from "../../couponPreview.ts";
 
 interface AddToCartProps {
   product: Product;
@@ -165,6 +166,17 @@ export class CheckoutUnavailableError extends Error {
     this.name = "CheckoutUnavailableError";
     if (priceIds) this.priceIds = priceIds;
     if (seasons) this.seasons = seasons;
+  }
+}
+
+/**
+ * Release E, ORDER-PAUSE (SV-12): thrown when checkout refused because the business is not taking orders. The bag
+ * shows the business's own message (or W-S5) above Checkout and keeps every line, choice and code.
+ */
+export class CheckoutOrdersPausedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CheckoutOrdersPausedError";
   }
 }
 
@@ -415,6 +427,9 @@ export async function handleCheckout({
     }
     throw new CheckoutUnavailableError(message, ids.length > 0 ? ids : undefined, Object.keys(seasons).length > 0 ? seasons : undefined);
   }
+  if (data.reason === CHECKOUT_ORDERS_PAUSED) {
+    throw new CheckoutOrdersPausedError(message);
+  }
   if (data.reason === CHECKOUT_OUT_OF_STOCK) {
     // Our own route already validated `items` (lib/checkoutRequest.ts).
     throw new CheckoutStockError(message, Array.isArray(data.items) ? (data.items as ShortStockLine[]) : undefined);
@@ -429,6 +444,8 @@ export interface CouponPreview {
   appliesToLineIds?: string[];
   newSubtotal?: number | null;
   reason?: string;
+  /** With reason `unchecked` (TPL-1): the route's sentence for the shopper. */
+  message?: string;
 }
 
 export interface CartLineItemInput {
@@ -460,8 +477,15 @@ export async function validateCoupon(
   const data = await res.json().catch(() => ({}));
 
   if (!res.ok) {
-    // Transport/validation error — treat as an invalid code so the cart shows
-    // the generic error copy rather than crashing.
+    // TPL-1 (D-W2-5): a rate limit or a failed hop never checked the code, so
+    // it is `unchecked`, drawn with the route's own sentence, never "isn't
+    // valid" (and a restored code stays stored, see promoCodeRestore.ts).
+    if (res.status === 429 || res.status >= 500) {
+      const message = typeof data?.error === "string" && data.error.trim() ? data.error : COUPON_UNCHECKED_COPY;
+      return { valid: false, reason: "unchecked", message };
+    }
+    // Any other refusal (a 400 for a malformed request): the generic invalid
+    // copy rather than a crash.
     return { valid: false, reason: data?.error ? "error" : "not_found" };
   }
 

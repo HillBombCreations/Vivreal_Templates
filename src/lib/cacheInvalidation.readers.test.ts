@@ -68,7 +68,7 @@ test('control: the name derivation matches the names the fence uses, and the rea
 test('REFUSE (section 6, N4): every src/app render that reads the shell is in FULL_READERS or KNOWN_READERS', () => {
   const readers = appSources().filter((relative) => SHELL_READ.test(fs.readFileSync(path.join(APP_DIR, relative), 'utf8')));
   assert.ok(readers.length >= 15, `the sweep found ${readers.length} shell readers; a sweep that finds few proves little`);
-  assert.ok(readers.includes('[slug]/page.tsx'), 'control: the ordinary page reads the shell');
+  assert.ok(readers.includes('sr/[site]/[v]/[slug]/page.tsx'), 'control: the ordinary page reads the shell');
   const undeclared = readers
     .map((relative) => ({ relative, name: readerNameFor(relative) }))
     .filter(({ name }) => name !== 'same-request' && !FULL_READERS.has(name) && !KNOWN_READERS.has(name));

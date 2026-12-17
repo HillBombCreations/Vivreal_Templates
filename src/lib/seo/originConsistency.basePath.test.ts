@@ -14,6 +14,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 process.env.VIVREAL_SITE_BASE_PATH = '/help';
+// Release E: the help centre is a `fixed` front-door build, the only mode that reads its origin.
+process.env.VIVREAL_SITE_MODE = 'fixed';
 process.env.NEXT_PUBLIC_SITE_URL = 'https://vivreal.io';
 delete process.env.SITE_LIFECYCLE;
 

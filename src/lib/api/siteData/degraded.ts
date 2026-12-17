@@ -1,5 +1,5 @@
 import type { SiteData } from '@/types/SiteData';
-import { isFloorValue } from '../snapshot/floorValue.ts';
+import { isFloorValue } from '../floor/floorValue.ts';
 
 /**
  * "The upstream did not answer" as a first-class state, distinct from every
@@ -169,7 +169,7 @@ export function refuseNegativeClaimFromFloor(siteData: object | null | undefined
   if (isFloorValue(siteData)) {
     refuseDegradedClaim(
       'a page-missing (404) verdict',
-      'the page list is the build-time snapshot (the live read failed), so a page created after the build cannot be ruled out',
+      'the page list is the floor copy (the live read failed), so a page created after it was kept cannot be ruled out',
     );
   }
 }

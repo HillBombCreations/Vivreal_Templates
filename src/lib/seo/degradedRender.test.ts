@@ -220,7 +220,7 @@ test('SOURCE PIN: the [slug] route asserts upstream health BEFORE it can notFoun
   // cacheTags.test.ts:94, and for the same reason: mutation testing proved a
   // deleted gate leaves the whole suite green.
   const source = readFileSync(
-    new URL('../../app/[slug]/page.tsx', import.meta.url),
+    new URL('../../app/sr/[site]/[v]/[slug]/page.tsx', import.meta.url),
     'utf8',
   );
   const guardAt = source.indexOf('assertUpstreamHealthy(siteData)');

@@ -12,9 +12,9 @@ import { rootSitemapXml } from '@/lib/seo/sitemapXml';
 // Rendered per request, in every render mode (RW-4 follow-up). The page list
 // reads the shell through the site version fence (`readerClassFor`, FULL), so a page
 // the instance already serves is in the list on the first read after a save,
-// and a failed probe never lists an older site. Under ISR (SITE_RENDER_MODE
-// isr) it used to be cached for 300 s, so a new page stayed out of the list
-// that long; with the gate unset it was already per request. The reads under
+// and a failed probe never lists an older site. Under the old per-app ISR
+// switch it used to be cached for 300 s, so a new page stayed out of the list
+// that long. The reads under
 // it are still data-cached, and the fence's one probe per 5 s per instance is
 // shared with every page and share image.
 export const dynamic = 'force-dynamic';
