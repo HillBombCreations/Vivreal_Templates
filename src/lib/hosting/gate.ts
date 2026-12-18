@@ -251,6 +251,19 @@ function trailingSlashRedirect(viewerPath: string, search: string, headers: Answ
   return refusal(308, headers, { location: `${trimmed}${search}` });
 }
 
+/**
+ * TPL-PREVIEW-HOST: the origin a site answer's own redirects are built on (the preview 307, an authored
+ * 301, a legacy 308). On the shared server it is the site's public address, `https://<host>`, from the
+ * host this gate resolved out of `/_h/<host>` behind the edge secret, so only a host the resolver
+ * answered as a site. The server's own URL names its listen address, which Next normalises to
+ * `localhost:8080` in `nextUrl` and then leaves absolute in a Location, so every preview link went to
+ * localhost. No request header (`Host`, `X-Forwarded-Host`) is read for it. A front door (no
+ * resolution) keeps the request's own origin, which Next answers relative there.
+ */
+export function siteRedirectOrigin(decision: Extract<GateDecision, { kind: 'site' }>, requestOrigin: string): string {
+  return decision.resolution ? `https://${decision.site.host}` : requestOrigin;
+}
+
 /** A picture route keeps its sandbox over every other policy. */
 function siteHeaders(viewerPath: string, headers: AnswerHeaders): AnswerHeaders {
   if (!isImageRoutePath(viewerPath)) return headers;
