@@ -71,8 +71,11 @@ jobs:
         id: slot
         run: |
           set -euo pipefail
-          if ! LIVE=$(aws cloudformation describe-stacks --stack-name "$STACK" \
-                --query "Stacks[0].Parameters[?ParameterKey=='LiveSlot'].ParameterValue | [0]" --output text 2>/dev/null); then
+          param() {
+            aws cloudformation describe-stacks --stack-name "$STACK" \
+              --query "Stacks[0].Parameters[?ParameterKey=='$1'].ParameterValue | [0]" --output text
+          }
+          if ! LIVE=$(param LiveSlot 2>/dev/null); then
             LIVE=none
           fi
           case "$LIVE" in
@@ -81,8 +84,17 @@ jobs:
             none|None) LIVE=none; IDLE=blue ;;
             *) echo "::error::LiveSlot reads '$LIVE'"; exit 1 ;;
           esac
-          echo "live=$LIVE" >> "$GITHUB_OUTPUT"; echo "idle=$IDLE" >> "$GITHUB_OUTPUT"
-          echo "live slot: $LIVE, idle slot: $IDLE"
+          # The slots' code hashes. Empty on a stack that has no server yet: a new stack, or one whose first slot
+          # deploy rolled back (STOP-B6), so the first release's both-slot publish runs again from either.
+          BLUE_SHA=; GREEN_SHA=
+          if [ "$LIVE" != none ]; then
+            BLUE_SHA=$(param BlueCodeSha256); GREEN_SHA=$(param GreenCodeSha256)
+            if [ "$BLUE_SHA" = None ]; then BLUE_SHA=; fi
+            if [ "$GREEN_SHA" = None ]; then GREEN_SHA=; fi
+          fi
+          if [ -z "$BLUE_SHA" ]; then FIRST=true; else FIRST=false; fi
+          { echo "live=$LIVE"; echo "idle=$IDLE"; echo "first=$FIRST"; echo "blue_sha=$BLUE_SHA"; echo "green_sha=$GREEN_SHA"; } >> "$GITHUB_OUTPUT"
+          echo "live slot: $LIVE, idle slot: $IDLE, first release: $FIRST"
 
       # ---------------------------------------------------------------- build-idle
       - name: Checkout the release commit
@@ -119,12 +131,17 @@ jobs:
         run: bash scripts/pack-origin.sh "$GITHUB_SHA" "$RUNNER_TEMP/origin"
 
       # The first release creates the stack with its buckets only, then publishes the same build into both slots,
-      # blue live. Every later release touches the idle slot's two parameters alone.
+      # blue live; both slots share one version until they differ (the template's contract). A stack with no server
+      # yet (its first slot deploy rolled back) takes the same both-slot publish. Every later release touches the idle
+      # slot's two parameters alone, and refuses a build whose code equals the live slot's (nothing to flip to).
       - name: Publish the package into the idle slot
         if: inputs.action == 'build-idle'
         env:
           LIVE: ${{ steps.slot.outputs.live }}
           IDLE: ${{ steps.slot.outputs.idle }}
+          FIRST: ${{ steps.slot.outputs.first }}
+          BLUE_SHA: ${{ steps.slot.outputs.blue_sha }}
+          GREEN_SHA: ${{ steps.slot.outputs.green_sha }}
           EDGE_SECRET_ID: ${{ vars.SITES_EDGE_SECRET_ID }}
           FLEET_CREDENTIAL_SECRET_ID: ${{ vars.SITES_FLEET_CREDENTIAL_SECRET_ID }}
           PARKED_QUEUE_NAME: ${{ vars.SITES_PARKED_QUEUE_NAME }}
@@ -134,6 +151,12 @@ jobs:
           set -euo pipefail
           KEY="artifact/$GITHUB_SHA.zip"
           CODE_SHA=$(cat "$RUNNER_TEMP/origin/origin-$GITHUB_SHA.sha256")
+          if [ "$FIRST" = false ]; then
+            if [ "$LIVE" = blue ]; then LIVE_SHA=$BLUE_SHA; else LIVE_SHA=$GREEN_SHA; fi
+            if [ "$CODE_SHA" = "$LIVE_SHA" ]; then
+              echo "::error::this build's code equals the live slot's ($LIVE); nothing is built and there is nothing to flip to"; exit 1
+            fi
+          fi
           TOPIC=$(aws ssm get-parameter --name "$ALARM_TOPIC_PARAMETER" --query Parameter.Value --output text)
           [[ "$TOPIC" =~ ^arn:aws:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]+$ ]] || { echo "::error::the alarm topic parameter does not hold an SNS ARN"; exit 1; }
           NAMES=(EdgeSecretId="$EDGE_SECRET_ID" FleetCredentialSecretId="$FLEET_CREDENTIAL_SECRET_ID"
@@ -146,7 +169,7 @@ jobs:
           BUCKET=$(aws cloudformation describe-stacks --stack-name "$STACK" \
             --query "Stacks[0].Outputs[?OutputKey=='ArtifactBucket'].OutputValue | [0]" --output text)
           aws s3 cp "$RUNNER_TEMP/origin/origin-$GITHUB_SHA.zip" "s3://$BUCKET/$KEY" --only-show-errors
-          if [ "$LIVE" = none ]; then
+          if [ "$FIRST" = true ]; then
             SLOTS=(BlueArtifactKey="$KEY" BlueCodeSha256="$CODE_SHA" GreenArtifactKey="$KEY" GreenCodeSha256="$CODE_SHA")
           elif [ "$IDLE" = blue ]; then
             SLOTS=(BlueArtifactKey="$KEY" BlueCodeSha256="$CODE_SHA")
@@ -163,7 +186,8 @@ jobs:
           {
             echo "## Idle slot built"
             echo ""
-            echo "Commit \`$GITHUB_SHA\` is in the \`$IDLE\` slot (live: \`$AFTER\`). CodeSha256 \`$CODE_SHA\`."
+            if [ "$FIRST" = true ]; then SLOT="blue and green"; else SLOT=$IDLE; fi
+            echo "Commit \`$GITHUB_SHA\` is in the \`$SLOT\` slot (live: \`$AFTER\`). CodeSha256 \`$CODE_SHA\`."
             echo "Next: release-frontdoors, then the classified diff of \`$IDLE\` for an owner, then flip."
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -240,13 +264,29 @@ jobs:
         env:
           LIVE: ${{ steps.slot.outputs.live }}
           IDLE: ${{ steps.slot.outputs.idle }}
+          FIRST: ${{ steps.slot.outputs.first }}
+          BLUE_SHA: ${{ steps.slot.outputs.blue_sha }}
+          GREEN_SHA: ${{ steps.slot.outputs.green_sha }}
           ACTION: ${{ inputs.action }}
           DIFF_SHA256: ${{ inputs.diff_sha256 }}
         run: |
           set -euo pipefail
           [ "$LIVE" != none ] || { echo "::error::no stack yet"; exit 1; }
+          [ "$FIRST" = false ] || { echo "::error::no server yet; run build-idle first"; exit 1; }
           if [ "$ACTION" = flip ]; then
             [[ "$DIFF_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::flip needs diff_sha256, the classified diff an owner read"; exit 1; }
+          fi
+          # Equal slots share one version, which the live alias already serves; the template keeps blue live while
+          # they are equal (its rule EqualSlotsBlueLive), so the flip changes nothing and moves no parameter.
+          if [ "$BLUE_SHA" = "$GREEN_SHA" ]; then
+            echo "both slots hold the same code; the live alias already serves it, live slot stays $LIVE"
+            {
+              echo "## $ACTION: nothing to flip"
+              echo ""
+              echo "Both slots hold the same code (CodeSha256 \`$BLUE_SHA\`), so the live alias already serves it."
+              echo "Live slot stays \`$LIVE\`. Diff read: \`${DIFF_SHA256:-none (flip-back)}\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
           KEEP=()
           for P in BlueArtifactKey GreenArtifactKey BlueCodeSha256 GreenCodeSha256 EdgeSecretId FleetCredentialSecretId \
