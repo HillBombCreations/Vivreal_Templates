@@ -13,6 +13,13 @@ Description: >-
 #   parameter-only update (the flip, or the flip back) moves the fleet. The idle slot is built by changing ITS
 #   artifact key and code hash alone; the function's own code is always the idle slot's, so a build never touches
 #   the live version. A replaced version is retained, so the flip back needs no build.
+# - Equal slots share ONE version (STOP-B6). Lambda publishes no second version of unchanged code: a second publish
+#   answers with the first one's number, which CloudFormation refuses as a resource it already holds. So while the
+#   two code hashes are equal (the first release puts the same build in both), only BlueVersion exists and all three
+#   aliases use it; the first build into green with a new hash creates GreenVersion then. Equal slots need blue live
+#   (the rule below): with green live, the next build goes into blue, and green's old code could not be published
+#   again. The release workflow therefore makes no flip while the hashes are equal (it is a no-op: the live alias
+#   already serves that build) and refuses a build whose code equals the live slot's.
 # - Resource names: function and roles vivreal-sites-*, buckets vr-sites-* (9.1's deploy-role prefixes).
 # - Every resource and secret name that is not this stack's own comes in as a parameter with no default (F-TPL-1):
 #   the release workflow reads them from the repository's variables.
@@ -106,10 +113,19 @@ Rules:
         AssertDescription: a code hash needs its artifact key
       - Assert: !Equals [!Ref GreenCodeSha256, '']
         AssertDescription: a code hash needs its artifact key
+  # Equal slots share BlueVersion, so blue must be the live slot while they are equal (the contract above).
+  EqualSlotsBlueLive:
+    RuleCondition: !Equals [!Ref BlueCodeSha256, !Ref GreenCodeSha256]
+    Assertions:
+      - Assert: !Equals [!Ref LiveSlot, blue]
+        AssertDescription: while both slots hold the same code, blue stays the live slot (there is nothing to flip to)
 
 Conditions:
   ServerOn: !Not [!Equals [!Ref BlueArtifactKey, '']]
   LiveIsBlue: !Equals [!Ref LiveSlot, blue]
+  SlotsDiffer: !Not [!Equals [!Ref BlueCodeSha256, !Ref GreenCodeSha256]]
+  # Green publishes its own version only when its code differs from blue's; equal slots share BlueVersion.
+  GreenOwnVersion: !And [!Condition ServerOn, !Condition SlotsDiffer]
   UnknownHostActionsOn: !Equals [!Ref UnknownHostActions, 'true']
 
 Resources:
@@ -249,7 +265,8 @@ Resources:
           VIVREAL_PARKED_QUEUE_URL: !Sub 'https://sqs.${AWS::Region}.amazonaws.com/${AWS::AccountId}/${ParkedQueueName}'
 
   # A version publishes the function's code as it stands, so each slot's version is replaced only when that slot's
-  # code hash changes, right after the function took that slot's zip. Retained when replaced: the flip back needs it.
+  # code hash changes, right after the function took that slot's zip. Retained when replaced or removed: the flip back
+  # needs it. GreenVersion exists only while the slots differ (GreenOwnVersion).
   BlueVersion:
     Type: AWS::Lambda::Version
     Condition: ServerOn
@@ -262,7 +279,7 @@ Resources:
 
   GreenVersion:
     Type: AWS::Lambda::Version
-    Condition: ServerOn
+    Condition: GreenOwnVersion
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
@@ -284,7 +301,7 @@ Resources:
     Properties:
       FunctionName: !Ref ServerFunction
       Name: green
-      FunctionVersion: !GetAtt GreenVersion.Version
+      FunctionVersion: !If [GreenOwnVersion, !GetAtt GreenVersion.Version, !GetAtt BlueVersion.Version]
 
   # The sites distribution's origin. Its URL never changes; LiveSlot moves the version under it (design 6.5).
   LiveAlias:
@@ -293,7 +310,7 @@ Resources:
     Properties:
       FunctionName: !Ref ServerFunction
       Name: live
-      FunctionVersion: !If [LiveIsBlue, !GetAtt BlueVersion.Version, !GetAtt GreenVersion.Version]
+      FunctionVersion: !If [GreenOwnVersion, !If [LiveIsBlue, !GetAtt BlueVersion.Version, !GetAtt GreenVersion.Version], !GetAtt BlueVersion.Version]
 
   LiveUrl:
     Type: AWS::Lambda::Url

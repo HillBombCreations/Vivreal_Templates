@@ -110,7 +110,11 @@ test('LiveSlot: blue or green, no default (every deploy passes UsePreviousValue)
   assert.ok(live, 'LiveSlot is a parameter');
   assert.equal(field(live, 'AllowedValues'), '[blue, green]');
   assert.equal(field(live, 'Default'), null);
-  assert.equal(field(resources.get('LiveAlias'), 'FunctionVersion'), '!If [LiveIsBlue, !GetAtt BlueVersion.Version, !GetAtt GreenVersion.Version]');
+  // Equal slots share BlueVersion (STOP-B6); scripts/originSlotVersions.test.mjs evaluates this across every transition.
+  assert.equal(
+    field(resources.get('LiveAlias'), 'FunctionVersion'),
+    '!If [GreenOwnVersion, !If [LiveIsBlue, !GetAtt BlueVersion.Version, !GetAtt GreenVersion.Version], !GetAtt BlueVersion.Version]',
+  );
 });
 
 test('slots: the function holds the IDLE slot\'s zip, so a build never republishes the live version; replaced versions are kept', () => {
