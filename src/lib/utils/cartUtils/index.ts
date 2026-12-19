@@ -6,7 +6,7 @@ import type { Product } from "@/types/Products";
 import { resolveVariant, getSafeFieldValue, resolveVariantableString } from "../variantUtils/index.ts";
 import type { Dispatch, SetStateAction } from "react";
 import { parseCartQuote, type CartQuote } from "../../cartQuote.ts";
-import { bagLineStock, capQuantity, isOptionStock, isSharedStock, sharedAllowance } from "../../cartStock.ts";
+import { bagLineStock, capQuantity, isOptionStock, isSharedStock, sharedAllowance, withSharedLines } from "../../cartStock.ts";
 import { CHECKOUT_NO_LONGER_AVAILABLE, CHECKOUT_ORDERS_PAUSED, CHECKOUT_OUT_OF_STOCK, CHECKOUT_SHOP_RULE, type ShortStockLine } from "../../checkoutRequest.ts";
 import { readDeliveryQuote, type CheckoutExtras, type DeliveryQuote } from "../../cart/cartSettings.ts";
 import { sitePath } from "../../sitePath.ts";
@@ -61,7 +61,9 @@ export function handleAddToCart({
   // shopper (`addRefusal` says so) and the bag is left as it is: never a line
   // of 0, which checkout refuses (T-385 review B1).
   const shared = stock !== undefined && isSharedStock(product);
-  const cap = shared ? sharedAllowance(cart, product._id, cartKey, stock) : stock;
+  // F411 N10: the product's lines saved before the shared count join it first.
+  const pooled = shared ? withSharedLines(cart, product._id, stock) : cart;
+  const cap = shared ? sharedAllowance(pooled, product._id, cartKey, stock) : stock;
   if (cap === 0) return false;
   const newQty = capQuantity(existing ? existing.quantity + quantity : quantity, cap);
 
@@ -79,7 +81,7 @@ export function handleAddToCart({
     ...(isOptionStock(product) ? { optionStock: true as const } : {}),
   };
 
-  setCart((prev) => ({ ...prev, [cartKey]: item }));
+  setCart((prev) => ({ ...(shared ? withSharedLines(prev, product._id, stock) : prev), [cartKey]: item }));
   return true;
 }
 
@@ -309,7 +311,9 @@ export function addRefusal(
   // product's other options, so this one is sold out too.
   const cartKey = `${product._id}_${variant}`;
   const sharedGone =
-    typeof stock === "number" && isSharedStock(product) && sharedAllowance(cart, product._id, cartKey, stock) === 0;
+    typeof stock === "number" &&
+    isSharedStock(product) &&
+    sharedAllowance(withSharedLines(cart, product._id, stock), product._id, cartKey, stock) === 0;
   if (stock === 0 || sharedGone) {
     return { title: soldWord.trim() || "Sold out", description: soldOutMessage(soldWord) };
   }

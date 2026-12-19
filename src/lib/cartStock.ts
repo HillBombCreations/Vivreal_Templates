@@ -229,6 +229,7 @@ export function capQuantity(quantity: number, stock: number | undefined): number
  * size, which the bag knows by `bagLineStock`'s own test (no `default_price`,
  * a size-to-variation `checkoutIdentifier` map) plus a `price` map. A Square
  * product with only a scalar id stays uncapped (`bagLineStock`), so never shared.
+ * F411 N9: a count that is not a finite number (NaN, Infinity) is no count.
  */
 export function isSharedStock(product: {
   default_price?: unknown;
@@ -236,9 +237,28 @@ export function isSharedStock(product: {
   price?: unknown;
   stock?: unknown;
 }): boolean {
-  if (typeof product.stock !== "number") return false;
+  if (typeof product.stock !== "number" || !Number.isFinite(product.stock)) return false;
   if (product.default_price != null) return isPlainObject(product.default_price);
   return isPlainObject(product.checkoutIdentifier) && isPlainObject(product.price);
+}
+
+/**
+ * F411 N10: a bag saved before the shared count (release B, BR-13) holds the
+ * product's lines with no `sharedStock` mark, and often no `stock`, so the
+ * pool below never saw them and they stayed uncapped until that size was added
+ * again. When the shopper adds any option of a product read as shared now,
+ * every line of it in the bag joins the pool at the count read now (`stock`).
+ * A line already marked keeps what it stored. The bag is returned unchanged
+ * (the same object) when no line needs it.
+ */
+export function withSharedLines(cart: Cart, productId: string, stock: number): Cart {
+  let next: Cart | null = null;
+  for (const [key, line] of Object.entries(cart)) {
+    if (line._id !== productId || line.sharedStock === true) continue;
+    next ??= { ...cart };
+    next[key] = { ...line, stock, sharedStock: true };
+  }
+  return next ?? cart;
 }
 
 /**

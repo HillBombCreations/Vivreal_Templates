@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
-import { trackedStock, type StockProvider } from "./cartStock.ts";
+import { isSharedStock, trackedStock, type StockProvider } from "./cartStock.ts";
 
 /**
  * The shared tracked-stock table (#189 review concern C). The same file lives
@@ -91,4 +91,48 @@ test("control (T-385S): the Square shared-count case is found by its new name, t
   assert.ok(c, "the Square shared-count case is found by its new name");
   assert.equal(table.cases.some((x) => x.name === "square sized, a plain count is untracked"), false, "the old case name is gone");
   assert.notDeepEqual(trackedStock(c.provider, c.objectValue, c.lineId), { tracked: false, available: null });
+});
+
+/**
+ * F411 N8: the table does not say which product the bag counts as ONE count
+ * across its options (`isSharedStock`), so the bag and Client could drift on
+ * it unseen. VR_Client_API owns the file, so the verdict is pinned here, case
+ * by case: every case is named in exactly one list below, and a case added to
+ * the table (its hash moves) fails until it is placed. The product is built
+ * the way the bag holds it: Stripe's `default_price` and `stock`; Square's
+ * `price`, `stock` and a size-to-variation `checkoutIdentifier` map (the
+ * renderer's shape), or the scalar variation id when no sizes are stored.
+ */
+const SHARED_CASES: readonly string[] = [
+  "stripe sized, a plain count is one shared count",
+  "stripe sized, the shared count for another size",
+  "stripe sized, an id the map does not hold is unavailable",
+  "square sized, a plain count is one shared count",
+];
+
+const bagProductOf = (c: StockCase) => {
+  const o = c.objectValue;
+  if (c.provider === "stripe") return { default_price: o.default_price, stock: o.stock };
+  const sizes = Array.isArray(o.squareVariations)
+    ? Object.fromEntries((o.squareVariations as Array<{ name: string; variationId: string }>).map((v) => [v.name, v.variationId])) // the table's own shape
+    : o.variationId;
+  return { checkoutIdentifier: sizes, price: o.price, stock: o.stock };
+};
+
+test("[F411 N8 ALLOW] each case the table holds as one shared count is shared in the bag", () => {
+  const names = new Set(table.cases.map((c) => c.name));
+  for (const name of SHARED_CASES) assert.ok(names.has(name), `the table holds "${name}"`);
+  for (const c of table.cases.filter((x) => SHARED_CASES.includes(x.name))) {
+    assert.equal(isSharedStock(bagProductOf(c)), true, c.name);
+  }
+});
+
+test("[F411 N8 REFUSE] every other case is not shared in the bag, and each shared case is a plain count on options", () => {
+  for (const c of table.cases.filter((x) => !SHARED_CASES.includes(x.name))) {
+    assert.equal(isSharedStock(bagProductOf(c)), false, c.name);
+  }
+  for (const c of table.cases.filter((x) => SHARED_CASES.includes(x.name))) {
+    assert.equal(typeof c.objectValue.stock, "number", c.name);
+    assert.ok(isPlainObject(c.provider === "square" ? c.objectValue.price : c.objectValue.default_price), c.name);
+  }
 });

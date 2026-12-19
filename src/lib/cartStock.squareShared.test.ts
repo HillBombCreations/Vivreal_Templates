@@ -150,3 +150,49 @@ test("[T-385S ALLOW] the Stripe rule is unchanged", () => {
   );
   assert.equal(cartStock.bagLineStock({ default_price: sizes, stock: 6 }, "price_large"), 6);
 });
+
+// F411 N9: a count that is not a finite number is no count, so never one shared count.
+test("[F411 N9 REFUSE] NaN and Infinity read as not shared, on Stripe and Square alike", () => {
+  const sizes = { Small: "price_s", Large: "price_l" };
+  for (const stock of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.equal(cartStock.isSharedStock({ default_price: sizes, stock }), false, `stripe ${stock}`);
+    assert.equal(cartStock.isSharedStock(galette(stock)), false, `square ${stock}`);
+  }
+});
+
+test("[F411 N9 ALLOW] a real number still reads shared (the control)", () => {
+  assert.equal(cartStock.isSharedStock({ default_price: { Small: "price_s" }, stock: 6 }), true);
+  assert.equal(cartStock.isSharedStock(galette(6)), true);
+  assert.equal(cartStock.isSharedStock(galette(0)), true);
+});
+
+// F411 N10: a bag saved before BR-13 holds the galette's lines with no shared mark and no count.
+const savedBeforeShared = (): Cart => ({
+  galette_Small: { _id: "galette", quantity: 5, name: "Galette (Small)", price: "$4.50", priceID: "sq_s", imageUrl: "", variant: "Small" },
+});
+
+test("[F411 N10 REFUSE] a saved Square bag is capped: adding another size gets only what the old line leaves", () => {
+  const { added, cart } = add(galette(6), "Large", 4, savedBeforeShared());
+  assert.equal(added, true);
+  assert.equal(cart["galette_Large"]?.quantity, 1, "Large gets what the saved Small leaves of 6");
+  assert.equal(sumOf(cart), 6);
+  assert.equal(cart["galette_Small"]?.sharedStock, true, "the saved line joins the count");
+  assert.equal(cart["galette_Small"]?.stock, 6);
+  assert.equal(cartStock.atLineCap(cart, "galette_Small"), true, "its + is off now");
+  assert.equal(cartStock.nextLineQuantity(cart, "galette_Small", 9), 5);
+
+  const full = add(galette(5), "Large", 1, savedBeforeShared());
+  assert.equal(full.added, false, "with the count already in the saved line, another size is sold out");
+  assert.deepEqual(addRefusal(galette(5), "Large", savedBeforeShared()), { title: "Sold out", description: SOLD_OUT_ITEM_MESSAGE });
+});
+
+test("[F411 N10 ALLOW] a bag already marked, or another product's lines, are left as they are", () => {
+  let cart: Cart = {};
+  ({ cart } = add(galette(6), "Small", 2, cart));
+  assert.equal(cartStock.withSharedLines(cart, "galette", 6), cart, "nothing to join: the same bag");
+  const other: Cart = { tart_Small: { _id: "tart", quantity: 9, name: "Tart", price: "$3", priceID: "sq_t", imageUrl: "", variant: "Small" } };
+  assert.equal(cartStock.withSharedLines(other, "galette", 6), other);
+  const { cart: next } = add(galette(6), "Large", 1, { ...other, ...cart });
+  assert.deepEqual(next["tart_Small"], other["tart_Small"], "another product's saved line is untouched");
+  assert.equal(next["galette_Large"]?.quantity, 1);
+});
