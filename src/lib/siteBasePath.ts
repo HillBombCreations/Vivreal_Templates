@@ -40,14 +40,23 @@ export function readSiteBasePath(raw: string | undefined): string {
  * so this site's `robots.txt` lists their sitemaps too. A comma list; every
  * entry passes the base path grammar above. Unset or empty: none, every
  * site's build unchanged. Anything else throws, so the build fails.
+ *
+ * REVIEW-NOTES-LATE-D (Templates #233 note 1): each entry once, and never this
+ * site's own base path (`ownBasePath`, SITE_BASE_PATH as read): a repeat
+ * printed the same `Sitemap:` line twice, and the site's own path is its own
+ * sitemap, not another site's. Either throws.
  */
-export function readSitePathSites(raw: string | undefined): string[] {
+export function readSitePathSites(raw: string | undefined, ownBasePath = ''): string[] {
   if (raw === undefined || raw === '') return [];
   const entries = raw.split(',');
+  const seen = new Set<string>();
   for (const entry of entries) {
     if (!BASE_PATH_GRAMMAR.test(entry) || RESERVED_BASE_PATHS.has(entry)) {
       throw new Error(`SITE_PATH_SITES must be a comma list of lowercase path segments such as /help, got ${raw}`);
     }
+    if (seen.has(entry)) throw new Error(`SITE_PATH_SITES names ${entry} twice, got ${raw}`);
+    if (entry === ownBasePath) throw new Error(`SITE_PATH_SITES names this site's own base path ${entry}, got ${raw}`);
+    seen.add(entry);
   }
   return entries;
 }

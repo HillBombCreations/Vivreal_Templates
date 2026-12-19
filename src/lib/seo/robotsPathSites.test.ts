@@ -105,3 +105,27 @@ test('B1: robots reads the inlined name only, never the run-time SITE_PATH_SITES
   assert.match(code, /process\.env\.VIVREAL_SITE_PATH_SITES/);
   assert.doesNotMatch(code, /process\.env\.SITE_PATH_SITES/);
 });
+
+// REVIEW-NOTES-LATE-D (Templates #233 note 1): one Sitemap: line per site; a repeat, or this site's own base path, fails the build.
+test('B1 ALLOW: each listed site gives one Sitemap: line, no line twice', async () => {
+  const { readSitePathSites } = await import('../siteBasePath.ts');
+  assert.deepEqual(readSitePathSites('/help,/guides'), ['/help', '/guides']);
+  assert.deepEqual(readSitePathSites('/guides', '/help'), ['/guides'], 'another path than its own passes on a base path site');
+  assert.equal((await shippedConfigWith('/help,/guides')).env?.VIVREAL_SITE_PATH_SITES, '/help,/guides');
+});
+
+test('B1 REFUSE: a site named twice, or this site\'s own base path, fails next.config, so the build fails', async () => {
+  for (const value of ['/help,/help', '/guides,/help,/guides']) {
+    await assert.rejects(shippedConfigWith(value), /^Error: SITE_PATH_SITES names \/[a-z]+ twice, got /, value);
+  }
+  const { readSitePathSites } = await import('../siteBasePath.ts');
+  assert.throws(() => readSitePathSites('/help', '/help'), { message: "SITE_PATH_SITES names this site's own base path /help, got /help" });
+  const prior = process.env.SITE_BASE_PATH;
+  process.env.SITE_BASE_PATH = '/help';
+  try {
+    await assert.rejects(shippedConfigWith('/guides,/help'), { message: "SITE_PATH_SITES names this site's own base path /help, got /guides,/help" });
+  } finally {
+    if (prior === undefined) delete process.env.SITE_BASE_PATH;
+    else process.env.SITE_BASE_PATH = prior;
+  }
+});

@@ -401,7 +401,10 @@ from this same `stable` branch. vivreal-hq
   `SITE_BASE_PATH` (a wrong value FAILS the build) and inlined as
   `VIVREAL_SITE_PATH_SITES`. `robots.txt` (`src/lib/seo/robotsPolicy.ts`, the
   inlined value only) then lists one more `Sitemap:` line per entry on a live
-  site; a demo lists none. Unset on every other site: robots.txt unchanged.
+  site, at the host's origin (`<origin><entry>/sitemap.xml`, never under this
+  site's own base path); a demo lists none. Each entry once, and never this
+  site's own `SITE_BASE_PATH`: either fails the build. Unset on every other
+  site: robots.txt unchanged.
 - **What Next prefixes itself:** `Link`, `router.push`/`replace`,
   `redirect()`/`permanentRedirect()`, `headers()`, `rewrites()` sources and
   destinations, `/_next` assets. Do not wrap these
@@ -416,9 +419,9 @@ from this same `stable` branch. vivreal-hq
   every hand-built `Location`, middleware's redirects (`new URL(sitePath(t),
   request.url)`), the beacon's page path. `usePathname()` and middleware's
   `nextUrl.pathname` are WITHOUT the base; `window.location.pathname` is WITH it.
-- **Absolute addresses** (canonical, sitemap, robots `Sitemap:`, JSON-LD `url`,
-  OG, feed, IndexNow key location) use `resolveSitePublicBase` (origin plus
-  base). The ORIGIN stays for the `#organization` id, the IndexNow host and
+- **Absolute addresses** (canonical, sitemap, this site's own robots `Sitemap:`,
+  JSON-LD `url`, OG, feed, IndexNow key location) use `resolveSitePublicBase`
+  (origin plus base); the other sites' `Sitemap:` lines use the host's origin. The ORIGIN stays for the `#organization` id, the IndexNow host and
   checkout. Breadcrumbs keep the origin and put the base on each crumb path,
   because the renderer resolves crumbs against the origin.
 - **The renderer** gets the base three ways: `NextSiteRendererProvider

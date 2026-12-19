@@ -64,7 +64,7 @@ const siteBasePath = readSiteBasePath(process.env.SITE_BASE_PATH);
 // value fails the build, and inlined the same way, so robots.txt never reads
 // the run-time environment (src/lib/seo/robotsPolicy.ts). Unset everywhere
 // else: an empty value, robots.txt unchanged.
-const sitePathSites = readSitePathSites(process.env.SITE_PATH_SITES);
+const sitePathSites = readSitePathSites(process.env.SITE_PATH_SITES, siteBasePath);
 // Release E (hosting design 6.3, plan 7.2 "Front-door site mode"): `fixed` on the two front-door
 // builds only, unset on the shared server. Baked in here like the base path, because a name reaches
 // the running server through the environment only if the app's stored build spec copies it, and this
