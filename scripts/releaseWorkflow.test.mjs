@@ -385,23 +385,39 @@ test('STOP-B6 flip ALLOW and REFUSE: equal slots flip nothing (exit 0, no update
 // TPL-234-NOTES N4 and PORTAL-AUTOBUILD-SCRIPT: the front-door check, run as the workflow runs it. `list-apps` answers an
 // app's repository or its app-level VIVREAL_SITE_MODE (by the query it is asked); `get-branch` its stable branch's.
 // `get-app` is refused as the release role refuses it (it grants no amplify:GetApp; Templates #240 review 1 B2), so a
-// step that calls it fails here as it would on the first real run.
+// step that calls it fails here as it would on the first real run. `list-apps` answers as the CLI does in text output
+// (review 1 pass 2 B1): the query runs on each of three pages and the app sits on page 2, so a `| [0]` query prints
+// None for pages 1 and 3 and a plain one prints nothing for them.
 const FRONT_DOORS = 'Refuse unless both front doors are this repository\'s apps, built in the fixed mode';
 const FAKE_DOORS = `
 aws() {
   echo "aws $*" >> "$RUNNER_TEMP/calls.log"
-  local id var=""
+  local id app="" var="" first="" list="" page present
   case "$*" in
     "amplify get-app "*) echo "An error occurred (AccessDeniedException) when calling the GetApp operation: User: arn:aws:sts::invented-account:assumed-role/invented is not authorized to perform: amplify:GetApp" >&2; return 254 ;;
   esac
   for id in mkt help; do
     case "$*" in
-      "amplify list-apps --query apps[?appId=='$id'].repository | [0] --output text") var="FAKE_REPO_$id" ;;
-      "amplify list-apps --query apps[?appId=='$id'].environmentVariables.VIVREAL_SITE_MODE | [0] --output text") var="FAKE_APPMODE_$id" ;;
-      "amplify get-branch --app-id $id --branch-name stable --query branch.environmentVariables.VIVREAL_SITE_MODE --output text") var="FAKE_BRANCHMODE_$id" ;;
+      "amplify list-apps --query apps[?appId=='$id'].repository --output text") app=$id var="FAKE_REPO_$id" list=1 ;;
+      "amplify list-apps --query apps[?appId=='$id'].repository | [0] --output text") app=$id var="FAKE_REPO_$id" list=1 first=1 ;;
+      "amplify list-apps --query apps[?appId=='$id'].environmentVariables.VIVREAL_SITE_MODE --output text") app=$id var="FAKE_APPMODE_$id" list=1 ;;
+      "amplify list-apps --query apps[?appId=='$id'].environmentVariables.VIVREAL_SITE_MODE | [0] --output text") app=$id var="FAKE_APPMODE_$id" list=1 first=1 ;;
+      "amplify get-branch --app-id $id --branch-name stable --query branch.environmentVariables.VIVREAL_SITE_MODE --output text") app=$id var="FAKE_BRANCHMODE_$id" ;;
     esac
   done
   [ -n "$var" ] || { echo "unexpected aws $*" >&2; return 99; }
+  if [ -n "$list" ]; then
+    case "\${!var:-}" in
+      *Exception) echo "An error occurred (\${!var}) when calling the ListApps operation: not authorized" >&2; return 254 ;;
+    esac
+    present="FAKE_REPO_$app"
+    for page in 1 2 3; do
+      if [ "$page" = 2 ] && [ -n "\${!present:-}" ]; then echo "\${!var:-None}"
+      elif [ -n "$first" ]; then echo None
+      fi
+    done
+    return 0
+  fi
   case "\${!var:-None}" in
     *Exception) echo "An error occurred (\${!var}) when calling the operation: User: arn:aws:sts::invented-account:assumed-role/invented is not authorized" >&2; return 254 ;;
     *) echo "\${!var:-None}" ;;
@@ -432,7 +448,7 @@ test('N4 ALLOW: both front doors read fixed, from the branch or (branch unset) f
   assert.match(r.out, /front door mkt: this repository, fixed mode\nfront door help: this repository, fixed mode/);
   assert.equal(r.calls.length, 5, 'help read its branch, then the app-level value');
   for (const c of r.calls) {
-    assert.match(c, /^aws amplify (list-apps --query apps\[\?appId=='(mkt|help)'\]\.(repository|environmentVariables\.VIVREAL_SITE_MODE) \| \[0\]|get-branch --app-id (mkt|help) --branch-name stable --query branch\.environmentVariables\.VIVREAL_SITE_MODE) --output text$/, c);
+    assert.match(c, /^aws amplify (list-apps --query apps\[\?appId=='(mkt|help)'\]\.(repository|environmentVariables\.VIVREAL_SITE_MODE)|get-branch --app-id (mkt|help) --branch-name stable --query branch\.environmentVariables\.VIVREAL_SITE_MODE) --output text$/, c);
   }
   const step = S.get(FRONT_DOORS);
   assert.doesNotMatch(step, /environmentVariables'|environmentVariables\)|keys\(/, 'never the whole settings map');
@@ -455,7 +471,7 @@ test('PORTAL-AUTOBUILD-SCRIPT REFUSE: a front-door id naming another repository\
   const r = runFrontDoors({ FAKE_REPO_mkt: 'https://github.com/Invented-Org/Invented_Portal', FAKE_BRANCHMODE_mkt: 'fixed', FAKE_REPO_help: THIS_REPO_URL, FAKE_BRANCHMODE_help: 'fixed' });
   assert.notEqual(r.status, 0, r.out);
   assert.match(r.out, /::error::front door mkt is not built from this repository; stable is not moved and no build starts/);
-  assert.deepEqual(r.calls, ["aws amplify list-apps --query apps[?appId=='mkt'].repository | [0] --output text"]);
+  assert.deepEqual(r.calls, ["aws amplify list-apps --query apps[?appId=='mkt'].repository --output text"]);
   const names = [...S.keys()];
   assert.ok(names.indexOf(FRONT_DOORS) < names.indexOf('Start the two front-door builds pinned to the commit'));
   assert.equal([...WORKFLOW.matchAll(/start-job/g)].length, 1, 'the one start-job, on the two front doors');
@@ -466,6 +482,32 @@ test('B2 ALLOW: every aws amplify call in the workflow is one the release role g
   const verbs = [...WORKFLOW.matchAll(/aws amplify ([a-z-]+)/g)].map((m) => m[1]);
   for (const known of ['list-apps', 'get-branch', 'start-job']) assert.ok(verbs.includes(known), `control: the workflow calls ${known}`);
   assert.deepEqual(verbs.filter((v) => !GRANTED.has(v)), [], 'no amplify call the role refuses (no get-app)');
+});
+
+test('B4 ALLOW and REFUSE: list-apps in text output answers per page; the step reads the app on page 2, and no list-apps read in it takes the first of a page', () => {
+  const temp = mkdtempSync(path.join(tmpdir(), 'front-doors-'));
+  try {
+    const page = (query) => spawnSync('bash', ['-c', `${FAKE_DOORS}aws amplify list-apps --query "${query}" --output text`], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, RUNNER_TEMP: temp, FAKE_REPO_mkt: THIS_REPO_URL },
+    }).stdout;
+    assert.equal(page("apps[?appId=='mkt'].repository | [0]"), `None\n${THIS_REPO_URL}\nNone\n`, 'control: the fake pages as the CLI does');
+    assert.equal(page("apps[?appId=='mkt'].repository"), `${THIS_REPO_URL}\n`);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+  const r = runFrontDoors({ ...OURS, FAKE_BRANCHMODE_mkt: 'fixed', FAKE_APPMODE_help: 'fixed' });
+  assert.equal(r.status, 0, r.out);
+  const reads = S.get(FRONT_DOORS).split('\n').filter((l) => /aws amplify list-apps/.test(l));
+  assert.equal(reads.length, 2, 'control: the repository read and the app-level setting read');
+  for (const l of reads) assert.doesNotMatch(l, /\|\s*\[0\][^\n]*--output text/, l.trim());
+});
+
+test('B4 REFUSE: two non-empty lines for one id (or none) is not one of this account\'s apps', () => {
+  const two = runFrontDoors({ ...OURS, FAKE_REPO_mkt: `${THIS_REPO_URL}\n${THIS_REPO_URL}`, FAKE_BRANCHMODE_mkt: 'fixed', FAKE_BRANCHMODE_help: 'fixed' });
+  assert.notEqual(two.status, 0, two.out);
+  assert.match(two.out, /::error::front door mkt is not one of this account's apps; stable is not moved/);
+  assert.deepEqual(two.calls.filter((c) => /get-branch/.test(c)), [], 'refused before its settings are read');
 });
 
 test('B2 REFUSE: the fake answers get-app as the role does; an id that is not an app, or one that names no app, stops before stable moves', () => {

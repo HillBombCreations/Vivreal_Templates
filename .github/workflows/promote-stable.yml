@@ -259,18 +259,23 @@ jobs:
             [ -n "$APP" ] || { echo "::error::a front-door app id variable is empty"; exit 1; }
             # The id is written into a list-apps query, so only an app id's letters and digits pass.
             case "$APP" in *[!A-Za-z0-9]*) echo "::error::a front-door app id variable is not an app id; stable is not moved"; exit 1 ;; esac
-            if ! REPO=$(aws amplify list-apps --query "apps[?appId=='$APP'].repository | [0]" --output text 2>"$ERR"); then
+            # Text output applies --query to each page of list-apps, so no `| [0]` (it prints None for every page
+            # without the app): a page without the app prints nothing, and the app is exactly one non-empty line.
+            if ! RAW=$(aws amplify list-apps --query "apps[?appId=='$APP'].repository" --output text 2>"$ERR"); then
               echo "::error::reading front door $APP failed ($(code)); stable is not moved"; exit 1
             fi
-            if [ "$REPO" = None ] || [ -z "$REPO" ]; then echo "::error::front door $APP is not one of this account's apps; stable is not moved"; exit 1; fi
+            REPO=$(printf '%s\n' "$RAW" | grep . || true)
+            if [ "$(printf '%s\n' "$REPO" | grep -c . || true)" -ne 1 ] || [ "$REPO" = None ]; then echo "::error::front door $APP is not one of this account's apps; stable is not moved"; exit 1; fi
             [ "$(norm "$REPO")" = "$THIS_REPO" ] || { echo "::error::front door $APP is not built from this repository; stable is not moved and no build starts"; exit 1; }
             if ! MODE=$(aws amplify get-branch --app-id "$APP" --branch-name stable --query 'branch.environmentVariables.VIVREAL_SITE_MODE' --output text 2>"$ERR"); then
               echo "::error::reading front door $APP's stable branch failed ($(code)); stable is not moved"; exit 1
             fi
             if [ "$MODE" = None ] || [ -z "$MODE" ]; then
-              if ! MODE=$(aws amplify list-apps --query "apps[?appId=='$APP'].environmentVariables.VIVREAL_SITE_MODE | [0]" --output text 2>"$ERR"); then
+              if ! RAW=$(aws amplify list-apps --query "apps[?appId=='$APP'].environmentVariables.VIVREAL_SITE_MODE" --output text 2>"$ERR"); then
                 echo "::error::reading front door $APP's settings failed ($(code)); stable is not moved"; exit 1
               fi
+              # One line per page holding the app, as above; anything but one `fixed` line fails the check below.
+              MODE=$(printf '%s\n' "$RAW" | grep . || true)
             fi
             # The value is never printed: only whether it is the front-door mode.
             [ "$MODE" = fixed ] || { echo "::error::front door $APP is not built in the fixed mode (VIVREAL_SITE_MODE); stable is not moved"; exit 1; }

@@ -53,8 +53,20 @@ const LEGS = {
   },
   'front-door-get-app': {
     ...DOORS,
-    edits: [[`aws amplify list-apps --query "apps[?appId=='$APP'].repository | [0]"`, `aws amplify get-app --app-id "$APP" --query 'app.repository'`]],
+    edits: [[`aws amplify list-apps --query "apps[?appId=='$APP'].repository"`, `aws amplify get-app --app-id "$APP" --query 'app.repository'`]],
     red: 'B2 ALLOW: every aws amplify call in the workflow is one the release role grants (list-apps, get-branch, start-job, get-job, list-jobs)',
+  },
+  // Templates #240 review 1 pass 2 B1: text output answers per page, so `| [0]` prints None for each page without
+  // the app and the step refuses every real release; and the one-line check on what the read printed.
+  'front-door-first-of-page': {
+    ...DOORS,
+    edits: [[`apps[?appId=='$APP'].repository" --output text`, `apps[?appId=='$APP'].repository | [0]" --output text`]],
+    red: "N4 ALLOW: both front doors read fixed, from the branch or (branch unset) from the app; one setting read, by name",
+  },
+  'front-door-any-line-count': {
+    ...DOORS,
+    edits: [[`if [ "$(printf '%s\\n' "$REPO" | grep -c . || true)" -ne 1 ] || [ "$REPO" = None ]; then`, `if [ "$REPO" = None ] || [ -z "$REPO" ]; then`]],
+    red: "B4 REFUSE: two non-empty lines for one id (or none) is not one of this account's apps",
   },
   'fleet-diff-no-code-refusal': {
     ...FLEET,
