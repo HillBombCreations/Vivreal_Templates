@@ -241,7 +241,9 @@ jobs:
       # TPL-234-NOTES N4: a front door built in the shared mode would stop the marketing site or the help centre at
       # start, so stable moves only when both read `fixed` (the branch's value, else the app's: a branch setting wins).
       # Only that one setting is read, by name. PORTAL-AUTOBUILD-SCRIPT: an id that names an app of another
-      # repository is refused here, so the release never starts another app's build.
+      # repository is refused here, so the release never starts another app's build. The repository and the app's
+      # value come from list-apps, never get-app: the release role grants amplify:ListApps and GetBranch on the stable
+      # branches, and no GetApp (Templates #240 review 1 B2).
       - name: Refuse unless both front doors are this repository's apps, built in the fixed mode
         if: inputs.action == 'release-frontdoors'
         env:
@@ -255,15 +257,18 @@ jobs:
           code() { grep -o '([A-Za-z]*Exception)' "$ERR" | head -n 1 | tr -d '()' || true; }
           for APP in "$MARKETING" "$HELP"; do
             [ -n "$APP" ] || { echo "::error::a front-door app id variable is empty"; exit 1; }
-            if ! REPO=$(aws amplify get-app --app-id "$APP" --query 'app.repository' --output text 2>"$ERR"); then
+            # The id is written into a list-apps query, so only an app id's letters and digits pass.
+            case "$APP" in *[!A-Za-z0-9]*) echo "::error::a front-door app id variable is not an app id; stable is not moved"; exit 1 ;; esac
+            if ! REPO=$(aws amplify list-apps --query "apps[?appId=='$APP'].repository | [0]" --output text 2>"$ERR"); then
               echo "::error::reading front door $APP failed ($(code)); stable is not moved"; exit 1
             fi
+            if [ "$REPO" = None ] || [ -z "$REPO" ]; then echo "::error::front door $APP is not one of this account's apps; stable is not moved"; exit 1; fi
             [ "$(norm "$REPO")" = "$THIS_REPO" ] || { echo "::error::front door $APP is not built from this repository; stable is not moved and no build starts"; exit 1; }
             if ! MODE=$(aws amplify get-branch --app-id "$APP" --branch-name stable --query 'branch.environmentVariables.VIVREAL_SITE_MODE' --output text 2>"$ERR"); then
               echo "::error::reading front door $APP's stable branch failed ($(code)); stable is not moved"; exit 1
             fi
             if [ "$MODE" = None ] || [ -z "$MODE" ]; then
-              if ! MODE=$(aws amplify get-app --app-id "$APP" --query 'app.environmentVariables.VIVREAL_SITE_MODE' --output text 2>"$ERR"); then
+              if ! MODE=$(aws amplify list-apps --query "apps[?appId=='$APP'].environmentVariables.VIVREAL_SITE_MODE | [0]" --output text 2>"$ERR"); then
                 echo "::error::reading front door $APP's settings failed ($(code)); stable is not moved"; exit 1
               fi
             fi

@@ -382,19 +382,26 @@ test('STOP-B6 flip ALLOW and REFUSE: equal slots flip nothing (exit 0, no update
   }
 });
 
-// TPL-234-NOTES N4 and PORTAL-AUTOBUILD-SCRIPT: the front-door check, run as the workflow runs it. `get-app` answers an
+// TPL-234-NOTES N4 and PORTAL-AUTOBUILD-SCRIPT: the front-door check, run as the workflow runs it. `list-apps` answers an
 // app's repository or its app-level VIVREAL_SITE_MODE (by the query it is asked); `get-branch` its stable branch's.
+// `get-app` is refused as the release role refuses it (it grants no amplify:GetApp; Templates #240 review 1 B2), so a
+// step that calls it fails here as it would on the first real run.
 const FRONT_DOORS = 'Refuse unless both front doors are this repository\'s apps, built in the fixed mode';
 const FAKE_DOORS = `
 aws() {
   echo "aws $*" >> "$RUNNER_TEMP/calls.log"
-  local var
+  local id var=""
   case "$*" in
-    "amplify get-app --app-id $4 --query app.repository --output text") var="FAKE_REPO_$4" ;;
-    "amplify get-app --app-id $4 --query app.environmentVariables.VIVREAL_SITE_MODE --output text") var="FAKE_APPMODE_$4" ;;
-    "amplify get-branch --app-id $4 --branch-name stable --query branch.environmentVariables.VIVREAL_SITE_MODE --output text") var="FAKE_BRANCHMODE_$4" ;;
-    *) echo "unexpected aws $*" >&2; return 99 ;;
+    "amplify get-app "*) echo "An error occurred (AccessDeniedException) when calling the GetApp operation: User: arn:aws:sts::invented-account:assumed-role/invented is not authorized to perform: amplify:GetApp" >&2; return 254 ;;
   esac
+  for id in mkt help; do
+    case "$*" in
+      "amplify list-apps --query apps[?appId=='$id'].repository | [0] --output text") var="FAKE_REPO_$id" ;;
+      "amplify list-apps --query apps[?appId=='$id'].environmentVariables.VIVREAL_SITE_MODE | [0] --output text") var="FAKE_APPMODE_$id" ;;
+      "amplify get-branch --app-id $id --branch-name stable --query branch.environmentVariables.VIVREAL_SITE_MODE --output text") var="FAKE_BRANCHMODE_$id" ;;
+    esac
+  done
+  [ -n "$var" ] || { echo "unexpected aws $*" >&2; return 99; }
   case "\${!var:-None}" in
     *Exception) echo "An error occurred (\${!var}) when calling the operation: User: arn:aws:sts::invented-account:assumed-role/invented is not authorized" >&2; return 254 ;;
     *) echo "\${!var:-None}" ;;
@@ -423,7 +430,10 @@ test('N4 ALLOW: both front doors read fixed, from the branch or (branch unset) f
   const r = runFrontDoors({ ...OURS, FAKE_BRANCHMODE_mkt: 'fixed', FAKE_APPMODE_help: 'fixed' });
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, /front door mkt: this repository, fixed mode\nfront door help: this repository, fixed mode/);
-  for (const c of r.calls) assert.match(c, /--query (app\.repository|branch\.environmentVariables\.VIVREAL_SITE_MODE|app\.environmentVariables\.VIVREAL_SITE_MODE) /, c);
+  assert.equal(r.calls.length, 5, 'help read its branch, then the app-level value');
+  for (const c of r.calls) {
+    assert.match(c, /^aws amplify (list-apps --query apps\[\?appId=='(mkt|help)'\]\.(repository|environmentVariables\.VIVREAL_SITE_MODE) \| \[0\]|get-branch --app-id (mkt|help) --branch-name stable --query branch\.environmentVariables\.VIVREAL_SITE_MODE) --output text$/, c);
+  }
   const step = S.get(FRONT_DOORS);
   assert.doesNotMatch(step, /environmentVariables'|environmentVariables\)|keys\(/, 'never the whole settings map');
 });
@@ -445,10 +455,38 @@ test('PORTAL-AUTOBUILD-SCRIPT REFUSE: a front-door id naming another repository\
   const r = runFrontDoors({ FAKE_REPO_mkt: 'https://github.com/Invented-Org/Invented_Portal', FAKE_BRANCHMODE_mkt: 'fixed', FAKE_REPO_help: THIS_REPO_URL, FAKE_BRANCHMODE_help: 'fixed' });
   assert.notEqual(r.status, 0, r.out);
   assert.match(r.out, /::error::front door mkt is not built from this repository; stable is not moved and no build starts/);
-  assert.deepEqual(r.calls, ['aws amplify get-app --app-id mkt --query app.repository --output text']);
+  assert.deepEqual(r.calls, ["aws amplify list-apps --query apps[?appId=='mkt'].repository | [0] --output text"]);
   const names = [...S.keys()];
   assert.ok(names.indexOf(FRONT_DOORS) < names.indexOf('Start the two front-door builds pinned to the commit'));
   assert.equal([...WORKFLOW.matchAll(/start-job/g)].length, 1, 'the one start-job, on the two front doors');
+});
+
+test('B2 ALLOW: every aws amplify call in the workflow is one the release role grants (list-apps, get-branch, start-job, get-job, list-jobs)', () => {
+  const GRANTED = new Set(['list-apps', 'get-branch', 'start-job', 'get-job', 'list-jobs']);
+  const verbs = [...WORKFLOW.matchAll(/aws amplify ([a-z-]+)/g)].map((m) => m[1]);
+  for (const known of ['list-apps', 'get-branch', 'start-job']) assert.ok(verbs.includes(known), `control: the workflow calls ${known}`);
+  assert.deepEqual(verbs.filter((v) => !GRANTED.has(v)), [], 'no amplify call the role refuses (no get-app)');
+});
+
+test('B2 REFUSE: the fake answers get-app as the role does; an id that is not an app, or one that names no app, stops before stable moves', () => {
+  const temp = mkdtempSync(path.join(tmpdir(), 'front-doors-'));
+  try {
+    const r = spawnSync('bash', ['-c', `${FAKE_DOORS}aws amplify get-app --app-id mkt --query app.repository --output text`], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, RUNNER_TEMP: temp, FAKE_REPO_mkt: THIS_REPO_URL },
+    });
+    assert.equal(r.status, 254, 'get-app is refused even for an app the fake knows');
+    assert.match(r.stderr, /AccessDeniedException/);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+  const bad = runFrontDoors({ ...OURS, MARKETING: "mkt'].repository | [0] || apps[0", FAKE_BRANCHMODE_help: 'fixed' });
+  assert.notEqual(bad.status, 0, bad.out);
+  assert.match(bad.out, /::error::a front-door app id variable is not an app id; stable is not moved/);
+  assert.deepEqual(bad.calls, [], 'refused before any read');
+  const missing = runFrontDoors({ FAKE_REPO_mkt: THIS_REPO_URL, FAKE_BRANCHMODE_mkt: 'fixed' });
+  assert.notEqual(missing.status, 0, missing.out);
+  assert.match(missing.out, /::error::front door help is not one of this account's apps; stable is not moved/);
 });
 
 // TPL-234-NOTES N5: the flip names the idle code its diff was read against, and refuses unless the idle slot holds it.
