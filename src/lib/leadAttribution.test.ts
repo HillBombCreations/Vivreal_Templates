@@ -27,10 +27,13 @@ import { VIVREAL_MARKETING_SITE_ID } from './vivrealApex.ts';
 /** Vivreal's own marketing site: the only kind of site whose leads may carry attribution. */
 const OWN_SITE = VIVREAL_MARKETING_SITE_ID;
 
-/** A request from a visitor who ACCEPTED (the vr_consent mirror), carrying `attribution` as vr_attr. */
+/**
+ * A request from a visitor whose latest choice is an ACCEPT (the consent record
+ * `vr_cc=v2.a.<t>`, DS-CONSENT 7.6), carrying `attribution` as vr_attr.
+ */
 function cookieHeader(attribution: unknown, extra = ''): string {
   const encoded = encodeURIComponent(JSON.stringify(attribution));
-  return `${extra}${extra ? '; ' : ''}vr_consent=accepted; ${ATTRIBUTION_COOKIE_NAME}=${encoded}`;
+  return `${extra}${extra ? '; ' : ''}vr_cc=v2.a.1734567890123; ${ATTRIBUTION_COOKIE_NAME}=${encoded}`;
 }
 
 const PROOF: Attribution = {
@@ -235,9 +238,21 @@ test('attribution is read even when other cookies share the header', () => {
 test('★ REFUSE: a vr_attr with no accept (a pre-2026-10-12 cookie) attaches nothing', () => {
   const legacy = `${ATTRIBUTION_COOKIE_NAME}=${encodeURIComponent(JSON.stringify(PROOF))}`;
   const fields = { location: 'Denver' };
-  assert.equal(mergeAttributionFields(fields, legacy, OWN_SITE), fields, 'no vr_consent');
-  assert.equal(mergeAttributionFields(fields, `vr_consent=rejected; ${legacy}`, OWN_SITE), fields, 'rejected');
+  assert.equal(mergeAttributionFields(fields, legacy, OWN_SITE), fields, 'no record');
+  // CONSENT-TPL (DS-CONSENT 7.6): the lead routes read the record, so the mirror alone, a refusal, a
+  // withdrawal, another words version and a malformed time attach nothing.
+  for (const cookie of ['vr_consent=accepted', 'vr_cc=v2.r.5', 'vr_cc=v2.u.5', 'vr_cc=v1.a.5', 'vr_cc=v2.a.01', 'vr_cc=v2.a.']) {
+    assert.equal(mergeAttributionFields(fields, `${cookie}; ${legacy}`, OWN_SITE), fields, cookie);
+  }
   assert.equal(mergeAttributionCustomFields(undefined, `cookie_consent_v1=accepted; ${legacy}`, OWN_SITE), undefined, 'an old v1 accept is not consent');
+});
+
+test('ALLOW: a record accept at any time, the legacy v2.a.0 included, attaches the attribution on an own site', () => {
+  const legacy = `${ATTRIBUTION_COOKIE_NAME}=${encodeURIComponent(JSON.stringify(PROOF))}`;
+  for (const record of ['v2.a.0', 'v2.a.1', 'v2.a.999999999999999']) {
+    const merged = mergeAttributionFields(undefined, `vr_cc=${record}; ${legacy}`, OWN_SITE) as Record<string, string>;
+    assert.equal(merged?.utm_campaign, 'proof', record);
+  }
 });
 
 test('★ REFUSE: on a customer site an existing vr_attr is never attached to a lead, even with an accept', () => {

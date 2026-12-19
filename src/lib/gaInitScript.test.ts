@@ -192,20 +192,41 @@ test('ALLOW: stored accept in localStorage gives a granted default before config
   }
 });
 
-test('ALLOW: only the vr_consent=accepted cookie (localStorage throws) gives a granted default', () => {
-  const dom = installDom();
-  try {
-    const win = (globalThis as unknown as { window: { localStorage: unknown } }).window; // the harness window, typed for this override
-    win.localStorage = {
-      getItem() {
-        throw new Error('SecurityError: storage blocked');
-      },
-    };
-    globalThis.document.cookie = 'other=x';
-    globalThis.document.cookie = 'vr_consent=accepted';
-    assertDefaultBeforeConfig(runInit(storedChoiceInit()), ALL_GRANTED);
-  } finally {
-    dom.restore();
+function blockInitStorage(): void {
+  const win = (globalThis as unknown as { window: { localStorage: unknown } }).window; // the harness window, typed for this override
+  win.localStorage = {
+    getItem() {
+      throw new Error('SecurityError: storage blocked');
+    },
+  };
+}
+
+// CONSENT-TPL (DS-CONSENT 7.6, 9.1a): with storage blocked the fallback reads the
+// consent record `vr_cc` at `v2.a.<t>`, no longer the `vr_consent` mirror.
+test('ALLOW: only the vr_cc=v2.a.<t> record (localStorage throws) gives a granted default', () => {
+  for (const record of ['v2.a.1734567890123', 'v2.a.0']) {
+    const dom = installDom();
+    try {
+      blockInitStorage();
+      globalThis.document.cookie = 'other=x';
+      globalThis.document.cookie = `vr_cc=${record}`;
+      assertDefaultBeforeConfig(runInit(storedChoiceInit()), ALL_GRANTED);
+    } finally {
+      dom.restore();
+    }
+  }
+});
+
+test('REFUSE: with storage blocked, the vr_consent mirror alone, a refusal record or a look-alike record is denied', () => {
+  for (const cookie of ['vr_consent=accepted', 'vr_cc=v2.r.5', 'vr_cc=v2.u.5', 'vr_cc=v1.a.5', 'vr_cc=v2.a.01', 'vr_cc=v2.a.5x', 'vr_cc=v2xa.5', 'not_vr_cc=v2.a.5']) {
+    const dom = installDom();
+    try {
+      blockInitStorage();
+      globalThis.document.cookie = cookie;
+      assertDefaultBeforeConfig(runInit(storedChoiceInit()), ALL_DENIED);
+    } finally {
+      dom.restore();
+    }
   }
 });
 
@@ -231,7 +252,7 @@ test("REFUSE: a stored 'rejected' or any other string is denied", () => {
 });
 
 test('REFUSE: a cookie that only resembles the accept mirror is denied', () => {
-  for (const cookie of ['vr_consent=accepted_x', 'not_vr_consent=accepted', 'vr_consent=rejected']) {
+  for (const cookie of ['vr_consent=accepted_x', 'not_vr_consent=accepted', 'vr_consent=rejected', 'vr_consent=accepted']) {
     const dom = installDom();
     try {
       globalThis.document.cookie = cookie;
@@ -255,10 +276,14 @@ test('the stored-choice init keeps the vr_internal staff tag on config', () => {
   }
 });
 
-test('gaInitScript.ts imports nothing but consentKeys.ts (it is also loaded by a server component)', () => {
-  const source = readFileSync(new URL('./gaInitScript.ts', import.meta.url), 'utf8');
-  const specifiers = Array.from(source.matchAll(/^import[^;]*from\s+'([^']+)';/gm), (m) => m[1]);
-  assert.deepEqual(specifiers, ['./consentKeys.ts']);
+test('gaInitScript.ts imports nothing but consentKeys.ts and consentRecord.ts, two leaves (it is also loaded by a server component)', () => {
+  const imports = (file: string) => {
+    const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+    return Array.from(source.matchAll(/^import[^;]*from\s+'([^']+)';/gm), (m) => m[1]);
+  };
+  assert.deepEqual(imports('./gaInitScript.ts'), ['./consentKeys.ts', './consentRecord.ts']);
+  assert.deepEqual(imports('./consentKeys.ts'), []);
+  assert.deepEqual(imports('./consentRecord.ts'), []);
 });
 
 // ── Global Privacy Control (owner approved 2026-10-26, review of PR #218) ──
@@ -285,11 +310,12 @@ test('REFUSE: GPC plus a stored accept denies the three ad signals, analytics gr
   }
 });
 
-test('REFUSE: GPC plus only the vr_consent cookie also denies the ad signals', () => {
+test('REFUSE: GPC plus only the vr_cc accept record also denies the ad signals', () => {
   const dom = installDom();
   try {
     dom.setGpc(true);
-    globalThis.document.cookie = 'vr_consent=accepted';
+    blockInitStorage();
+    globalThis.document.cookie = 'vr_cc=v2.a.1734567890123';
     assertDefaultBeforeConfig(runInit(storedChoiceInit()), GPC_ACCEPTED);
   } finally {
     dom.restore();

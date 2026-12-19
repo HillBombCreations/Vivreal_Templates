@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   runConsentMount,
+  runConsentVisible,
   grantConsent,
   denyConsent,
   withdrawConsent,
@@ -142,6 +143,29 @@ export default function SiteConsent({
     // would re-enter the grant path.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    // DS-CONSENT VISIBLE (7.2), own sites only: a choice made on another
+    // Vivreal host (the app, in another tab) is taken when this page is shown
+    // again. No change does nothing; leaving an accept reloads, as a
+    // withdrawal does; becoming an accept applies in place. A page restored
+    // from the back-forward cache is shown again too.
+    if (!vivrealOwnSite) return undefined;
+    const onShown = () => {
+      if (document.visibilityState !== 'visible') return;
+      const next = runConsentVisible(gate, vendors, ga, opts);
+      if (next !== null) setState(next);
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) onShown();
+    };
+    document.addEventListener('visibilitychange', onShown);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      document.removeEventListener('visibilitychange', onShown);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, [vivrealOwnSite, gate, vendors, ga, opts]);
 
   const onAccept = useCallback(
     () => setState(grantConsent(gate, vendors, ga, opts)),

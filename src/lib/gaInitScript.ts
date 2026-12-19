@@ -38,11 +38,13 @@
  * pre-existing fail-closed contract this function inherits rather than
  * relaxes).
  *
- * IMPORTS: `consentKeys.ts` and nothing else. This module is loaded by the
- * server component <SiteAnalytics>, so it must never import the client consent
- * controller (`consent.ts`). A test pins the import list.
+ * IMPORTS: `consentKeys.ts` and `consentRecord.ts` (two leaves with no imports
+ * of their own) and nothing else. This module is loaded by the server component
+ * <SiteAnalytics>, so it must never import the client consent controller
+ * (`consent.ts`). A test pins the import list.
  */
-import { COOKIE_CONSENT_KEY, CONSENT_COOKIE_NAME } from './consentKeys.ts';
+import { COOKIE_CONSENT_KEY } from './consentKeys.ts';
+import { CONSENT_RECORD_COOKIE, CONSENT_WORDS_VERSION } from './consentRecord.ts';
 
 export interface GaInitOptions {
   /**
@@ -103,8 +105,13 @@ export function buildGaInitScript(id: string, opts?: GaInitOptions): string {
 /**
  * The consent default read from the stored choice, in the init itself so it
  * lands before `config`. Granted only on the exact stored value `'accepted'`
- * (localStorage first, then the `vr_consent` cookie mirror when storage is
- * blocked); anything else, including a read that throws, stays denied.
+ * (localStorage first, then, when storage is blocked, the consent record
+ * `vr_cc` reading exactly `v2.a.<t>`, DS-CONSENT 7.6: it moved off the
+ * `vr_consent` mirror, which retires next release); anything else, including
+ * a read that throws, stays denied. The init is injected only after the
+ * controller's mount or press decided an accept, so the local value it reads
+ * is the reconciled one. The dots are `[.]`, not an escape, for the same reason
+ * as the `[ ]*` class above.
  * `ad_personalization` is always denied: an accept here does not cover
  * personalised advertising (basic consent mode, owner decision M1).
  *
@@ -119,7 +126,7 @@ function storedChoiceConsentDefault(): string {
   return [
     'var vrGranted=false;',
     `try{vrGranted=window.localStorage.getItem('${COOKIE_CONSENT_KEY}')==='accepted';}catch(e){}`,
-    `if(!vrGranted){try{vrGranted=/(^|;[ ]*)${CONSENT_COOKIE_NAME}=accepted(;|$)/.test(document.cookie);}catch(e){}}`,
+    `if(!vrGranted){try{vrGranted=/(^|;[ ]*)${CONSENT_RECORD_COOKIE}=${CONSENT_WORDS_VERSION}[.]a[.](0|[1-9][0-9]{0,14})(;|$)/.test(document.cookie);}catch(e){}}`,
     "var vrS=vrGranted?'granted':'denied';",
     'var vrGpc=false;try{vrGpc=navigator.globalPrivacyControl===true;}catch(e){}',
     "var vrA=(vrGranted&&!vrGpc)?'granted':'denied';",

@@ -18,3 +18,8 @@ checks/assert-no-renderer-overlay.mjs text eol=lf
 # 5.3 block (LF, one trailing LF), pinned by sha256 in src/lib/sizeNameCases.test.ts.
 # -text so no checkout rewrites its bytes.
 test/fixtures/size-name-cases.json -text
+
+# CONSENT-TPL (release E, ds-consent.md 9.2, C-T15): the consent cases file is byte equal to
+# Vivreal_Portal_Mobile's copy, pinned by sha256 in src/lib/consentRecord.test.ts and read raw by the
+# portal's parity test. -text so no checkout rewrites its bytes.
+tests/fixtures/consent-record-cases.json -text
