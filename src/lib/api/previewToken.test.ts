@@ -347,9 +347,8 @@ test('the enable route redirects to a site-RELATIVE Location, never one built fr
   // The Amplify trap: inside SSR compute, the URL Next hands a ROUTE HANDLER
   // carries host localhost:3000, which is how every customer site briefly
   // 301'd to localhost in the 2026-08-29 .well-known/llms.txt regression.
-  // (Middleware is different — Next's adapter relativizes a middleware
-  // Location whose host matches the request, which is why the redirect in
-  // middleware.ts may keep using NextResponse.redirect.)
+  // (Middleware builds its redirect on the site's public origin instead,
+  // TPL-PREVIEW-HOST, pinned in src/previewRedirectHost.test.ts.)
   // Owner ideas T12: the Location is `target`, or `target` with the preview
   // nonce added by withPreviewNonce, which returns a site-relative path
   // (pinned in src/lib/previewGuard.test.ts). Nothing else assigns it.

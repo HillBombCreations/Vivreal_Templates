@@ -43,7 +43,12 @@ test('REFUSE (W25-6ca): a site without them emits none, byte-identical to the ou
     if (property in additions) assert.equal(value, additions[property], property);
     else rest[property] = value;
   }
-  assert.deepEqual(rest, before);
+  // REVIEW-NOTES-LATE-D (Templates #233 note 2): deepEqual ignores key order, and the title says byte-identical, so
+  // the old properties are pinned as one JSON string (their order included), and --border sits right after
+  // --text-primary, the one move the engine made.
+  assert.equal(JSON.stringify(rest), JSON.stringify(before));
+  const order = Object.keys(themeTokenStyle(SITE) as Record<string, string>);
+  assert.equal(order.indexOf('--border'), order.indexOf('--text-primary') + 1, order.join(' '));
   assert.equal(border, 'rgba(31, 58, 95, 0.25)');
   assert.doesNotMatch(JSON.stringify(themeTokenStyle(SITE)), /contact-button/);
 });

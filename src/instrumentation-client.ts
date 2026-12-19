@@ -3,6 +3,7 @@ import { isSentryReportingEnabled, resolveSentryEnvironment } from "@/lib/sentry
 import { IGNORED_BROWSER_ERRORS } from "@/lib/sentry/ignoredBrowserErrors";
 import { scrubBreadcrumbCredentials, scrubCredentials } from "@/lib/sentry/scrubCredentials";
 import { STYLESHEET_LOAD_WARNING, dropStylesheetLoadRejection, installStylesheetRetry } from "@/lib/sentry/stylesheetLoad";
+import { dropStacklessNetworkError } from "@/lib/sentry/stacklessNetworkError";
 
 // V7.319. Read through literal `process.env.NEXT_PUBLIC_*` accesses so Next
 // inlines them at build time. Without a label the SDK called every event
@@ -45,6 +46,10 @@ Sentry.init({
 // rejection React's stylesheet promise raises (dropped here, and only that
 // one). See src/lib/sentry/stylesheetLoad.ts.
 Sentry.addEventProcessor(dropStylesheetLoadRejection);
+// TPL-SENTRY-BOT-NOISE (release E): an unhandled network error with no stack
+// frame of ours (a bot probing fonts) is not a site failure. See
+// src/lib/sentry/stacklessNetworkError.ts.
+Sentry.addEventProcessor(dropStacklessNetworkError);
 if (typeof window !== "undefined") {
   installStylesheetRetry(document, window, ({ file, page }) => {
     Sentry.captureMessage(STYLESHEET_LOAD_WARNING, {

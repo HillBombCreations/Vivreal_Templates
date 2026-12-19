@@ -13,5 +13,14 @@
 /** localStorage key holding the visitor's choice (`'accepted'` or `'rejected'`). */
 export const COOKIE_CONSENT_KEY = 'cookie_consent_v2';
 
-/** Host-only cookie mirroring an ACCEPT, so the server (and the GA init) can tell. */
+/**
+ * Cookie mirroring an ACCEPT, derived from the effective choice on every mount
+ * and press. On Vivreal's own sites on vivreal.io or a subdomain it is written
+ * at `Domain=.vivreal.io` (release E, TPL-CONSENT-DOMAIN), so the app reads it;
+ * elsewhere, and on every customer site, it is host-only. Since DS-CONSENT
+ * (release E) the lead routes and the GA init read the consent record `vr_cc`
+ * (`consentRecord.ts`, also a leaf) instead; this mirror is kept for one release
+ * so a rolled back app still reads an accept, then retires (ds-consent.md 7.6).
+ * A customer site's own GA and Ads init (`adsTag.ts`) still reads it there.
+ */
 export const CONSENT_COOKIE_NAME = 'vr_consent';

@@ -23,7 +23,7 @@
  * Pure apart from `window`, so it runs under `node --test` with the DOM harness.
  */
 import type { VendorScript } from './consent.ts';
-import { isGpcEnabled, readStoredConsentChoice, COOKIE_CONSENT_ACCEPTED } from './consent.ts';
+import { isGpcEnabled, readLocalConsentChoice, COOKIE_CONSENT_ACCEPTED } from './consent.ts';
 import { GA4_ID_PATTERN, resolveConsentGaScripts } from './gaConsentLoad.ts';
 import { COOKIE_CONSENT_KEY, CONSENT_COOKIE_NAME } from './consentKeys.ts';
 import type { SiteGoal } from './siteEvents.ts';
@@ -109,7 +109,8 @@ function adsStandaloneInit(tagId: string): string {
 export function resolveCustomerConsentScripts(analytics: GoogleTagConfig | null | undefined): VendorScript[] {
   const tags = customerConsentTags(analytics);
   if (!tags) return [];
-  const scripts: VendorScript[] = tags.analytics ? resolveConsentGaScripts(analytics) : [];
+  // I5 (Templates #240 review 1 B1): a customer site's init never reads Vivreal's record `vr_cc`.
+  const scripts: VendorScript[] = tags.analytics ? resolveConsentGaScripts(analytics, { ownSite: false }) : [];
   const ads = readAdsConfig(analytics);
   if (!ads) return scripts;
   if (scripts.length > 0) {
@@ -137,7 +138,8 @@ export function configureAdsConversions(next: AdsConfig | null): void {
  */
 export function fireAdsConversion(goal: SiteGoal): boolean {
   if (!conversions?.label || !conversions.events.includes(goal)) return false;
-  if (readStoredConsentChoice() !== COOKIE_CONSENT_ACCEPTED || isGpcEnabled()) return false;
+  // A customer site's own key only, never Vivreal's record (DS-CONSENT I5).
+  if (readLocalConsentChoice() !== COOKIE_CONSENT_ACCEPTED || isGpcEnabled()) return false;
   if (typeof window === 'undefined' || typeof window.gtag !== 'function') return false;
   try {
     window.gtag('event', 'conversion', { send_to: `${conversions.tagId}/${conversions.label}` });

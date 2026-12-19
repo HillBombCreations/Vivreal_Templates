@@ -36,13 +36,23 @@ export interface ConsentGaConfig {
  * synchronously, before the controller's update could run, so a fixed denied
  * default sent every first hit denied. The controller's update still follows
  * as the fallback when storage cannot be read.
+ *
+ * `ownSite` is required, so every caller decides which cookie the init falls
+ * back to with storage blocked (`gaInitScript.ts` `ownSite`): Vivreal's own
+ * sites read the record `vr_cc`; a customer site reads only
+ * `vr_consent=accepted`, the line it read before release E (on a
+ * `*.vivreal.io` host that includes Vivreal's wide mirror until the mirror
+ * retires), never `vr_cc`.
  */
-export function resolveConsentGaScripts(analytics: ConsentGaConfig | null | undefined): VendorScript[] {
+export function resolveConsentGaScripts(
+  analytics: ConsentGaConfig | null | undefined,
+  opts: { ownSite: boolean },
+): VendorScript[] {
   if (analytics?.provider !== 'google_analytics') return [];
   const id = analytics.trackingId?.trim();
   if (!id || !GA4_ID_PATTERN.test(id)) return [];
   return [
     { domId: 'vr-ga-gtag', src: `https://www.googletagmanager.com/gtag/js?id=${id}`, innerHTML: '' },
-    { domId: 'vr-ga-init', innerHTML: buildGaInitScript(id, { consentMode: true, consentFromStoredChoice: true }) },
+    { domId: 'vr-ga-init', innerHTML: buildGaInitScript(id, { consentMode: true, consentFromStoredChoice: true, ownSite: opts.ownSite }) },
   ];
 }

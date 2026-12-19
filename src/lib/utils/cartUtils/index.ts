@@ -6,7 +6,7 @@ import type { Product } from "@/types/Products";
 import { resolveVariant, getSafeFieldValue, resolveVariantableString } from "../variantUtils/index.ts";
 import type { Dispatch, SetStateAction } from "react";
 import { parseCartQuote, type CartQuote } from "../../cartQuote.ts";
-import { bagLineStock, capQuantity, isOptionStock, isSharedStock, sharedAllowance } from "../../cartStock.ts";
+import { bagLineStock, capQuantity, isOptionStock, isSharedStock, sharedAllowance, withSharedLines } from "../../cartStock.ts";
 import { CHECKOUT_NO_LONGER_AVAILABLE, CHECKOUT_ORDERS_PAUSED, CHECKOUT_OUT_OF_STOCK, CHECKOUT_SHOP_RULE, type ShortStockLine } from "../../checkoutRequest.ts";
 import { readDeliveryQuote, type CheckoutExtras, type DeliveryQuote } from "../../cart/cartSettings.ts";
 import { sitePath } from "../../sitePath.ts";
@@ -61,7 +61,9 @@ export function handleAddToCart({
   // shopper (`addRefusal` says so) and the bag is left as it is: never a line
   // of 0, which checkout refuses (T-385 review B1).
   const shared = stock !== undefined && isSharedStock(product);
-  const cap = shared ? sharedAllowance(cart, product._id, cartKey, stock) : stock;
+  // F411 N10: the product's lines saved before the shared count join it first.
+  const pooled = shared ? withSharedLines(cart, product._id, stock) : cart;
+  const cap = shared ? sharedAllowance(pooled, product._id, cartKey, stock) : stock;
   if (cap === 0) return false;
   const newQty = capQuantity(existing ? existing.quantity + quantity : quantity, cap);
 
@@ -79,7 +81,7 @@ export function handleAddToCart({
     ...(isOptionStock(product) ? { optionStock: true as const } : {}),
   };
 
-  setCart((prev) => ({ ...prev, [cartKey]: item }));
+  setCart((prev) => ({ ...(shared ? withSharedLines(prev, product._id, stock) : prev), [cartKey]: item }));
   return true;
 }
 
@@ -309,7 +311,9 @@ export function addRefusal(
   // product's other options, so this one is sold out too.
   const cartKey = `${product._id}_${variant}`;
   const sharedGone =
-    typeof stock === "number" && isSharedStock(product) && sharedAllowance(cart, product._id, cartKey, stock) === 0;
+    typeof stock === "number" &&
+    isSharedStock(product) &&
+    sharedAllowance(withSharedLines(cart, product._id, stock), product._id, cartKey, stock) === 0;
   if (stock === 0 || sharedGone) {
     return { title: soldWord.trim() || "Sold out", description: soldOutMessage(soldWord) };
   }
@@ -341,14 +345,45 @@ export const BUY_NOW_FAILED_MESSAGE =
 export const CHECKOUT_NOT_STARTED_COPY = "Checkout could not be started. Please try again.";
 
 /**
+ * CART-FAILED-TO-FETCH (release E, approved words vp-fi-1): a checkout whose
+ * request never got an answer. The browser's own words ("Failed to fetch")
+ * used to reach the shopper. True in every case: a payment needs the shopper
+ * to finish the payment page, which a checkout that got no answer never opens,
+ * so nothing was charged, and pressing again starts a fresh checkout.
+ */
+export const CHECKOUT_NETWORK_FAILED_COPY =
+  "We could not start checkout. Check your internet connection, then try again. You have not been charged.";
+
+/**
+ * How each browser words a `fetch` that got no answer (Chrome and Edge, Safari,
+ * Firefox, Node): always a `TypeError`. Any other `TypeError` is a fault of
+ * ours, not the shopper's connection, and keeps its fallback.
+ */
+const NETWORK_FAILURE_WORDS = /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource|fetch failed)/i;
+
+function isNetworkFailure(err: unknown): boolean {
+  return err instanceof TypeError && NETWORK_FAILURE_WORDS.test(err.message.trim());
+}
+
+/**
+ * The words a failed checkout shows the shopper: the network line when the
+ * request got no answer, else the refusal's own words (our route's
+ * `checkoutRefusal`, or a line's `CheckoutLineError`), else `fallback`. Never
+ * empty. Shared by the cart's Checkout and the product page's Buy now.
+ */
+export function checkoutFailureWords(err: unknown, fallback: string): string {
+  if (isNetworkFailure(err)) return CHECKOUT_NETWORK_FAILED_COPY;
+  return err instanceof Error && err.message.trim() ? err.message : fallback;
+}
+
+/**
  * D-76 (release D): the line the cart draws above Checkout for a refusal no
  * other notice owns (not a shop rule, a line no longer sold or a stock
- * shortfall): the refusal's own words (our route's `checkoutRefusal`, or a
- * line's `CheckoutLineError`), else `CHECKOUT_NOT_STARTED_COPY`. Never empty,
- * so no refused checkout ends with nothing on screen.
+ * shortfall): `checkoutFailureWords` with `CHECKOUT_NOT_STARTED_COPY` as the
+ * fallback. Never empty, so no refused checkout ends with nothing on screen.
  */
 export function checkoutRefusalLine(err: unknown): string {
-  return err instanceof Error && err.message.trim() ? err.message : CHECKOUT_NOT_STARTED_COPY;
+  return checkoutFailureWords(err, CHECKOUT_NOT_STARTED_COPY);
 }
 
 /** Thrown before any request when a bag line has no checkout price. */

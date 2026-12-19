@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react';
 import { runAttributionCapture } from '@/lib/attributionCapture';
-import { readStoredConsentChoice, COOKIE_CONSENT_ACCEPTED, COOKIE_CONSENT_REJECTED } from '@/lib/consent';
+import { readEffectiveConsent } from '@/lib/consent';
 
 /**
  * Null-rendering mount for `vr_attr` attribution capture (G12 / C1).
@@ -38,11 +38,15 @@ export default function AttributionCapture({
     // after Accept. Undecided, the landing page is held in sessionStorage for
     // the Accept to write; rejected, nothing is written or held. See
     // lib/attributionCapture.ts.
-    const choice = readStoredConsentChoice();
+    // DS-CONSENT (C-B3): this effect runs BEFORE <SiteConsent>'s mount, so it
+    // reads through the same reconcile the mount persists, never the local
+    // value alone: a newer refusal from another Vivreal host captures nothing.
+    // Unreadable storage (X) holds the landing page only.
+    const state = readEffectiveConsent(vivrealOwnSite);
     runAttributionCapture({
       vivrealOwnSite,
-      consented: choice === COOKIE_CONSENT_ACCEPTED,
-      consentDenied: choice === COOKIE_CONSENT_REJECTED,
+      consented: state.kind === 'A',
+      consentDenied: state.kind === 'R',
     });
     // `vivrealOwnSite` is resolved on the server and fixed for the page's
     // lifetime, so this effect is a true once-per-load mount.

@@ -6,12 +6,13 @@ name: Release the shared site server
 #
 #   build-idle         builds the release commit on arm64, packs it (scripts/pack-origin.sh: links dereferenced, the
 #                      start proof), uploads it and publishes it into the IDLE slot. The live slot is untouched.
-#   release-frontdoors refuses unless every old site app has autobuild off on `stable`, fast-forwards `stable` to the
-#                      commit, and starts the marketing site's and the help centre's builds pinned to it (their build
-#                      stops over Amplify's output cap, scripts/build.mjs).
+#   release-frontdoors refuses unless every old site app built from this repository has autobuild off on `stable` (an
+#                      app of another repository is skipped) and both front doors are this repository's apps built in
+#                      the fixed mode, fast-forwards `stable` to the commit, and starts the marketing site's and the
+#                      help centre's builds pinned to it (their build stops over Amplify's output cap, scripts/build.mjs).
 #   (the diff)         the classified full-fleet diff of the idle slot against the live answer (scripts/fleet-diff.mjs)
 #                      is run by the release engineer, not here (P-no-long-ci: about 0.5 to 2 hours at 10 requests a second); an owner reads
-#                      its sorted list, and its sha256 is the flip's input.
+#                      its sorted list, and its sha256 and the idle code it records are the flip's inputs.
 #   flip / flip-back   a parameter-only update of the stack on its current template: LiveSlot moves, every other
 #                      parameter keeps its value. Rollback is the same flip back, with no build.
 #
@@ -33,6 +34,10 @@ on:
         default: build-idle
       diff_sha256:
         description: "flip only: the sha256 of the classified diff's sorted list an owner read"
+        type: string
+        default: ""
+      idle_code_sha256:
+        description: "flip only: the idle slot's CodeSha256 the diff was read against (its list's idleCodeSha256)"
         type: string
         default: ""
 
@@ -97,11 +102,15 @@ jobs:
           echo "live slot: $LIVE, idle slot: $IDLE, first release: $FIRST"
 
       # ---------------------------------------------------------------- build-idle
+      # PROMOTE-STABLE-CHECKOUT-TOKEN: the checkout keeps no token. A kept GITHUB_TOKEN is sent as an extra header on
+      # every later git call, ahead of the App token in the push URL, and that read-only token refused the push to
+      # stable (403). This repository is public, so the fetch needs no token.
       - name: Checkout the release commit
         if: inputs.action == 'build-idle' || inputs.action == 'release-frontdoors'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: inputs.action == 'build-idle'
@@ -198,13 +207,21 @@ jobs:
           FRONTDOOR_APP_IDS: ${{ vars.FRONTDOOR_MARKETING_APP_ID }} ${{ vars.FRONTDOOR_HELP_APP_ID }}
         run: |
           set -euo pipefail
-          ON=0; READ=0
+          ON=0; READ=0; OTHER=0
+          # A repository address as Amplify stores it, compared without case, a trailing slash or `.git`.
+          norm() { local r="${1,,}"; r="${r%/}"; r="${r%.git}"; printf '%s' "$r"; }
+          THIS_REPO=$(norm "https://github.com/$GITHUB_REPOSITORY")
           # The CLI reads every page of apps (no item cap, which would stop at a count with no error), and a failed
-          # list stops the step here (an assignment, where a failure in a for list would read as no apps).
-          APPS=$(aws amplify list-apps --query 'apps[].appId' --output text)
+          # list stops the step here (an assignment, where a failure in a for list would read as no apps). One line
+          # per app: its id and the repository it builds.
+          APPS=$(aws amplify list-apps --query 'apps[].[appId,repository]' --output text)
           ERR="$RUNNER_TEMP/get-branch.err"
-          for APP in $APPS; do
+          while IFS=$'\t' read -r APP REPO; do
+            [ -n "$APP" ] || continue
             case " $FRONTDOOR_APP_IDS " in *" $APP "*) continue ;; esac
+            # PROMOTE-STABLE-REPO-FILTER: an app built from another repository (the portal's) never builds from this
+            # repository's stable, so it is neither read nor counted, and nothing here touches it.
+            if [ "$(norm "$REPO")" != "$THIS_REPO" ]; then OTHER=$((OTHER + 1)); continue; fi
             # Only NotFoundException means the app has no stable branch. Any other error (a throttle, AccessDenied,
             # the network) stops the step: an app read as absent could still build stable and go dark on the push.
             if ! AUTO=$(aws amplify get-branch --app-id "$APP" --branch-name stable --query 'branch.enableAutoBuild' --output text 2>"$ERR"); then
@@ -216,10 +233,54 @@ jobs:
             fi
             READ=$((READ + 1))
             [ "$AUTO" = False ] || [ "$AUTO" = false ] || ON=$((ON + 1))
-          done
-          echo "old apps with a stable branch: $READ; autobuild on: $ON"
+          done <<< "$APPS"
+          echo "old apps with a stable branch: $READ; autobuild on: $ON; apps of another repository skipped: $OTHER"
           [ "$READ" -ge 1 ] || { echo "::error::no app read (the read is empty, which proves nothing)"; exit 1; }
           [ "$ON" -eq 0 ] || { echo "::error::$ON old app(s) still build on a push to stable; stable is not moved"; exit 1; }
+
+      # TPL-234-NOTES N4: a front door built in the shared mode would stop the marketing site or the help centre at
+      # start, so stable moves only when both read `fixed` (the branch's value, else the app's: a branch setting wins).
+      # Only that one setting is read, by name. PORTAL-AUTOBUILD-SCRIPT: an id that names an app of another
+      # repository is refused here, so the release never starts another app's build. The repository and the app's
+      # value come from list-apps, never get-app: the release role grants amplify:ListApps and GetBranch on the stable
+      # branches, and no GetApp (Templates #240 review 1 B2).
+      - name: Refuse unless both front doors are this repository's apps, built in the fixed mode
+        if: inputs.action == 'release-frontdoors'
+        env:
+          MARKETING: ${{ vars.FRONTDOOR_MARKETING_APP_ID }}
+          HELP: ${{ vars.FRONTDOOR_HELP_APP_ID }}
+        run: |
+          set -euo pipefail
+          norm() { local r="${1,,}"; r="${r%/}"; r="${r%.git}"; printf '%s' "$r"; }
+          THIS_REPO=$(norm "https://github.com/$GITHUB_REPOSITORY")
+          ERR="$RUNNER_TEMP/front-door.err"
+          code() { grep -o '([A-Za-z]*Exception)' "$ERR" | head -n 1 | tr -d '()' || true; }
+          for APP in "$MARKETING" "$HELP"; do
+            [ -n "$APP" ] || { echo "::error::a front-door app id variable is empty"; exit 1; }
+            # The id is written into a list-apps query, so only an app id's letters and digits pass.
+            case "$APP" in *[!A-Za-z0-9]*) echo "::error::a front-door app id variable is not an app id; stable is not moved"; exit 1 ;; esac
+            # Text output applies --query to each page of list-apps, so no `| [0]` (it prints None for every page
+            # without the app): a page without the app prints nothing, and the app is exactly one non-empty line.
+            if ! RAW=$(aws amplify list-apps --query "apps[?appId=='$APP'].repository" --output text 2>"$ERR"); then
+              echo "::error::reading front door $APP failed ($(code)); stable is not moved"; exit 1
+            fi
+            REPO=$(printf '%s\n' "$RAW" | grep . || true)
+            if [ "$(printf '%s\n' "$REPO" | grep -c . || true)" -ne 1 ] || [ "$REPO" = None ]; then echo "::error::front door $APP is not one of this account's apps; stable is not moved"; exit 1; fi
+            [ "$(norm "$REPO")" = "$THIS_REPO" ] || { echo "::error::front door $APP is not built from this repository; stable is not moved and no build starts"; exit 1; }
+            if ! MODE=$(aws amplify get-branch --app-id "$APP" --branch-name stable --query 'branch.environmentVariables.VIVREAL_SITE_MODE' --output text 2>"$ERR"); then
+              echo "::error::reading front door $APP's stable branch failed ($(code)); stable is not moved"; exit 1
+            fi
+            if [ "$MODE" = None ] || [ -z "$MODE" ]; then
+              if ! RAW=$(aws amplify list-apps --query "apps[?appId=='$APP'].environmentVariables.VIVREAL_SITE_MODE" --output text 2>"$ERR"); then
+                echo "::error::reading front door $APP's settings failed ($(code)); stable is not moved"; exit 1
+              fi
+              # One line per page holding the app, as above; anything but one `fixed` line fails the check below.
+              MODE=$(printf '%s\n' "$RAW" | grep . || true)
+            fi
+            # The value is never printed: only whether it is the front-door mode.
+            [ "$MODE" = fixed ] || { echo "::error::front door $APP is not built in the fixed mode (VIVREAL_SITE_MODE); stable is not moved"; exit 1; }
+            echo "front door $APP: this repository, fixed mode"
+          done
 
       - name: Mint GitHub App installation token
         if: inputs.action == 'release-frontdoors'
@@ -269,12 +330,18 @@ jobs:
           GREEN_SHA: ${{ steps.slot.outputs.green_sha }}
           ACTION: ${{ inputs.action }}
           DIFF_SHA256: ${{ inputs.diff_sha256 }}
+          IDLE_CODE_SHA256: ${{ inputs.idle_code_sha256 }}
         run: |
           set -euo pipefail
           [ "$LIVE" != none ] || { echo "::error::no stack yet"; exit 1; }
           [ "$FIRST" = false ] || { echo "::error::no server yet; run build-idle first"; exit 1; }
           if [ "$ACTION" = flip ]; then
             [[ "$DIFF_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::flip needs diff_sha256, the classified diff an owner read"; exit 1; }
+            # TPL-234-NOTES N5: the diff's list records the idle code it was read against (scripts/fleet-diff.mjs
+            # --idle-code-sha256); the flip refuses unless that is the code the idle slot holds now.
+            [[ "$IDLE_CODE_SHA256" =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo "::error::flip needs idle_code_sha256, the idle code the diff was read against"; exit 1; }
+            if [ "$IDLE" = blue ]; then IDLE_SHA=$BLUE_SHA; else IDLE_SHA=$GREEN_SHA; fi
+            [ "$IDLE_CODE_SHA256" = "$IDLE_SHA" ] || { echo "::error::the diff was read against other code than the $IDLE slot holds; read a new diff"; exit 1; }
           fi
           # Equal slots share one version, which the live alias already serves; the template keeps blue live while
           # they are equal (its rule EqualSlotsBlueLive), so the flip changes nothing and moves no parameter.
@@ -284,7 +351,7 @@ jobs:
               echo "## $ACTION: nothing to flip"
               echo ""
               echo "Both slots hold the same code (CodeSha256 \`$BLUE_SHA\`), so the live alias already serves it."
-              echo "Live slot stays \`$LIVE\`. Diff read: \`${DIFF_SHA256:-none (flip-back)}\`."
+              echo "Live slot stays \`$LIVE\`. Diff read: \`${DIFF_SHA256:-none (flip-back)}\` against \`${IDLE_CODE_SHA256:-none}\`."
             } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -303,6 +370,6 @@ jobs:
           {
             echo "## $ACTION"
             echo ""
-            echo "Live slot: \`$LIVE\` to \`$AFTER\`. Diff read: \`${DIFF_SHA256:-none (flip-back)}\`."
+            echo "Live slot: \`$LIVE\` to \`$AFTER\`. Diff read: \`${DIFF_SHA256:-none (flip-back)}\` against \`${IDLE_CODE_SHA256:-none}\`."
             echo "Rollback: flip-back, with no build."
           } >> "$GITHUB_STEP_SUMMARY"

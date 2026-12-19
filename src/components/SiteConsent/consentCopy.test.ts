@@ -145,7 +145,7 @@ test('REFUSE: Reject injects nothing and grants nothing', () => {
 
 /* ── Google Analytics loads only after an accept (owner decision, 2026-10-12) ── */
 
-const GA = resolveConsentGaScripts({ provider: 'google_analytics', trackingId: 'G-TEST1234' });
+const GA = resolveConsentGaScripts({ provider: 'google_analytics', trackingId: 'G-TEST1234' }, { ownSite: true });
 const VENDORS = resolveVendorScripts([{ provider: 'clarity', id: 'fakeclarity0' }]);
 
 /** Every GA request the page would make: a script whose src is gtag.js, or the GA init. */
@@ -172,7 +172,7 @@ test('the GA scripts resolve from a valid GA4 id only', () => {
   // (marketing-measurement T1; the executed ordering is pinned in gaInitScript.test.ts).
   assert.match(GA[1].innerHTML, /gtag\('consent','default',\{ad_storage:vrA,analytics_storage:vrS,ad_user_data:vrA,ad_personalization:'denied'\}\);.*gtag\('config','G-TEST1234'/);
   for (const bad of [null, {}, { provider: 'plausible', trackingId: 'G-TEST1234' }, { provider: 'google_analytics', trackingId: "G-1');alert(1);//" }]) {
-    assert.deepEqual(resolveConsentGaScripts(bad), [], JSON.stringify(bad));
+    assert.deepEqual(resolveConsentGaScripts(bad, { ownSite: true }), [], JSON.stringify(bad));
   }
 });
 
@@ -258,18 +258,22 @@ test('the component renders null before anything else unless gated, and takes it
   assert.match(code, /const INERT: ConsentState = \{\s*gated: false,/);
   assert.ok(code.includes('useState<ConsentState>(INERT)'));
   const gate = code.indexOf('if (!state.gated) return null;');
-  const firstJsx = code.indexOf('return (');
+  const firstJsx = code.search(/return \(\s*</);
   assert.ok(gate > 0 && firstJsx > gate, 'the gate comes before any rendered markup');
   // Owner ideas T6: the controller's first argument is the GATE, Vivreal's own
   // site or a customer site that connected a Google tag, never anything else.
   assert.ok(code.includes('const gate = vivrealOwnSite || customerTags != null;'));
   const setters = code.match(/setState\([^;]*/g) ?? [];
-  assert.deepEqual(setters.map((s) => s.match(/^setState\((\w+)\(gate\b/)?.[1]), [
+  // DS-CONSENT VISIBLE (7.2): the one other setter takes the controller's
+  // `runConsentVisible(gate, ...)` answer, and only when it is not null.
+  assert.deepEqual(setters.map((s) => s.match(/^setState\((\w+)\(gate\b/)?.[1] ?? s), [
     'runConsentMount',
+    'setState(next)',
     'grantConsent',
     'denyConsent',
     'withdrawConsent',
   ]);
+  assert.ok(code.includes('const next = runConsentVisible(gate, vendors, ga, opts);\n      if (next !== null) setState(next);'));
 });
 
 test('the layout renders no head GA tag on the Vivreal site, and hands GA to the consent controller', () => {
@@ -442,19 +446,21 @@ test('REFUSE: an existing vr_attr is deleted on every page load where consent is
   assert.equal(dom.cookie('vr_attr'), null);
 });
 
-test('ALLOW: after Accept the lead carries the attribution (the server sees the accept mirror)', () => {
+test('ALLOW: after Accept the lead carries the attribution (the server sees the consent record)', () => {
   loadAttributedPage('/?utm_source=linkedin&utm_campaign=launch');
   grantConsent(true, VENDORS, GA);
-  assert.equal(dom.cookie('vr_consent'), 'accepted');
+  assert.equal(dom.cookie('vr_consent'), 'accepted', 'the mirror is still written, for one release (DS-CONSENT 7.6)');
+  assert.match(dom.cookie('vr_cc') ?? '', /^v2\.a\.[1-9][0-9]*$/, 'the record the lead routes read');
   const merged = mergeAttributionCustomFields({ budget: '10k' }, document.cookie, VIVREAL_MARKETING_SITE_ID);
   assert.equal(merged?.utm_campaign, 'launch');
 });
 
-test('REFUSE: an accept stored under the old v1 key alone loads neither GA nor Clarity, asks again, and is removed', () => {
+test('REFUSE: an accept stored under the old v1 key alone loads neither GA nor Clarity, asks again, and is replaced by the sentinel', () => {
   dom.storage.set('cookie_consent_v1', 'accepted');
   const state = runConsentMount(true, VENDORS, GA);
   assert.equal(state.showBanner, true, 'asked again under the current wording');
   assert.deepEqual(dom.scripts().map((s) => s.id).filter(Boolean), [], 'no GA, no Clarity');
-  assert.equal(dom.storage.has('cookie_consent_v1'), false, 'the old key is removed');
+  // DS-CONSENT Revision 2: the legacy v1 value is removed and the key then holds the rollback sentinel.
+  assert.equal(dom.storage.get('cookie_consent_v1'), 'v2-sentinel', 'the legacy v1 value is gone; the key holds v2-sentinel');
   assert.equal(dom.cookie('vr_consent'), null);
 });

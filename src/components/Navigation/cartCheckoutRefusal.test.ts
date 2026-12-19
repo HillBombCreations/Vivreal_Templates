@@ -197,3 +197,51 @@ test("ORDER-PAUSE (N3): the cart passes the engine provider's pause, not the sit
   // Fleet safety: no pause draws exactly today's cart.
   assert.equal(await renderCartWindow({ ...base, ordersPaused: null } as typeof base), await renderCartWindow(base));
 });
+
+/**
+ * CART-FAILED-TO-FETCH (release E, approved words vp-fi-1): a checkout request
+ * that got no answer rejects with the browser's own TypeError, and its words
+ * ("Failed to fetch") reached the shopper on both doors: the cart's line and
+ * Buy now's toast.
+ */
+const APPROVED_NETWORK_LINE = "We could not start checkout. Check your internet connection, then try again. You have not been charged.";
+
+test("CART-FAILED-TO-FETCH ALLOW: a checkout that got no answer reads the approved words, in every browser's wording", async () => {
+  const { checkoutRefusalLine, checkoutFailureWords, CHECKOUT_NETWORK_FAILED_COPY, BUY_NOW_FAILED_MESSAGE, handleCheckout } = await import("../../lib/utils/cartUtils/index.ts");
+  assert.equal(CHECKOUT_NETWORK_FAILED_COPY, APPROVED_NETWORK_LINE, "the approved sentence, word for word");
+  for (const words of ["Failed to fetch", "Load failed", "NetworkError when attempting to fetch resource.", "fetch failed"]) {
+    assert.equal(checkoutRefusalLine(new TypeError(words)), APPROVED_NETWORK_LINE, `the cart: ${words}`);
+    assert.equal(checkoutFailureWords(new TypeError(words), BUY_NOW_FAILED_MESSAGE), APPROVED_NETWORK_LINE, `Buy now: ${words}`);
+  }
+  // The real hop: handleCheckout's own fetch rejects as a browser's does.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw new TypeError("Failed to fetch");
+  };
+  try {
+    // A one-line bag: handleCheckout reads only priceID, quantity and name from it.
+    const cart = { a: { priceID: "price_a", quantity: 1, name: "A" } } as never;
+    const err = await handleCheckout({ cart, requiresShipping: false, originUrl: "https://shop.example.com" }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    assert.ok(err instanceof TypeError, "control: the browser's rejection reaches the caller as it is");
+    assert.equal(checkoutRefusalLine(err), APPROVED_NETWORK_LINE);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  // Buy now's toast takes the same words.
+  const adapter = stripComments(fs.readFileSync(new URL("../../lib/cartAdapter.ts", import.meta.url), "utf8"));
+  assert.match(adapter, /description: checkoutFailureWords\(err, BUY_NOW_FAILED_MESSAGE\),/);
+});
+
+test("CART-FAILED-TO-FETCH REFUSE: a refusal with its own words keeps them, and a fault of ours is never called the shopper's connection", async () => {
+  const { checkoutRefusalLine, checkoutFailureWords, CheckoutShopRuleError, CheckoutLineError, CHECKOUT_NOT_STARTED_COPY, BUY_NOW_FAILED_MESSAGE, UNBUYABLE_LINE_MESSAGE } = await import("../../lib/utils/cartUtils/index.ts");
+  const rule = new CheckoutShopRuleError("We are not taking orders for delivery to that ZIP code.", "DELIVERY_ZIP_UNAVAILABLE");
+  assert.equal(checkoutRefusalLine(rule), "We are not taking orders for delivery to that ZIP code.");
+  assert.equal(checkoutRefusalLine(new CheckoutLineError(UNBUYABLE_LINE_MESSAGE)), UNBUYABLE_LINE_MESSAGE);
+  assert.equal(checkoutRefusalLine(new Error("Failed to fetch")), "Failed to fetch", "only the browser's TypeError is a network failure");
+  assert.equal(checkoutRefusalLine(new TypeError("Cannot read properties of undefined (reading 'url')")), "Cannot read properties of undefined (reading 'url')", "a fault of ours keeps today's words");
+  assert.equal(checkoutFailureWords(new TypeError("   "), BUY_NOW_FAILED_MESSAGE), BUY_NOW_FAILED_MESSAGE);
+  assert.equal(checkoutRefusalLine(undefined), CHECKOUT_NOT_STARTED_COPY);
+});

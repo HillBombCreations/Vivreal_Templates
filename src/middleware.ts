@@ -46,6 +46,7 @@ import {
   SERVED_BY_HEADER,
   decideFixedGate,
   decideGate,
+  siteRedirectOrigin,
   siteRewritePath,
   type AnswerHeaders,
   type GateDecision,
@@ -190,7 +191,7 @@ export async function middleware(request: NextRequest) {
       return finish(new NextResponse(mark, { status: 200, headers: PARKED_MARK_HEADERS }), decision.headers)
     }
     case 'site':
-      return finish(await serveSite(request, decision.site, decision.viewerPath), {
+      return finish(await serveSite(request, decision.site, decision.viewerPath, siteRedirectOrigin(decision, request.nextUrl.origin)), {
         ...scriptPolicyFor(decision),
         ...decision.headers,
       })
@@ -254,10 +255,11 @@ async function legacyExtensionResponse(viewer: URL, edgeSite: EdgeSite) {
  * `/sr/<site>/<version>/<path>`, a root route (and a file of `public/`) to its own path, each with
  * the site's three request headers (T1).
  */
-async function serveSite(request: NextRequest, site: ServedSite, viewerPath: string) {
-  // The viewer's URL on this server's origin, so a redirect built from it is answered relative
-  // (Next's middleware adapter makes a same-host `Location` relative), never naming `/_h/`.
-  const viewer = new URL(`${viewerPath}${request.nextUrl.search}`, request.nextUrl.origin)
+async function serveSite(request: NextRequest, site: ServedSite, viewerPath: string, redirectOrigin: string) {
+  // The viewer's URL on the site's public origin (`siteRedirectOrigin`, TPL-PREVIEW-HOST), never naming
+  // `/_h/`: every redirect below is built from it, and its same-origin checks compare against it. The
+  // rewrites (`fallthrough`) stay on `request.url`, this server's own address.
+  const viewer = new URL(`${viewerPath}${request.nextUrl.search}`, redirectOrigin)
   const credentials = await siteCredentials(site.siteId)
   // The edge map's own read carries this site's server token (its derived key), never a process value.
   const edgeSite: EdgeSite | null = credentials ? { siteId: site.siteId, apiKey: credentials.apiKey, meter: credentials.meter } : null
@@ -302,9 +304,9 @@ async function serveSite(request: NextRequest, site: ServedSite, viewerPath: str
   // GET/HEAD only. A 307 preserves method and body, so redirecting a POST that
   // happened to carry the param would re-post it at /api/preview/enable.
   //
-  // The URL is the viewer's (never `/_h/`), and Next's middleware adapter
-  // rewrites a same-host Location back to a relative one, so the visitor's
-  // browser resolves it against the address it asked for.
+  // The URL is the viewer's (never `/_h/`), on the site's public origin on the
+  // shared server (TPL-PREVIEW-HOST), so the visitor's browser goes back to the
+  // address it asked for, never to this server's own listen address.
   const previewToken = viewer.searchParams.get(PREVIEW_QUERY_PARAM)
   if (
     (request.method === 'GET' || request.method === 'HEAD') &&

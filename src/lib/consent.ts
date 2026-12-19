@@ -42,10 +42,41 @@
  * fail-open. See `lib/vivrealApex.ts`.
  *
  * Design: docs/projects/vivreal-io-relaunch/DESIGN-G12-G14-INSTRUMENTATION.md
+ *
+ * DS-CONSENT Option B (release E, CONSENT-TPL): on Vivreal's own sites the
+ * choice is one record across every Vivreal host, the latest choice wins.
+ * `vr_cc` (`consentRecord.ts`) carries the newest press; this origin keeps its
+ * own value beside a stamp (`cookie_consent_v2_at`) and the rollback sentinel
+ * (`cookie_consent_v1` = `v2-sentinel`), and every own-site read goes through
+ * `reconcileConsent`. A customer site (`ownSite: false`) never reads, writes or
+ * deletes `vr_cc` (I5): its path below is today's, line for line, on its own
+ * host's key and host-only mirror.
  */
 
 import { acceptAttribution, rejectAttribution, withdrawAttribution } from './attributionCapture.ts';
 import { COOKIE_CONSENT_KEY, CONSENT_COOKIE_NAME } from './consentKeys.ts';
+import {
+  CONSENT_RECORD_COOKIE,
+  CONSENT_RECORD_MAX_AGE,
+  CONSENT_SENTINEL,
+  CONSENT_SENTINEL_KEY,
+  CONSENT_STAMP_KEY,
+  CONSENT_TRUST_FLOOR,
+  choiceOf,
+  consentPressTime,
+  formatConsentRecord,
+  formatConsentStamp,
+  outranks,
+  parseConsentRecord,
+  parseConsentStamp,
+  reconcileConsent,
+  type ConsentCode,
+  type ConsentMark,
+  type ConsentStorage,
+  type ConsentWrites,
+  type EffectiveConsent,
+  type ReconcileResult,
+} from './consentRecord.ts';
 import { deleteVisitorId, mintVisitorId, vivrealCookieDomainAttr } from './visitorId.ts';
 
 // Defined in the leaf `consentKeys.ts` so the GA init (also server-loaded) can
@@ -56,12 +87,17 @@ export { COOKIE_CONSENT_KEY, CONSENT_COOKIE_NAME };
 /**
  * The stored choice. v2 since 2026-10-12: an accept given under the old banner
  * wording (which described a visitor-identification service) is not consent to
- * the current one, so every visitor is asked again. The v1 key is ignored and
- * removed on the first mount (`LEGACY_CONSENT_KEYS`). The key itself,
- * `COOKIE_CONSENT_KEY`, lives in `consentKeys.ts`.
+ * the current one, so every visitor is asked again. The v1 key is never read
+ * as consent (`LEGACY_CONSENT_KEYS`). The key itself, `COOKIE_CONSENT_KEY`,
+ * lives in `consentKeys.ts`.
+ *
+ * DS-CONSENT Revision 2: on an own site `cookie_consent_v1` now holds the
+ * rollback sentinel `v2-sentinel`. Every mount replaces a legacy v1 value with
+ * it, after the reconcile has read whether old code removed it. A customer
+ * site removes the key, as before.
  */
-/** Earlier keys, never read as consent, removed on mount. */
-export const LEGACY_CONSENT_KEYS: readonly string[] = Object.freeze(['cookie_consent_v1']);
+/** Earlier keys, never read as consent. */
+export const LEGACY_CONSENT_KEYS: readonly string[] = Object.freeze([CONSENT_SENTINEL_KEY]);
 
 /**
  * A cookie mirror of an ACCEPT, so the server can tell (the choice itself
@@ -100,15 +136,70 @@ function writeConsentCookie(accepted: boolean, ownSite: boolean): void {
   }
 }
 
-function removeLegacyConsentKeys(): void {
+/**
+ * A legacy v1 value is never consent. On an own site the key then holds the
+ * sentinel (Revision 2): called after the reconcile read it. On a customer site
+ * it is removed, as before.
+ */
+function removeLegacyConsentKeys(ownSite: boolean): void {
   if (typeof localStorage === 'undefined') return;
   for (const key of LEGACY_CONSENT_KEYS) {
     try {
-      localStorage.removeItem(key);
+      if (!ownSite) localStorage.removeItem(key);
+      else if (localStorage.getItem(key) !== CONSENT_SENTINEL) localStorage.setItem(key, CONSENT_SENTINEL);
     } catch {
-      // Storage blocked: the legacy key is never read anyway.
+      // Storage blocked: the legacy key is never read as consent anyway.
     }
   }
+}
+
+/** The jar, or null when cookies cannot be read (then no record and no mirror are read). */
+function readJar(): string | null {
+  if (typeof document === 'undefined') return null;
+  try {
+    return document.cookie;
+  } catch {
+    return null;
+  }
+}
+
+function jarValue(jar: string | null, name: string): string | null {
+  if (!jar) return null;
+  const row = jar.split(/;\s*/).find((r) => r.startsWith(`${name}=`));
+  return row ? row.slice(name.length + 1) : null;
+}
+
+/** This origin's storage for the reconcile; `'unreadable'` when storage throws (X). */
+function readConsentStorage(): ConsentStorage {
+  // Templates never writes the app host's withdrawn key, and passes `adoptsLegacy: false`, so it is never read here.
+  if (typeof localStorage === 'undefined') return { value: null, stamp: null, sentinel: null, withdrawn: null };
+  try {
+    return {
+      value: localStorage.getItem(COOKIE_CONSENT_KEY),
+      stamp: localStorage.getItem(CONSENT_STAMP_KEY),
+      sentinel: localStorage.getItem(CONSENT_SENTINEL_KEY),
+      withdrawn: null,
+    };
+  } catch {
+    return 'unreadable';
+  }
+}
+
+/**
+ * The one read every own-site reader shares (C-B3, I7): the reconcile over this
+ * origin and the jar, with no write. Never called on a customer site (I5).
+ * Templates is never the app host, so a t = 0 record is never adopted by an N
+ * origin here (C-B2).
+ */
+function reconcileNow(): ReconcileResult {
+  const jar = readJar();
+  return reconcileConsent({
+    storage: readConsentStorage(),
+    record: jarValue(jar, CONSENT_RECORD_COOKIE),
+    mirrorAccepted: jarValue(jar, CONSENT_COOKIE_NAME) === COOKIE_CONSENT_ACCEPTED,
+    adoptsLegacy: false,
+    floor: CONSENT_TRUST_FLOOR,
+  });
 }
 
 /**
@@ -183,12 +274,14 @@ const DENIED_STATE: ConsentState = {
 };
 
 /**
- * Read the stored choice. Storage can throw outright (Safari private mode,
- * hardened browser settings); we cannot read a prior choice then, so we must
- * not assume one — the visitor stays in the denied default, exactly like a
- * first-time visitor.
+ * This origin's own stored choice, and nothing else: the customer site's read
+ * (`adsTag.ts` `fireAdsConversion`, the customer mount), which must never read
+ * the record (I5). Storage can throw outright (Safari private mode, hardened
+ * browser settings); we cannot read a prior choice then, so we must not assume
+ * one — the visitor stays in the denied default, exactly like a first-time
+ * visitor.
  */
-export function readStoredConsentChoice(): ConsentChoice | null {
+export function readLocalConsentChoice(): ConsentChoice | null {
   if (typeof localStorage === 'undefined') return null;
   let stored: string | null = null;
   try {
@@ -199,6 +292,120 @@ export function readStoredConsentChoice(): ConsentChoice | null {
   if (stored === COOKIE_CONSENT_ACCEPTED) return COOKIE_CONSENT_ACCEPTED;
   if (stored === COOKIE_CONSENT_REJECTED) return COOKIE_CONSENT_REJECTED;
   return null;
+}
+
+/**
+ * The choice on Vivreal's own sites: `accepted` for A, `rejected` for R, null
+ * for undecided and for unreadable storage. Reconciles on every read and
+ * writes nothing (C-B3), so it returns what the next mount persists (I7).
+ */
+export function readStoredConsentChoice(): ConsentChoice | null {
+  return choiceOf(reconcileNow().state);
+}
+
+/**
+ * The effective state, for the readers that must tell blocked storage (X) from
+ * undecided (U, N): `AttributionCapture` (9.1a). Writes nothing. On a customer
+ * site only that origin's own key is read (I5), at t = 0.
+ */
+export function readEffectiveConsent(ownSite: boolean): EffectiveConsent {
+  if (ownSite) return reconcileNow().state;
+  if (typeof localStorage === 'undefined') return { kind: 'N' };
+  try {
+    const stored = localStorage.getItem(COOKIE_CONSENT_KEY);
+    if (stored === COOKIE_CONSENT_ACCEPTED) return { kind: 'A', t: 0 };
+    if (stored === COOKIE_CONSENT_REJECTED) return { kind: 'R', t: 0 };
+    return { kind: 'N' };
+  } catch {
+    return { kind: 'X' };
+  }
+}
+
+/** `vr_cc`, with the record's attributes (9.2): wide on vivreal.io hosts, host-only elsewhere. */
+function writeRecordCookie(mark: ConsentMark): void {
+  if (typeof document === 'undefined') return;
+  try {
+    const secure = typeof window !== 'undefined' && window.location?.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `${CONSENT_RECORD_COOKIE}=${formatConsentRecord(mark)}${vivrealCookieDomainAttr()}; Path=/; Max-Age=${CONSENT_RECORD_MAX_AGE}; SameSite=Lax${secure}`;
+  } catch {
+    // Cookies blocked: the choice stays on this origin only; every other origin asks.
+  }
+}
+
+/** The local value, the stamp and the sentinel, written together (Revision 2, Revision 4 F-B1). */
+function writeLocalMark(local: NonNullable<ConsentWrites['local']>): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (local.value) localStorage.setItem(COOKIE_CONSENT_KEY, local.value);
+    else localStorage.removeItem(COOKIE_CONSENT_KEY);
+    localStorage.setItem(CONSENT_STAMP_KEY, local.stamp);
+    localStorage.setItem(CONSENT_SENTINEL_KEY, CONSENT_SENTINEL);
+  } catch {
+    // Storage blocked: the record still carries the choice to the next mount.
+  }
+}
+
+function readJarRecord(): ConsentMark | null {
+  return parseConsentRecord(jarValue(readJar(), CONSENT_RECORD_COOKIE));
+}
+
+function valueOf(s: ConsentCode): ConsentChoice | null {
+  return s === 'a' ? COOKIE_CONSENT_ACCEPTED : s === 'r' ? COOKIE_CONSENT_REJECTED : null;
+}
+
+function stateOfMark(mark: ConsentMark): EffectiveConsent {
+  return { kind: mark.s === 'a' ? 'A' : mark.s === 'r' ? 'R' : 'U', t: mark.t };
+}
+
+/**
+ * Publish a mark to `vr_cc`, re-reading the jar at the write (N2): a record
+ * that now outranks it is adopted instead and nothing is written. Returns the
+ * mark that stands.
+ */
+function publishMark(mark: ConsentMark): ConsentMark {
+  const now = readJarRecord();
+  const seen = now ? { s: now.s, t: now.t < CONSENT_TRUST_FLOOR ? 0 : now.t } : null;
+  if (seen && outranks(seen, mark)) {
+    writeLocalMark({ value: valueOf(seen.s), stamp: formatConsentStamp(seen) });
+    return seen;
+  }
+  writeRecordCookie(mark);
+  return mark;
+}
+
+/** The read-back after a press (N2): one second later, an older record that replaced the press is overwritten. */
+export const CONSENT_READBACK_MS = 1000;
+
+let readback: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleReadback(mark: ConsentMark): void {
+  if (typeof window === 'undefined') return;
+  if (readback !== null) clearTimeout(readback);
+  readback = setTimeout(() => {
+    readback = null;
+    // Only an OLDER record that replaced the press is overwritten; a newer one
+    // stands, and a jar with none was cleared on purpose (N2).
+    const now = readJarRecord();
+    if (now && outranks(mark, now)) writeRecordCookie(mark);
+  }, CONSENT_READBACK_MS);
+}
+
+/**
+ * An own-site press (ACCEPT, REJECT, WITHDRAW): the next time above every time
+ * this origin has seen and the floor, written to this origin (value, stamp,
+ * sentinel) and to `vr_cc`, then read back once. Storage blocked still
+ * publishes (C-T10). A WITHDRAW writes `v2.u.<t>`: the record is never removed
+ * (C-B1, I9).
+ */
+function pressConsent(s: ConsentCode): ConsentMark {
+  const storage = readConsentStorage();
+  const stamp = storage === 'unreadable' ? null : parseConsentStamp(storage.stamp);
+  const mark: ConsentMark = { s, t: consentPressTime(Date.now(), [stamp?.t, readJarRecord()?.t]) };
+  if (storage !== 'unreadable') writeLocalMark({ value: valueOf(s), stamp: formatConsentStamp(mark) });
+  writeRecordCookie(mark);
+  scheduleReadback(mark);
+  lastApplied = stateOfMark(mark);
+  return mark;
 }
 
 function writeStoredConsentChoice(choice: ConsentChoice, ownSite: boolean): void {
@@ -246,12 +453,14 @@ export function isGpcEnabled(): boolean {
  * `ad_personalization` stay denied in both the GA init default and the
  * update), which are the person-level, third-party and sharing exposures.
  */
-export function resolveConsentState(vivrealOwnSite: boolean): ConsentState {
-  if (!vivrealOwnSite) return DENIED_STATE;
+export function resolveConsentState(gate: boolean, opts: ConsentOptions = {}): ConsentState {
+  if (!gate) return DENIED_STATE;
+  // Own sites read the record through the reconcile; a customer site its own key only (I5).
+  return consentStateFor((opts.ownSite ?? true) ? readStoredConsentChoice() : readLocalConsentChoice());
+}
 
-  const choice = readStoredConsentChoice();
+function consentStateFor(choice: ConsentChoice | null): ConsentState {
   const gpc = isGpcEnabled();
-
   return {
     gated: true,
     choice,
@@ -270,10 +479,15 @@ export function resolveConsentState(vivrealOwnSite: boolean): ConsentState {
  * to double-apply within one page lifetime.
  */
 let consentApplied = false;
+/** The state this page last applied (a mount or a press), so VISIBLE acts only on a change (C-T13). */
+let lastApplied: EffectiveConsent | null = null;
 
 /** Reset the per-page-load guard. Used by withdrawal and by the unit tests. */
 export function resetConsentApplied(): void {
   consentApplied = false;
+  lastApplied = null;
+  if (readback !== null) clearTimeout(readback);
+  readback = null;
 }
 
 /**
@@ -353,39 +567,111 @@ export function applyConsentedState(vendors: readonly VendorScript[] = [], ga: r
  * Mount-time entry point. Restores a stored acceptance WITHOUT any banner
  * interaction, which is the entire point of C2-AC1 — this function must fail
  * against a click-only implementation.
+ *
+ * On an own site (MOUNT, DS-CONSENT 7.2) it reconciles this origin with the
+ * record, persists what the reconcile says (an adoption, a conversion, the
+ * publish), keeps the sentinel, then applies the effects of the state:
+ *  - A: the derived `vr_consent` mirror and the tags; never a new `vr_vid` (I3);
+ *  - R, U and N: delete the mirror and `vr_vid`, as for undecided before;
+ *  - X (storage unreadable): deny on this page only and touch no cookie (N1, I8).
+ * A customer site keeps today's path on its own key (I5).
  */
 export function runConsentMount(
-  vivrealOwnSite: boolean,
+  gate: boolean,
   vendors: readonly VendorScript[] = [],
   ga: readonly VendorScript[] = [],
   opts: ConsentOptions = {},
 ): ConsentState {
-  const state = resolveConsentState(vivrealOwnSite);
-  if (!state.gated) return state;
-  const ownSite = opts.ownSite ?? true;
-  removeLegacyConsentKeys();
-  // Keep the server-side mirror in step with the stored choice on every page.
-  writeConsentCookie(state.choice === COOKIE_CONSENT_ACCEPTED, ownSite);
-  if (state.choice === COOKIE_CONSENT_ACCEPTED) {
-    // A stored accept keeps what it turned on, and mints no `vr_vid`: only an Accept pressed under
-    // the sentence that names it does (owner answer, 2026-12-10, "New Accepts only").
-    applyConsentedState(ownSite ? vendors : [], ga);
-  } else {
-    deleteVisitorId(ownSite);
+  if (!gate) return DENIED_STATE;
+  if (!(opts.ownSite ?? true)) return runCustomerMount(ga);
+  const { state, writes } = reconcileNow();
+  if (state.kind === 'X') {
+    lastApplied = state;
+    return consentStateFor(null);
   }
+  if (writes.local) writeLocalMark(writes.local);
+  let final: EffectiveConsent = state;
+  const toPublish = writes.publish ? parseConsentRecord(writes.publish) : null;
+  if (toPublish) final = stateOfMark(publishMark(toPublish));
+  removeLegacyConsentKeys(true);
+  applyStateEffects(final, vendors, ga);
+  lastApplied = final;
+  return consentStateFor(choiceOf(final));
+}
+
+/** A customer site's mount: its own key and host-only mirror, exactly as before the record (I5). */
+function runCustomerMount(ga: readonly VendorScript[]): ConsentState {
+  const state = consentStateFor(readLocalConsentChoice());
+  removeLegacyConsentKeys(false);
+  // Keep the server-side mirror in step with the stored choice on every page.
+  writeConsentCookie(state.choice === COOKIE_CONSENT_ACCEPTED, false);
+  if (state.choice === COOKIE_CONSENT_ACCEPTED) applyConsentedState([], ga);
+  else deleteVisitorId(false);
   return state;
+}
+
+function applyStateEffects(state: EffectiveConsent, vendors: readonly VendorScript[], ga: readonly VendorScript[]): void {
+  // Keep the server-side mirror in step with the effective state on every page (kept one release, 7.6).
+  writeConsentCookie(state.kind === 'A', true);
+  if (state.kind === 'A') {
+    // A stored or adopted accept keeps what it turned on, and mints no `vr_vid`: only an Accept pressed
+    // under the sentence that names it does (owner answer, 2026-12-10, "New Accepts only"; I3).
+    applyConsentedState(vendors, ga);
+  } else {
+    deleteVisitorId(true);
+  }
+}
+
+function sameState(a: EffectiveConsent | null, b: EffectiveConsent): boolean {
+  if (!a || a.kind !== b.kind) return false;
+  const ta = 't' in a ? a.t : null;
+  const tb = 't' in b ? b.t : null;
+  return ta === tb;
+}
+
+/**
+ * VISIBLE (7.2): the page became visible again, on an own site. With no change
+ * it does nothing and returns null (C-T13). Otherwise the mount runs; a state
+ * that left A reloads, as a withdrawal does, so no running tag survives; one
+ * that became A applies in place. A customer site never reads the record, so
+ * there is nothing to re-read there (null).
+ *
+ * @param reload injected for testability; defaults to a real page reload.
+ */
+export function runConsentVisible(
+  gate: boolean,
+  vendors: readonly VendorScript[] = [],
+  ga: readonly VendorScript[] = [],
+  opts: ConsentOptions = {},
+  reload?: () => void,
+): ConsentState | null {
+  if (!gate || !(opts.ownSite ?? true)) return null;
+  const before = lastApplied;
+  const { state } = reconcileNow();
+  if (sameState(before, state)) return null;
+  const after = runConsentMount(gate, vendors, ga, opts);
+  if (before?.kind === 'A' && after.choice !== COOKIE_CONSENT_ACCEPTED) {
+    const doReload = reload ?? (() => (typeof window !== 'undefined' ? window.location.reload() : undefined));
+    doReload();
+  }
+  return after;
 }
 
 /** Banner "Accept": store, apply, and measure the act of choosing. */
 export function grantConsent(
-  vivrealOwnSite: boolean,
+  gate: boolean,
   vendors: readonly VendorScript[] = [],
   ga: readonly VendorScript[] = [],
   opts: ConsentOptions = {},
 ): ConsentState {
-  if (!vivrealOwnSite) return DENIED_STATE;
+  if (!gate) return DENIED_STATE;
   const ownSite = opts.ownSite ?? true;
-  writeStoredConsentChoice(COOKIE_CONSENT_ACCEPTED, ownSite);
+  if (ownSite) {
+    pressConsent('a');
+    writeConsentCookie(true, true);
+  } else {
+    writeStoredConsentChoice(COOKIE_CONSENT_ACCEPTED, false);
+  }
   applyConsentedState(ownSite ? vendors : [], ga);
   // `vr_attr` is written only now, from the landing page held since the first visit.
   acceptAttribution(ownSite);
@@ -394,20 +680,25 @@ export function grantConsent(
   if (ownSite && typeof window !== 'undefined') {
     window.gtag?.('event', 'cookie_consent_accept', { event_category: 'Privacy' });
   }
-  return resolveConsentState(vivrealOwnSite);
+  return resolveConsentState(gate, opts);
 }
 
 /** Banner "Reject": store the refusal. Nothing is injected, nothing upgrades. */
-export function denyConsent(vivrealOwnSite: boolean, opts: ConsentOptions = {}): ConsentState {
-  if (!vivrealOwnSite) return DENIED_STATE;
+export function denyConsent(gate: boolean, opts: ConsentOptions = {}): ConsentState {
+  if (!gate) return DENIED_STATE;
   const ownSite = opts.ownSite ?? true;
-  writeStoredConsentChoice(COOKIE_CONSENT_REJECTED, ownSite);
+  if (ownSite) {
+    pressConsent('r');
+    writeConsentCookie(false, true);
+  } else {
+    writeStoredConsentChoice(COOKIE_CONSENT_REJECTED, false);
+  }
   rejectAttribution(ownSite);
   deleteVisitorId(ownSite);
   if (ownSite && typeof window !== 'undefined') {
     window.gtag?.('event', 'cookie_consent_reject', { event_category: 'Privacy' });
   }
-  return resolveConsentState(vivrealOwnSite);
+  return resolveConsentState(gate, opts);
 }
 
 /**
@@ -420,13 +711,22 @@ export function denyConsent(vivrealOwnSite: boolean, opts: ConsentOptions = {}):
  * reload the current page so the withdrawal takes effect now rather than on the
  * next navigation.
  *
+ * On an own site the withdrawal is a press: this origin's stamp and `vr_cc` say
+ * `u` at its time, so every Vivreal host takes it on its next mount (C-B1, I9).
+ *
  * @param reload injected for testability; defaults to a real page reload.
  */
-export function withdrawConsent(vivrealOwnSite: boolean, reload?: () => void, opts: ConsentOptions = {}): ConsentState {
-  if (!vivrealOwnSite) return DENIED_STATE;
+export function withdrawConsent(gate: boolean, reload?: () => void, opts: ConsentOptions = {}): ConsentState {
+  if (!gate) return DENIED_STATE;
   const ownSite = opts.ownSite ?? true;
-  clearStoredConsentChoice(ownSite);
-  resetConsentApplied();
+  if (ownSite) {
+    resetConsentApplied();
+    pressConsent('u');
+    writeConsentCookie(false, true);
+  } else {
+    clearStoredConsentChoice(false);
+    resetConsentApplied();
+  }
   withdrawAttribution(ownSite);
   deleteVisitorId(ownSite);
   if (typeof window !== 'undefined') {
@@ -443,5 +743,5 @@ export function withdrawConsent(vivrealOwnSite: boolean, reload?: () => void, op
   const doReload =
     reload ?? (() => (typeof window !== 'undefined' ? window.location.reload() : undefined));
   doReload();
-  return resolveConsentState(vivrealOwnSite);
+  return resolveConsentState(gate, opts);
 }

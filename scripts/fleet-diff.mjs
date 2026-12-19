@@ -9,9 +9,13 @@
  * name is NOT PLANNED and stops the flip (exit 1). The sorted list (not planned first) is written to --out and its
  * sha256 printed: an owner reads that list, and the flip takes the sha256.
  *
+ * TPL-234-NOTES N5: the list records the idle slot's CodeSha256 the diff was read against (`--idle-code-sha256`, the
+ * stack's BlueCodeSha256 or GreenCodeSha256 for the idle slot), and the flip takes it too and refuses unless the idle
+ * slot still holds that code, so a diff read against one build can never flip another.
+ *
  * Usage (the edge secret's VALUE in VIVREAL_EDGE_SECRET, from the engineer's own shell, never printed):
  *   node scripts/fleet-diff.mjs --hosts <hosts.json> --expected <expected.json> --idle <function URL> --out <list.json>
- *     [--rate 10]
+ *     --idle-code-sha256 <the idle slot's CodeSha256> [--rate 10]
  * hosts.json: [{ "host": "example.test", "paths": ["/", "/menu"] }, ...] (paths default to ["/"]).
  * expected.json: [{ "host": "*" | "<host>", "path": "*" | "<path prefix>", "kind": "<kind>", "why": "<row id>" }, ...].
  * Exit 0: every difference planned. Exit 1: a NOT PLANNED difference or a fetch failure. Exit 2: refused input.
@@ -22,6 +26,8 @@ import { pathToFileURL } from 'node:url';
 
 export const KINDS = Object.freeze(['status', 'location', 'canonical', 'title', 'text', 'links', 'marker']);
 export const EDGE_HEADER = 'x-vivreal-edge';
+/** A Lambda CodeSha256: base64 of a sha256, as the stack's slot parameters and the flip's input hold it. */
+export const CODE_SHA256 = /^[A-Za-z0-9+/]{43}=$/;
 
 /** Query keys that change on every answer without the page changing: signed media and trace ids. */
 const VOLATILE_QUERY = /^(x-amz-[a-z-]+|signature|expires|key-pair-id|policy|sentry-trace|traceparent|_rsc)$/i;
@@ -122,6 +128,11 @@ export async function compareFleet({ hosts, fetchPair, rate = 10, sleep = (ms) =
   return { differences, failures };
 }
 
+/** The sorted list an owner reads: the idle code first, then the page count, the failures and the differences. Pure. */
+export function listOf({ idleCodeSha256, hosts, failures, differences }) {
+  return { idleCodeSha256, pages: hosts.reduce((n, h) => n + (h.paths ?? ['/']).length, 0), failures, differences };
+}
+
 function arg(argv, name) {
   const i = argv.indexOf(name);
   return i >= 0 ? argv[i + 1] : undefined;
@@ -129,10 +140,15 @@ function arg(argv, name) {
 
 async function main(argv) {
   const [hostsFile, expectedFile, idle, out] = ['--hosts', '--expected', '--idle', '--out'].map((n) => arg(argv, n));
+  const idleCodeSha256 = arg(argv, '--idle-code-sha256') ?? '';
   const rate = Number(arg(argv, '--rate') ?? 10);
   const secret = process.env.VIVREAL_EDGE_SECRET;
   if (!hostsFile || !expectedFile || !idle || !out || !secret || !(rate > 0 && rate <= 20)) {
     console.log('REFUSED: --hosts, --expected, --idle, --out, VIVREAL_EDGE_SECRET and a --rate of 20 or less are required');
+    return 2;
+  }
+  if (!CODE_SHA256.test(idleCodeSha256)) {
+    console.log("REFUSED: --idle-code-sha256 must be the idle slot's CodeSha256 (44 base64 characters), the code this diff reads");
     return 2;
   }
   const hosts = JSON.parse(fs.readFileSync(hostsFile, 'utf8'));
@@ -151,12 +167,12 @@ async function main(argv) {
     idle: await fetchAnswer(`${base}/_h/${host}${p}`, { [EDGE_HEADER]: secret }),
   });
   const { differences, failures } = await compareFleet({ hosts, fetchPair, rate });
-  const list = { pages: hosts.reduce((n, h) => n + (h.paths ?? ['/']).length, 0), failures, differences: classify(differences, expected) };
+  const list = listOf({ idleCodeSha256, hosts, failures, differences: classify(differences, expected) });
   const text = `${JSON.stringify(list, null, 2)}\n`;
   fs.writeFileSync(out, text);
   const unplanned = list.differences.filter((d) => !d.planned).length;
   console.log(`pages ${list.pages}, differences ${list.differences.length} (not planned ${unplanned}), fetch failures ${failures.length}`);
-  console.log(`sorted list sha256 ${createHash('sha256').update(text).digest('hex')} (${out})`);
+  console.log(`sorted list sha256 ${createHash('sha256').update(text).digest('hex')} (${out}), read against idle code ${idleCodeSha256}`);
   if (unplanned > 0 || failures.length > 0) {
     console.log('STOP: a difference no manifest row names, or a page that could not be read; do not flip');
     return 1;

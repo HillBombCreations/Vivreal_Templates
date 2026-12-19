@@ -16,6 +16,12 @@
  * This is not a substitute for a browser. The browser-level proof of the same
  * behaviour is GATE 3 items 15-17 (fresh session / restore / withdrawal), run
  * on the deployed staging host through CloudFront.
+ *
+ * TWO ORIGINS OVER ONE JAR (DS-CONSENT, release E): with `cookieScopes: true`,
+ * `visit(hostname)` loads a new document on another host in the same browser.
+ * The cookie jar is shared (a `Domain=.vivreal.io` cookie is seen on every
+ * vivreal.io host, a host-only cookie only on the host that set it), and
+ * `localStorage` is kept per origin, as a browser keeps it.
  */
 
 export interface FakeElement {
@@ -45,6 +51,8 @@ export interface ScopedCookie {
   value: string;
   /** The exact string the page assigned to `document.cookie` to set it. */
   raw: string;
+  /** The host the page was on when it set it: a host-only cookie is seen there only. */
+  host: string;
 }
 
 export interface DomHarness {
@@ -61,6 +69,12 @@ export interface DomHarness {
   cookieScopes(name: string): ScopedCookie[];
   setUrl(pathAndQuery: string): void;
   setHostname(hostname: string): void;
+  /**
+   * A new document load on `hostname` in the same browser: the jar carries
+   * over, `localStorage` is this origin's own (kept per origin), and the
+   * session, the injected scripts and the recorded gtag calls start empty.
+   */
+  visit(hostname: string, pathAndQuery?: string): void;
   setProtocol(protocol: string): void;
   setReferrer(value: string): void;
   setGpc(value: boolean | undefined): void;
@@ -140,6 +154,8 @@ export function installDom(opts?: {
   const appended: FakeElement[] = [];
   const storage = new Map<string, string>();
   const session = new Map<string, string>();
+  /** Each origin's `localStorage`, kept while another origin's document is loaded (`visit`). */
+  const originStores = new Map<string, Map<string, string>>();
   const gtagCalls: unknown[][] = [];
   let reloadCount = 0;
   let referrer = '';
@@ -198,18 +214,27 @@ export function installDom(opts?: {
     const domain = domainAttr ? domainAttr[1].trim().toLowerCase().replace(/^\./, '') : null;
     const host = location.hostname.toLowerCase();
     if (domain !== null && host !== domain && !host.endsWith(`.${domain}`)) return; // refused, as a browser does
-    const key = `${name}\n${domain ?? ''}`;
+    // A host-only cookie is its host's own: the same name on another host is another cookie.
+    const key = `${name}\n${domain ?? `@${host}`}`;
     if (expired) {
       scoped.delete(key);
       return;
     }
-    scoped.set(key, { name, domain, value, raw });
+    scoped.set(key, { name, domain, value, raw, host });
+  }
+
+  /** The cookies this page's host sees: every domain it is inside, and its own host-only ones. */
+  function visibleScoped(): ScopedCookie[] {
+    const host = location.hostname.toLowerCase();
+    return Array.from(scoped.values()).filter((c) =>
+      c.domain === null ? c.host === host : host === c.domain || host.endsWith(`.${c.domain}`),
+    );
   }
 
   const document = {
     get cookie(): string {
       if (opts?.cookieScopes) {
-        return Array.from(scoped.values())
+        return visibleScoped()
           .map((c) => `${c.name}=${c.value}`)
           .join('; ');
       }
@@ -298,7 +323,7 @@ export function installDom(opts?: {
     scripts: () => appended.slice(),
     cookie: (name: string) => {
       const raw = opts?.cookieScopes
-        ? Array.from(scoped.values()).find((c) => c.name === name)?.value
+        ? visibleScoped().find((c) => c.name === name)?.value
         : jar.get(name);
       return raw === undefined ? null : decodeURIComponent(raw);
     },
@@ -307,6 +332,20 @@ export function installDom(opts?: {
     setUrl: applyUrl,
     setHostname: (hostname: string) => {
       location.hostname = hostname;
+    },
+    visit(hostname: string, pathAndQuery = '/') {
+      originStores.set(`${location.protocol}//${location.hostname}`, new Map(storage));
+      location.hostname = hostname;
+      applyUrl(pathAndQuery);
+      storage.clear();
+      for (const [k, v] of originStores.get(`${location.protocol}//${hostname}`) ?? []) storage.set(k, v);
+      session.clear();
+      appended.length = 0;
+      head.childNodes.length = 0;
+      body.childNodes.splice(0, body.childNodes.length, anchorScript);
+      gtagCalls.length = 0;
+      windowObj.dataLayer.length = 0;
+      reloadCount = 0;
     },
     setProtocol: (protocol: string) => {
       location.protocol = protocol;

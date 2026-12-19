@@ -397,7 +397,7 @@ function executeInlineScriptsOnAppend(): () => unknown[][] {
 
 test('★ Accept: GA config never runs before a GRANTED consent entry (the gcs=G100 first hit)', () => {
   const layer = executeInlineScriptsOnAppend();
-  const ga = resolveConsentGaScripts({ provider: 'google_analytics', trackingId: 'G-TEST1' });
+  const ga = resolveConsentGaScripts({ provider: 'google_analytics', trackingId: 'G-TEST1' }, { ownSite: true });
   assert.equal(ga.length, 2, 'control: the GA loader and init resolve');
 
   grantConsent(VIVREAL_SITE, [], ga);
@@ -424,7 +424,7 @@ test('REFUSE: Reject injects no GA and pushes nothing to the dataLayer', () => {
 test('REFUSE: GPC plus Accept grants analytics only; ad signals denied in the default AND the update; no Clarity, no vr_attr', () => {
   dom.setGpc(true);
   const layer = executeInlineScriptsOnAppend();
-  const ga = resolveConsentGaScripts({ provider: 'google_analytics', trackingId: 'G-TEST1' });
+  const ga = resolveConsentGaScripts({ provider: 'google_analytics', trackingId: 'G-TEST1' }, { ownSite: true });
 
   grantConsent(VIVREAL_SITE, FAKE_VENDORS, ga);
 

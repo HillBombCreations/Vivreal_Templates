@@ -30,7 +30,7 @@
  */
 
 import type { Attribution, AttributionTouch } from './attribution.ts';
-import { COOKIE_CONSENT_ACCEPTED, CONSENT_COOKIE_NAME } from './consent.ts';
+import { CONSENT_RECORD_COOKIE, parseConsentRecord } from './consentRecord.ts';
 import { isVivrealOwnSite } from './vivrealApex.ts';
 
 export const ATTRIBUTION_COOKIE_NAME = 'vr_attr';
@@ -105,8 +105,10 @@ export function parseAttributionCookie(
 
 /**
  * The attribution a lead may carry: `vr_attr`, but ONLY on Vivreal's own
- * sites (by `SITE_ID`) and ONLY when the visitor accepted (the `vr_consent`
- * mirror cookie). Review of f32b2f9:
+ * sites (by `SITE_ID`) and ONLY when the visitor's latest choice is an accept
+ * (the consent record `vr_cc` parses to `v2.a.<t>`, DS-CONSENT 7.6: the lead
+ * routes moved off the `vr_consent` mirror, which retires next release).
+ * Review of f32b2f9:
  *  - the cookie is scoped to `.vivreal.io`, so it reaches customer sites on a
  *    vivreal.io subdomain, whose contact forms must never fold Vivreal's
  *    attribution into the customer's lead;
@@ -119,7 +121,7 @@ export function consentedAttribution(
   siteId: string | undefined,
 ): Attribution | null {
   if (!isVivrealOwnSite(siteId)) return null;
-  if (readCookieFromHeader(cookieHeader, CONSENT_COOKIE_NAME) !== COOKIE_CONSENT_ACCEPTED) return null;
+  if (parseConsentRecord(readCookieFromHeader(cookieHeader, CONSENT_RECORD_COOKIE))?.s !== 'a') return null;
   return parseAttributionCookie(cookieHeader);
 }
 
