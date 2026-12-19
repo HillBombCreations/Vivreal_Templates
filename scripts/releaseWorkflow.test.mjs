@@ -85,7 +85,7 @@ test('F286r (4) REFUSE: no other value, and never a branch or a word, is passed 
   assert.doesNotMatch(build, /SENTRY_RELEASE|AWS_COMMIT_ID: (?!\$\{\{ github\.sha \}\})/);
 });
 
-test('release-frontdoors: stable moves only after the autobuild read, which refuses an empty read', () => {
+test('release-frontdoors: stable moves only after the autobuild read, which refuses a read missing a front door', () => {
   const names = [...S.keys()];
   const read = 'Refuse unless every old site app has autobuild off on stable';
   const doors = 'Refuse unless both front doors are this repository\'s apps, built in the fixed mode';
@@ -93,7 +93,8 @@ test('release-frontdoors: stable moves only after the autobuild read, which refu
   assert.ok(names.indexOf(doors) < names.indexOf('Mint GitHub App installation token'));
   assert.ok(names.indexOf(doors) < names.indexOf('Fast-forward stable to the commit'));
   assert.ok(names.indexOf(read) < names.indexOf('Fast-forward stable to the commit'));
-  assert.match(S.get(read), /\[ "\$READ" -ge 1 \]/);
+  assert.match(S.get(read), /front door \$DOOR is not in the app list/);
+  assert.doesNotMatch(S.get(read), /\[ "\$READ" -ge 1 \]/);
   assert.match(S.get(read), /\[ "\$ON" -eq 0 \]/);
   assert.match(S.get('Fast-forward stable to the commit'), /git merge-base --is-ancestor origin\/stable "\$GITHUB_SHA"/);
   assert.match(S.get('Start the two front-door builds pinned to the commit'), /--job-type RELEASE --commit-id "\$GITHUB_SHA"/);
@@ -123,7 +124,7 @@ aws() {
 }
 `;
 /** `apps`: an id (built from this repository) or [id, repository as Amplify stores it]. */
-function runAutobuildRead({ apps, branches, listError = '' }) {
+function runAutobuildRead({ apps, branches, listError = '', doorIds = 'frontdoor1 frontdoor2' }) {
   // The step's `run:` block only: a comment above the next step belongs to this step's text, and is not its script.
   const lines = S.get(AUTOBUILD_READ).split('run: |\n')[1].split('\n');
   const end = lines.findIndex((l) => l.trim() !== '' && !l.startsWith(' '.repeat(10)));
@@ -136,7 +137,7 @@ function runAutobuildRead({ apps, branches, listError = '' }) {
         PATH: process.env.PATH,
         RUNNER_TEMP: temp,
         GITHUB_REPOSITORY: THIS_REPOSITORY,
-        FRONTDOOR_APP_IDS: 'frontdoor1 frontdoor2',
+        FRONTDOOR_APP_IDS: doorIds,
         FAKE_APPS: apps.map((a) => (Array.isArray(a) ? a : [a, THIS_REPO_URL]).join('\t')).join('\n'),
         FAKE_BRANCHES: Object.entries(branches).map(([app, v]) => `${app}=${v}`).join(' '),
         FAKE_LIST_ERROR: listError,
@@ -155,7 +156,7 @@ function runAutobuildRead({ apps, branches, listError = '' }) {
 test('repo filter ALLOW: an app of another repository with autobuild on is skipped, never read; this repository\'s apps count in every spelling', () => {
   const r = runAutobuildRead({
     apps: [['portalapp', 'https://github.com/Invented-Org/Invented_Portal'], 'oldone',
-      ['oldtwo', `${THIS_REPO_URL.toLowerCase()}.git`], ['oldthree', `${THIS_REPO_URL}/`], ['unlinked', 'None'], 'frontdoor1'],
+      ['oldtwo', `${THIS_REPO_URL.toLowerCase()}.git`], ['oldthree', `${THIS_REPO_URL}/`], ['unlinked', 'None'], 'frontdoor1', 'frontdoor2'],
     branches: { portalapp: 'True', oldone: 'False', oldtwo: 'False', oldthree: 'False', unlinked: 'True' },
   });
   assert.equal(r.status, 0, r.out);
@@ -164,14 +165,50 @@ test('repo filter ALLOW: an app of another repository with autobuild on is skipp
 });
 
 test('repo filter REFUSE: this repository\'s app with autobuild on still stops the step; a lookalike repository is not this one', () => {
-  const on = runAutobuildRead({ apps: [['portalapp', 'https://github.com/Invented-Org/Invented_Portal'], 'oldone'], branches: { portalapp: 'False', oldone: 'True' } });
+  const on = runAutobuildRead({ apps: [['portalapp', 'https://github.com/Invented-Org/Invented_Portal'], 'oldone', 'frontdoor1', 'frontdoor2'], branches: { portalapp: 'False', oldone: 'True' } });
   assert.notEqual(on.status, 0, on.out);
   assert.match(on.out, /::error::1 old app\(s\) still build on a push to stable/);
-  // Only the other repository's apps: nothing of this one read, which proves nothing.
-  const none = runAutobuildRead({ apps: [['lookalike', `${THIS_REPO_URL}-fork`], ['portalapp', 'https://github.com/Invented-Org/Invented_Portal']], branches: { lookalike: 'False', portalapp: 'False' } });
-  assert.notEqual(none.status, 0, none.out);
-  assert.match(none.out, /::error::no app read/);
-  assert.deepEqual(none.calls.filter((c) => /get-branch/.test(c)), []);
+  // A lookalike (a fork's address) is another repository: skipped, never read, so its autobuild cannot pass or refuse.
+  const fork = runAutobuildRead({ apps: [['lookalike', `${THIS_REPO_URL}-fork`], 'oldone', 'frontdoor1', 'frontdoor2'], branches: { lookalike: 'False', oldone: 'True' } });
+  assert.notEqual(fork.status, 0, fork.out);
+  assert.match(fork.out, /apps of another repository skipped: 1/);
+  assert.deepEqual(fork.calls.filter((c) => /lookalike/.test(c)), []);
+});
+
+// PS18-FRONTDOOR-PROOF: since the hosting move deleted the old per-site apps, the true list is the two front doors and
+// other repositories' apps, so "at least one app read" refused every release. The proof the list was really read is
+// that it holds both front doors; every other app is read (autobuild off) or another repository's, and none builds.
+test('PS18 ALLOW: only the two front doors and other repositories\' apps (autobuild on there) pass, nothing read', () => {
+  const r = runAutobuildRead({
+    apps: ['frontdoor1', ['portalapp', 'https://github.com/Invented-Org/Invented_Portal'], ['lookalike', `${THIS_REPO_URL}-fork`], 'frontdoor2'],
+    branches: { portalapp: 'True', lookalike: 'True' },
+  });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /old apps with a stable branch: 0; autobuild on: 0; apps of another repository skipped: 2/);
+  assert.deepEqual(r.calls.filter((c) => /get-branch/.test(c)), [], 'no app is read: the front doors and other repositories\' apps are skipped');
+});
+
+test('PS18 REFUSE: an empty list, or one missing either front door, stops the step, whatever else it holds', () => {
+  const cases = {
+    empty: { apps: [], missing: 'frontdoor1' },
+    'no second door': { apps: ['frontdoor1', 'oldone', ['portalapp', 'https://github.com/Invented-Org/Invented_Portal']], missing: 'frontdoor2' },
+    'no first door': { apps: ['oldone', 'frontdoor2'], missing: 'frontdoor1' },
+    'another account': { apps: ['someapp', ['portalapp', 'https://github.com/Invented-Org/Invented_Portal']], missing: 'frontdoor1' },
+  };
+  for (const [name, { apps, missing }] of Object.entries(cases)) {
+    const r = runAutobuildRead({ apps, branches: { oldone: 'False', someapp: 'False' } });
+    assert.notEqual(r.status, 0, `${name}: ${r.out}`);
+    assert.match(r.out, new RegExp(`::error::front door ${missing} is not in the app list`), name);
+  }
+});
+
+test('PS18 REFUSE: front-door id variables that do not name two different apps stop the step before the list is read', () => {
+  for (const doorIds of ['', 'frontdoor1', ' frontdoor1 ', 'frontdoor1 frontdoor1', 'frontdoor1 frontdoor2 frontdoor3']) {
+    const r = runAutobuildRead({ apps: ['frontdoor1', 'frontdoor2'], branches: {}, doorIds });
+    assert.notEqual(r.status, 0, `${JSON.stringify(doorIds)}: ${r.out}`);
+    assert.match(r.out, /::error::the front-door app id variables do not name two apps/);
+    assert.deepEqual(r.calls, [], 'refused before any aws call');
+  }
 });
 
 test('B2 ALLOW: an app with no stable branch (NotFoundException) is skipped; autobuild off everywhere passes', () => {
@@ -182,7 +219,7 @@ test('B2 ALLOW: an app with no stable branch (NotFoundException) is skipped; aut
 
 test('B2 REFUSE: any other get-branch error (AccessDenied, a throttle) stops the step, naming only the error code', () => {
   for (const error of ['AccessDeniedException', 'ThrottlingException']) {
-    const r = runAutobuildRead({ apps: ['oldone', 'oldtwo'], branches: { oldone: 'False', oldtwo: error } });
+    const r = runAutobuildRead({ apps: ['frontdoor1', 'oldone', 'oldtwo', 'frontdoor2'], branches: { oldone: 'False', oldtwo: error } });
     assert.notEqual(r.status, 0, `${error}: ${r.out}`);
     assert.match(r.out, new RegExp(`::error::reading app oldtwo's stable branch failed \\(${error}\\); stable is not moved`));
     assert.doesNotMatch(r.out, /old apps with a stable branch|arn:aws/, 'stops before the count; never prints the message');
@@ -190,11 +227,13 @@ test('B2 REFUSE: any other get-branch error (AccessDenied, a throttle) stops the
 });
 
 test('B2 REFUSE: autobuild on, a failed app list and an empty read each stop the step; the list is read whole', () => {
-  assert.notEqual(runAutobuildRead({ apps: ['oldone'], branches: { oldone: 'True' } }).status, 0);
-  const listed = runAutobuildRead({ apps: ['oldone'], branches: { oldone: 'False' }, listError: 'ThrottlingException' });
+  const on = runAutobuildRead({ apps: ['frontdoor1', 'oldone', 'frontdoor2'], branches: { oldone: 'True' } });
+  assert.notEqual(on.status, 0, on.out);
+  assert.match(on.out, /::error::1 old app\(s\) still build on a push to stable/);
+  const listed = runAutobuildRead({ apps: ['frontdoor1', 'oldone', 'frontdoor2'], branches: { oldone: 'False' }, listError: 'ThrottlingException' });
   assert.notEqual(listed.status, 0);
   assert.doesNotMatch(listed.out, /old apps with a stable branch/);
-  assert.notEqual(runAutobuildRead({ apps: ['frontdoor1'], branches: {} }).status, 0);
+  assert.notEqual(runAutobuildRead({ apps: [], branches: {} }).status, 0);
   assert.doesNotMatch(S.get(AUTOBUILD_READ), /--max-items|2>\/dev\/null|echo absent/);
 });
 

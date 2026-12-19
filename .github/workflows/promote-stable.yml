@@ -208,6 +208,14 @@ jobs:
         run: |
           set -euo pipefail
           ON=0; READ=0; OTHER=0
+          # PS18-FRONTDOOR-PROOF: since the hosting move deleted the old per-site apps, a true list may hold no app of
+          # this repository to read, so "at least one app read" refused every release. The proof that the list was
+          # really read is that it holds both front doors (the right account and region), so both ids must be set.
+          read -r -a DOOR_IDS <<< "$FRONTDOOR_APP_IDS"
+          if [ "${#DOOR_IDS[@]}" -ne 2 ] || [ "${DOOR_IDS[0]}" = "${DOOR_IDS[1]}" ]; then
+            echo "::error::the front-door app id variables do not name two apps; stable is not moved"; exit 1
+          fi
+          DOORS_SEEN=" "
           # A repository address as Amplify stores it, compared without case, a trailing slash or `.git`.
           norm() { local r="${1,,}"; r="${r%/}"; r="${r%.git}"; printf '%s' "$r"; }
           THIS_REPO=$(norm "https://github.com/$GITHUB_REPOSITORY")
@@ -218,7 +226,7 @@ jobs:
           ERR="$RUNNER_TEMP/get-branch.err"
           while IFS=$'\t' read -r APP REPO; do
             [ -n "$APP" ] || continue
-            case " $FRONTDOOR_APP_IDS " in *" $APP "*) continue ;; esac
+            case " $FRONTDOOR_APP_IDS " in *" $APP "*) DOORS_SEEN="$DOORS_SEEN$APP "; continue ;; esac
             # PROMOTE-STABLE-REPO-FILTER: an app built from another repository (the portal's) never builds from this
             # repository's stable, so it is neither read nor counted, and nothing here touches it.
             if [ "$(norm "$REPO")" != "$THIS_REPO" ]; then OTHER=$((OTHER + 1)); continue; fi
@@ -235,7 +243,14 @@ jobs:
             [ "$AUTO" = False ] || [ "$AUTO" = false ] || ON=$((ON + 1))
           done <<< "$APPS"
           echo "old apps with a stable branch: $READ; autobuild on: $ON; apps of another repository skipped: $OTHER"
-          [ "$READ" -ge 1 ] || { echo "::error::no app read (the read is empty, which proves nothing)"; exit 1; }
+          # Every other listed app was read above or is another repository's; an empty list, or one from another
+          # account or region, lacks a front door and proves nothing.
+          for DOOR in "${DOOR_IDS[@]}"; do
+            case "$DOORS_SEEN" in
+              *" $DOOR "*) ;;
+              *) echo "::error::front door $DOOR is not in the app list (the list is empty or not this account's, which proves nothing); stable is not moved"; exit 1 ;;
+            esac
+          done
           [ "$ON" -eq 0 ] || { echo "::error::$ON old app(s) still build on a push to stable; stable is not moved"; exit 1; }
 
       # TPL-234-NOTES N4: a front door built in the shared mode would stop the marketing site or the help centre at

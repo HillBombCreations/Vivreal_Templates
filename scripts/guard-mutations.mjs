@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Kept mutations for release E's guards outside consent (Templates #240 review 1 B3): the Sentry network-noise
- * filter, the release workflow's front-door check (N4, PORTAL-AUTOBUILD-SCRIPT, and B2's list-apps read),
+ * filter, the release workflow's front-door check (N4, PORTAL-AUTOBUILD-SCRIPT, and B2's list-apps read), the autobuild read's front-door proof (PS18-FRONTDOOR-PROOF),
  * fleet-diff's idle-code refusal (N5) and the shared server's redirect origin (FIND-TILE-REFUSED). Their red at the base was a load failure (the module or the step did not
  * exist yet), which is not a red on the assertion; each leg here breaks the guard itself and must turn its named
  * REFUSE test red.
@@ -69,6 +69,13 @@ const LEGS = {
     ...DOORS,
     edits: [[`if [ "$(printf '%s\\n' "$REPO" | grep -c . || true)" -ne 1 ] || [ "$REPO" = None ]; then`, `if [ "$REPO" = None ] || [ -z "$REPO" ]; then`]],
     red: "B4 REFUSE: two non-empty lines for one id (or none) is not one of this account's apps",
+  },
+  // PS18-FRONTDOOR-PROOF: the autobuild read passes only on a list that holds both front doors; without that check an
+  // empty list, or another account's, would pass with nothing read.
+  'autobuild-read-doors-unproven': {
+    ...DOORS,
+    edits: [{ dropLine: '*) echo "::error::front door $DOOR is not in the app list' }],
+    red: 'PS18 REFUSE: an empty list, or one missing either front door, stops the step, whatever else it holds',
   },
   // FIND-TILE-REFUSED: the shared server's redirects on its own origin (stable 532806a's construction).
   'site-redirect-on-server-origin': {
