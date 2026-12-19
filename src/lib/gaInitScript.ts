@@ -65,10 +65,11 @@ export interface GaInitOptions {
   /**
    * Only with `consentFromStoredChoice`: which cookie the init falls back to
    * when storage is blocked. `true` (Vivreal's own sites): the consent record
-   * `vr_cc` at `v2.a.<t>`. Absent or `false` (a customer site): its own
-   * host-only `vr_consent=accepted`, the line it read before release E, byte
-   * for byte. A customer site never reads `vr_cc`, which Vivreal's own sites
-   * write wide on `.vivreal.io` (DS-CONSENT I5; Templates #240 review 1 B1).
+   * `vr_cc` at `v2.a.<t>`. Absent or `false` (a customer site): only
+   * `vr_consent=accepted`, the line it read before release E, byte for byte
+   * (on a `*.vivreal.io` host that includes Vivreal's wide mirror until the
+   * mirror retires), never `vr_cc`, which Vivreal's own sites write wide on
+   * `.vivreal.io` (DS-CONSENT I5; Templates #240 review 1 B1).
    */
   ownSite?: boolean;
 }
@@ -117,7 +118,9 @@ export function buildGaInitScript(id: string, opts?: GaInitOptions): string {
  * lands before `config`. Granted only on the exact stored value `'accepted'`
  * (localStorage first, then, when storage is blocked: on Vivreal's own sites
  * the consent record `vr_cc` reading exactly `v2.a.<t>`, DS-CONSENT 7.6; on a
- * customer site its own host-only `vr_consent=accepted`, never `vr_cc`, I5);
+ * customer site only `vr_consent=accepted`, the line it read before release
+ * E (on a `*.vivreal.io` host that includes Vivreal's wide mirror until the
+ * mirror retires), never `vr_cc`, I5);
  * anything else, including
  * a read that throws, stays denied. The init is injected only after the
  * controller's mount or press decided an accept, so the local value it reads

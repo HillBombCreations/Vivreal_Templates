@@ -257,7 +257,8 @@ test("REFUSE: a stored 'rejected' or any other string is denied", () => {
 // Templates #240 review 1 B1 (DS-CONSENT I5, C-T7): the CUSTOMER init, reached the way a customer site with a Google
 // tag reaches it (`adsTag.ts` resolveCustomerConsentScripts -> resolveConsentGaScripts, `ownSite: false`), never reads
 // Vivreal's record `vr_cc`, which Vivreal's own sites write wide on `.vivreal.io`. With storage blocked its fallback is
-// its own host-only `vr_consent=accepted`, the line it read before release E, byte for byte.
+// only `vr_consent=accepted`, the line it read before release E, byte for byte (on a `*.vivreal.io` host that includes
+// Vivreal's wide mirror until the mirror retires).
 function customerInit(): string {
   const init = resolveCustomerConsentScripts({ provider: 'google_analytics', trackingId: FAKE_ID, consentMode: true }).find((s) => s.domId === 'vr-ga-init');
   assert.ok(init, 'control: a customer site with a Google tag gets the stored-choice init');
@@ -278,7 +279,7 @@ test('B1 REFUSE: a customer site with storage blocked and only Vivreal\'s vr_cc=
   assert.doesNotMatch(customerInit(), /vr_cc/, 'the customer init names no record cookie at all');
 });
 
-test('B1 ALLOW: a customer site with storage blocked reads its own vr_consent=accepted as granted; an own site reads vr_cc', () => {
+test('B1 ALLOW: a customer site with storage blocked reads vr_consent=accepted as granted; an own site reads vr_cc', () => {
   const customer = installDom();
   try {
     blockInitStorage();

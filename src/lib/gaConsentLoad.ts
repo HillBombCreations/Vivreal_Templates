@@ -39,7 +39,10 @@ export interface ConsentGaConfig {
  *
  * `ownSite` is required, so every caller decides which cookie the init falls
  * back to with storage blocked (`gaInitScript.ts` `ownSite`): Vivreal's own
- * sites read the record `vr_cc`, a customer site only its own `vr_consent`.
+ * sites read the record `vr_cc`; a customer site reads only
+ * `vr_consent=accepted`, the line it read before release E (on a
+ * `*.vivreal.io` host that includes Vivreal's wide mirror until the mirror
+ * retires), never `vr_cc`.
  */
 export function resolveConsentGaScripts(
   analytics: ConsentGaConfig | null | undefined,
