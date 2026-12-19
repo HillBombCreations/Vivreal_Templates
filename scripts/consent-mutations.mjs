@@ -33,6 +33,7 @@ const FILES = {
   consent: 'src/lib/consent.ts',
   lead: 'src/lib/leadAttribution.ts',
   ga: 'src/lib/gaInitScript.ts',
+  ads: 'src/lib/adsTag.ts',
   fixture: 'tests/fixtures/consent-record-cases.json',
 };
 
@@ -82,6 +83,9 @@ const MUTATIONS = {
   // The two readers that moved off the `vr_consent` mirror (7.6).
   'lead-reads-mirror': ['lead', ["  if (parseConsentRecord(readCookieFromHeader(cookieHeader, CONSENT_RECORD_COOKIE))?.s !== 'a') return null;", "  if (readCookieFromHeader(cookieHeader, 'vr_consent') !== 'accepted') return null;"]],
   'ga-init-reads-mirror': ['ga', ['${CONSENT_RECORD_COOKIE}=${CONSENT_WORDS_VERSION}[.]a[.](0|[1-9][0-9]{0,14})', 'vr_consent=accepted']],
+  // Templates #240 review 1 B1 (I5): a customer site's GA init never reads the record `vr_cc`.
+  'customer-ga-reads-record': ['ga', ['const cookieFallback = ownSite\n', 'const cookieFallback = true || ownSite\n']],
+  'customer-door-own-site': ['ads', ['resolveConsentGaScripts(analytics, { ownSite: false })', 'resolveConsentGaScripts(analytics, { ownSite: true })']],
   // C-T15: one byte of the shared cases file.
   'fixture-drift': ['fixture', ['"trustFloor": 0,', '"trustFloor": 0 ,']],
 };
@@ -102,7 +106,9 @@ function run(dir) {
   const pass = Number(/^# pass (\d+)/m.exec(out)?.[1] ?? 0);
   const fail = Number(/^# fail (\d+)/m.exec(out)?.[1] ?? -1);
   if (/ERR_MODULE_NOT_FOUND|SyntaxError|ERR_INVALID_TYPESCRIPT_SYNTAX/.test(out) || pass === 0) return 'error';
-  return fail === 0 ? 'green' : `red (${fail} failed)`;
+  if (fail === 0) return 'green';
+  const failedNames = [...out.matchAll(/^not ok \d+ - (.+)$/gm)].map((m) => m[1]);
+  return `red (${fail} failed: ${failedNames.join(' | ')})`;
 }
 
 const only = process.argv[2];

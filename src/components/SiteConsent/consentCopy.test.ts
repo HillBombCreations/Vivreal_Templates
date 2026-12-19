@@ -145,7 +145,7 @@ test('REFUSE: Reject injects nothing and grants nothing', () => {
 
 /* ── Google Analytics loads only after an accept (owner decision, 2026-10-12) ── */
 
-const GA = resolveConsentGaScripts({ provider: 'google_analytics', trackingId: 'G-TEST1234' });
+const GA = resolveConsentGaScripts({ provider: 'google_analytics', trackingId: 'G-TEST1234' }, { ownSite: true });
 const VENDORS = resolveVendorScripts([{ provider: 'clarity', id: 'fakeclarity0' }]);
 
 /** Every GA request the page would make: a script whose src is gtag.js, or the GA init. */
@@ -172,7 +172,7 @@ test('the GA scripts resolve from a valid GA4 id only', () => {
   // (marketing-measurement T1; the executed ordering is pinned in gaInitScript.test.ts).
   assert.match(GA[1].innerHTML, /gtag\('consent','default',\{ad_storage:vrA,analytics_storage:vrS,ad_user_data:vrA,ad_personalization:'denied'\}\);.*gtag\('config','G-TEST1234'/);
   for (const bad of [null, {}, { provider: 'plausible', trackingId: 'G-TEST1234' }, { provider: 'google_analytics', trackingId: "G-1');alert(1);//" }]) {
-    assert.deepEqual(resolveConsentGaScripts(bad), [], JSON.stringify(bad));
+    assert.deepEqual(resolveConsentGaScripts(bad, { ownSite: true }), [], JSON.stringify(bad));
   }
 });
 

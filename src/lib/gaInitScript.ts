@@ -43,7 +43,7 @@
  * <SiteAnalytics>, so it must never import the client consent controller
  * (`consent.ts`). A test pins the import list.
  */
-import { COOKIE_CONSENT_KEY } from './consentKeys.ts';
+import { COOKIE_CONSENT_KEY, CONSENT_COOKIE_NAME } from './consentKeys.ts';
 import { CONSENT_RECORD_COOKIE, CONSENT_WORDS_VERSION } from './consentRecord.ts';
 
 export interface GaInitOptions {
@@ -58,9 +58,19 @@ export interface GaInitOptions {
    * init only after an accept (`gaConsentLoad.ts`), and the init pushes
    * `config` synchronously, before the controller's `consent update` runs.
    * With a fixed denied default, `config`'s automatic page_view went out
-   * denied (gcs=G100, a throwaway client id). Customer sites never set this.
+   * denied (gcs=G100, a throwaway client id). A customer site with a Google
+   * tag sets it too (`adsTag.ts`, its own banner), with `ownSite` false.
    */
   consentFromStoredChoice?: boolean;
+  /**
+   * Only with `consentFromStoredChoice`: which cookie the init falls back to
+   * when storage is blocked. `true` (Vivreal's own sites): the consent record
+   * `vr_cc` at `v2.a.<t>`. Absent or `false` (a customer site): its own
+   * host-only `vr_consent=accepted`, the line it read before release E, byte
+   * for byte. A customer site never reads `vr_cc`, which Vivreal's own sites
+   * write wide on `.vivreal.io` (DS-CONSENT I5; Templates #240 review 1 B1).
+   */
+  ownSite?: boolean;
 }
 
 /**
@@ -75,7 +85,7 @@ function legacyInit(id: string): string {
 export function buildGaInitScript(id: string, opts?: GaInitOptions): string {
   if (!opts?.consentMode) return legacyInit(id);
   const consentDefault = opts.consentFromStoredChoice
-    ? storedChoiceConsentDefault()
+    ? storedChoiceConsentDefault(opts.ownSite === true)
     : "gtag('consent','default',{ad_storage:'denied',analytics_storage:'denied'});";
 
   // Mirrors Vivreal_SSR_Landing/src/app/layout.tsx's gtag-init, minified:
@@ -105,9 +115,10 @@ export function buildGaInitScript(id: string, opts?: GaInitOptions): string {
 /**
  * The consent default read from the stored choice, in the init itself so it
  * lands before `config`. Granted only on the exact stored value `'accepted'`
- * (localStorage first, then, when storage is blocked, the consent record
- * `vr_cc` reading exactly `v2.a.<t>`, DS-CONSENT 7.6: it moved off the
- * `vr_consent` mirror, which retires next release); anything else, including
+ * (localStorage first, then, when storage is blocked: on Vivreal's own sites
+ * the consent record `vr_cc` reading exactly `v2.a.<t>`, DS-CONSENT 7.6; on a
+ * customer site its own host-only `vr_consent=accepted`, never `vr_cc`, I5);
+ * anything else, including
  * a read that throws, stays denied. The init is injected only after the
  * controller's mount or press decided an accept, so the local value it reads
  * is the reconciled one. The dots are `[.]`, not an escape, for the same reason
@@ -122,11 +133,14 @@ export function buildGaInitScript(id: string, opts?: GaInitOptions): string {
  *
  * Same `[ ]*` character class as the vr_internal read, for the same reason.
  */
-function storedChoiceConsentDefault(): string {
+function storedChoiceConsentDefault(ownSite: boolean): string {
+  const cookieFallback = ownSite
+    ? `if(!vrGranted){try{vrGranted=/(^|;[ ]*)${CONSENT_RECORD_COOKIE}=${CONSENT_WORDS_VERSION}[.]a[.](0|[1-9][0-9]{0,14})(;|$)/.test(document.cookie);}catch(e){}}`
+    : `if(!vrGranted){try{vrGranted=/(^|;[ ]*)${CONSENT_COOKIE_NAME}=accepted(;|$)/.test(document.cookie);}catch(e){}}`;
   return [
     'var vrGranted=false;',
     `try{vrGranted=window.localStorage.getItem('${COOKIE_CONSENT_KEY}')==='accepted';}catch(e){}`,
-    `if(!vrGranted){try{vrGranted=/(^|;[ ]*)${CONSENT_RECORD_COOKIE}=${CONSENT_WORDS_VERSION}[.]a[.](0|[1-9][0-9]{0,14})(;|$)/.test(document.cookie);}catch(e){}}`,
+    cookieFallback,
     "var vrS=vrGranted?'granted':'denied';",
     'var vrGpc=false;try{vrGpc=navigator.globalPrivacyControl===true;}catch(e){}',
     "var vrA=(vrGranted&&!vrGpc)?'granted':'denied';",

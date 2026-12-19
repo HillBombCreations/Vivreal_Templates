@@ -109,7 +109,8 @@ function adsStandaloneInit(tagId: string): string {
 export function resolveCustomerConsentScripts(analytics: GoogleTagConfig | null | undefined): VendorScript[] {
   const tags = customerConsentTags(analytics);
   if (!tags) return [];
-  const scripts: VendorScript[] = tags.analytics ? resolveConsentGaScripts(analytics) : [];
+  // I5 (Templates #240 review 1 B1): a customer site's init never reads Vivreal's record `vr_cc`.
+  const scripts: VendorScript[] = tags.analytics ? resolveConsentGaScripts(analytics, { ownSite: false }) : [];
   const ads = readAdsConfig(analytics);
   if (!ads) return scripts;
   if (scripts.length > 0) {

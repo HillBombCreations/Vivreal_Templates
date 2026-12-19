@@ -12,7 +12,7 @@ import * as consent from './consent.ts';
 import { buildGaInitScript } from './gaInitScript.ts';
 
 test('the stored-choice GA init reads the localStorage key and the record cookie the controller writes', () => {
-  const script = buildGaInitScript('G-FAKE0000TEST', { consentMode: true, consentFromStoredChoice: true });
+  const script = buildGaInitScript('G-FAKE0000TEST', { consentMode: true, consentFromStoredChoice: true, ownSite: true });
   assert.ok(
     script.includes(`getItem('${COOKIE_CONSENT_KEY}')`),
     'the init must read the same localStorage key consent.ts writes',

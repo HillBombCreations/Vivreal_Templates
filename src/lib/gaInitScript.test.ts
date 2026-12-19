@@ -19,6 +19,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildGaInitScript } from './gaInitScript.ts';
+import { resolveConsentGaScripts } from './gaConsentLoad.ts';
+import { resolveCustomerConsentScripts } from './adsTag.ts';
 import { installDom } from './__testing__/domHarness.ts';
 
 const FAKE_ID = 'G-FAKE0000TEST';
@@ -154,8 +156,9 @@ function runInit(script: string): unknown[][] {
   return win.dataLayer.map((entry) => Array.from(entry as ArrayLike<unknown>));
 }
 
+/** Vivreal's own site's init (`ownSite: true`), the one that reads the record `vr_cc`. */
 function storedChoiceInit(): string {
-  return buildGaInitScript(FAKE_ID, { consentMode: true, consentFromStoredChoice: true });
+  return buildGaInitScript(FAKE_ID, { consentMode: true, consentFromStoredChoice: true, ownSite: true });
 }
 
 const ALL_GRANTED = {
@@ -249,6 +252,58 @@ test("REFUSE: a stored 'rejected' or any other string is denied", () => {
       dom.restore();
     }
   }
+});
+
+// Templates #240 review 1 B1 (DS-CONSENT I5, C-T7): the CUSTOMER init, reached the way a customer site with a Google
+// tag reaches it (`adsTag.ts` resolveCustomerConsentScripts -> resolveConsentGaScripts, `ownSite: false`), never reads
+// Vivreal's record `vr_cc`, which Vivreal's own sites write wide on `.vivreal.io`. With storage blocked its fallback is
+// its own host-only `vr_consent=accepted`, the line it read before release E, byte for byte.
+function customerInit(): string {
+  const init = resolveCustomerConsentScripts({ provider: 'google_analytics', trackingId: FAKE_ID, consentMode: true }).find((s) => s.domId === 'vr-ga-init');
+  assert.ok(init, 'control: a customer site with a Google tag gets the stored-choice init');
+  return init.innerHTML;
+}
+
+test('B1 REFUSE: a customer site with storage blocked and only Vivreal\'s vr_cc=v2.a.<t> stays denied', () => {
+  for (const record of ['v2.a.5', 'v2.a.1734567890123', 'v2.a.0']) {
+    const dom = installDom();
+    try {
+      blockInitStorage();
+      globalThis.document.cookie = `vr_cc=${record}`;
+      assertDefaultBeforeConfig(runInit(customerInit()), ALL_DENIED);
+    } finally {
+      dom.restore();
+    }
+  }
+  assert.doesNotMatch(customerInit(), /vr_cc/, 'the customer init names no record cookie at all');
+});
+
+test('B1 ALLOW: a customer site with storage blocked reads its own vr_consent=accepted as granted; an own site reads vr_cc', () => {
+  const customer = installDom();
+  try {
+    blockInitStorage();
+    globalThis.document.cookie = 'vr_consent=accepted';
+    assertDefaultBeforeConfig(runInit(customerInit()), ALL_GRANTED);
+  } finally {
+    customer.restore();
+  }
+  const own = installDom();
+  try {
+    blockInitStorage();
+    globalThis.document.cookie = 'vr_cc=v2.a.5';
+    const ownInit = resolveConsentGaScripts({ provider: 'google_analytics', trackingId: FAKE_ID }, { ownSite: true }).find((s) => s.domId === 'vr-ga-init');
+    assert.ok(ownInit);
+    assertDefaultBeforeConfig(runInit(ownInit.innerHTML), ALL_GRANTED);
+  } finally {
+    own.restore();
+  }
+});
+
+test('B1: the customer init\'s cookie line is the base line byte for byte (C-T7), and an absent ownSite is the customer line', () => {
+  const BASE_LINE = "if(!vrGranted){try{vrGranted=/(^|;[ ]*)vr_consent=accepted(;|$)/.test(document.cookie);}catch(e){}}";
+  assert.ok(customerInit().includes(BASE_LINE));
+  assert.ok(buildGaInitScript(FAKE_ID, { consentMode: true, consentFromStoredChoice: true }).includes(BASE_LINE));
+  assert.ok(!storedChoiceInit().includes(BASE_LINE), 'the own-site init reads the record instead');
 });
 
 test('REFUSE: a cookie that only resembles the accept mirror is denied', () => {

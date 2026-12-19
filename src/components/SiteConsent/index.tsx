@@ -122,7 +122,7 @@ export default function SiteConsent({
     [vivrealOwnSite, additional],
   );
   const ga: VendorScript[] = useMemo(
-    () => (vivrealOwnSite ? resolveConsentGaScripts(analytics) : resolveCustomerConsentScripts(analytics)),
+    () => (vivrealOwnSite ? resolveConsentGaScripts(analytics, { ownSite: true }) : resolveCustomerConsentScripts(analytics)),
     [vivrealOwnSite, analytics],
   );
   // A visitor who dismisses with the X has not decided; hide the banner for
