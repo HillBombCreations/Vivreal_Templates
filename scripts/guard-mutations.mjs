@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 /**
  * Kept mutations for release E's guards outside consent (Templates #240 review 1 B3): the Sentry network-noise
- * filter, the release workflow's front-door check (N4, PORTAL-AUTOBUILD-SCRIPT, and B2's list-apps read) and
- * fleet-diff's idle-code refusal (N5). Their red at the base was a load failure (the module or the step did not
+ * filter, the release workflow's front-door check (N4, PORTAL-AUTOBUILD-SCRIPT, and B2's list-apps read),
+ * fleet-diff's idle-code refusal (N5) and the shared server's redirect origin (FIND-TILE-REFUSED). Their red at the base was a load failure (the module or the step did not
  * exist yet), which is not a red on the assertion; each leg here breaks the guard itself and must turn its named
  * REFUSE test red.
  *
  * Each leg edits one file in a COPY of `src/`, `scripts/`, `infra/`, `.github/workflows/`, `tests/fixtures/` and
- * `package.json` in the system temp folder, so the working tree is never touched. No package is copied: these
- * tests import none. Each test set runs once unmutated (its control, which must be green) and once per leg. A leg
+ * `package.json` in the system temp folder, so the working tree is never touched. The middleware test imports
+ * packages (the site engine, the AWS SDK), so the copy reaches the tree's `node_modules` through one link (a
+ * directory junction on Windows), which is unlinked on its own before the folder is removed, and the tree's
+ * `node_modules` is checked to still be there. Each test set runs once unmutated (its control, which must be green) and once per leg. A leg
  * is red only when the run loaded, its named test FAILED on an assertion, and it ran the same number of tests as
  * its control. Exit 1 when a control is not green or any leg is not red.
  *
@@ -16,7 +18,7 @@
  *   node scripts/guard-mutations.mjs sentry-drops-ours  one, by name
  */
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -67,6 +69,13 @@ const LEGS = {
     ...DOORS,
     edits: [[`if [ "$(printf '%s\\n' "$REPO" | grep -c . || true)" -ne 1 ] || [ "$REPO" = None ]; then`, `if [ "$REPO" = None ] || [ -z "$REPO" ]; then`]],
     red: "B4 REFUSE: two non-empty lines for one id (or none) is not one of this account's apps",
+  },
+  // FIND-TILE-REFUSED: the shared server's redirects on its own origin (stable 532806a's construction).
+  'site-redirect-on-server-origin': {
+    file: 'src/lib/hosting/gate.ts',
+    tests: ['src/previewRedirectHost.test.ts'],
+    edits: [['return decision.resolution ? `https://${decision.site.host}` : requestOrigin;', 'return requestOrigin;']],
+    red: "FIND-TILE-REFUSED REFUSE: behind the shared front door no redirect names localhost, the server's origin or /_h/",
   },
   'fleet-diff-no-code-refusal': {
     ...FLEET,
@@ -119,6 +128,7 @@ try {
     if (existsSync(path.join(ROOT, part))) cpSync(path.join(ROOT, part), path.join(dir, part), { recursive: true });
   }
   cpSync(path.join(ROOT, 'package.json'), path.join(dir, 'package.json'));
+  symlinkSync(path.join(ROOT, 'node_modules'), path.join(dir, 'node_modules'), 'junction');
 
   const controls = new Map();
   for (const name of names) {
@@ -148,6 +158,11 @@ try {
     if (!red) failed = true;
   }
 } finally {
+  // The link first, on its own, so removing the folder can never follow it into the tree's own packages.
+  if (lstatSync(path.join(dir, 'node_modules'), { throwIfNoEntry: false })?.isSymbolicLink()) unlinkSync(path.join(dir, 'node_modules'));
+  if (!existsSync(path.join(ROOT, 'node_modules', '@hillbombcreations', 'site-renderer', 'package.json'))) {
+    throw new Error("the tree's node_modules is missing after the run: stop and check before anything else");
+  }
   rmSync(dir, { recursive: true, force: true });
 }
 process.exit(failed ? 1 : 0);

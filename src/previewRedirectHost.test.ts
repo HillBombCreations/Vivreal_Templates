@@ -19,6 +19,7 @@ delete process.env.VIVREAL_SITE_MODE;
 const { middleware } = await import('./middleware.ts');
 const { __resetEdgeSiteMapCacheForTests } = await import('./lib/edgeSiteMap.ts');
 const { createSiteResolver } = await import('./lib/hosting/resolverCore.ts');
+const { isWellFormedPreviewToken, resolvePreviewRedirectTarget, PREVIEW_ENABLE_TOKEN_PARAM, PREVIEW_ENABLE_REDIRECT_PARAM } = await import('./lib/api/previewToken.ts');
 type FleetRead = import('./lib/hosting/resolverCore.ts').FleetRead;
 
 const SITE_A = 'a1'.repeat(12);
@@ -169,6 +170,43 @@ test('REFUSE: an authored redirect to another origin is still not followed on th
   useSiteMap([{ from: '/away', to: '/about', status: 301 }]);
   __resetEdgeSiteMapCacheForTests();
   assert.equal(locationOf(await run(`/_h/${HOST_A}/away`)).href, `https://${HOST_A}/about`);
+});
+
+// FIND-TILE-REFUSED (release E): the daily site tile capture opens `?vivreal_preview=<token>` on every site. On stable
+// 532806a a moved site answered `307 https://localhost:8080/api/preview/enable?...`, the capture's browser followed it
+// to its own localhost and every capture since the hosting move was refused. These requests have the front door's real
+// shape: this server's own URL and Host, the site's public host only in X-Forwarded-Host.
+const FRONT_DOOR = { host: 'localhost:8080', 'x-forwarded-host': HOST_A, 'x-forwarded-proto': 'https' };
+const INTERNAL = /localhost|127\.0\.0\.1|:8080|\/_h\//;
+
+test('FIND-TILE-REFUSED REFUSE: behind the shared front door no redirect names localhost, the server\'s origin or /_h/', async () => {
+  useSiteMap([
+    { from: '/old-menu', to: '/about', status: 301 },
+    { from: '/about.php', to: '/about', status: 301 },
+  ]);
+  const answers = [
+    await run(`/_h/${HOST_A}/?vivreal_preview=${TOKEN}`, FRONT_DOOR),
+    await run(`/_h/${HOST_A}/about?view=week&vivreal_preview=${TOKEN}`, FRONT_DOOR),
+    await run(`/_h/${HOST_A}/old-menu`, FRONT_DOOR),
+    await run(`/_h/${HOST_A}/about.php`, FRONT_DOOR),
+  ];
+  assert.deepEqual(answers.map((r) => r.status), [307, 307, 301, 308], 'control: the four redirect answers');
+  for (const answer of answers) {
+    const raw = answer.headers.get('location') ?? '';
+    assert.doesNotMatch(raw, INTERNAL, raw);
+    assert.equal(new URL(raw, `https://${HOST_A}`).origin, `https://${HOST_A}`, raw);
+  }
+});
+
+test('FIND-TILE-REFUSED ALLOW: the capture\'s 307 carries exactly what the enable route reads, a well-formed token and the page to land on', async () => {
+  const location = locationOf(await run(`/_h/${HOST_A}/?vivreal_preview=${TOKEN}`, FRONT_DOOR));
+  assert.equal(location.href, `https://${HOST_A}/api/preview/enable?token=${TOKEN}&redirect=%2F`);
+  // The enable route's own reads (`app/api/preview/enable/route.ts`): a well-formed token sets the cookies, and the
+  // redirect is where it lands. The cookie and the landing are read on a real build by the sample check.
+  assert.ok(isWellFormedPreviewToken(location.searchParams.get(PREVIEW_ENABLE_TOKEN_PARAM)));
+  assert.equal(resolvePreviewRedirectTarget(location.searchParams.get(PREVIEW_ENABLE_REDIRECT_PARAM)), '/');
+  const page = locationOf(await run(`/_h/${HOST_A}/about?view=week&vivreal_preview=${TOKEN}`, FRONT_DOOR));
+  assert.equal(resolvePreviewRedirectTarget(page.searchParams.get(PREVIEW_ENABLE_REDIRECT_PARAM)), '/about?view=week');
 });
 
 test('ALLOW: the rewrite to the page stays on this server, never the public host', async () => {
