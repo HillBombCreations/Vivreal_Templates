@@ -177,18 +177,44 @@ test('grants ALLOW: each grant on its one resource (secrets, floor objects, the 
   const role = resources.get('ServerRole');
   assert.match(role, /Action: secretsmanager:GetSecretValue\n\s+Resource:\n\s+- .*secret:\$\{EdgeSecretId\}-\?{6}'\n\s+- .*secret:\$\{FleetCredentialSecretId\}-\?{6}'/);
   assert.match(role, /- s3:GetObject\n\s+- s3:PutObject\n\s+Resource: !Sub '\$\{FloorBucket\.Arn\}\/\*'/);
+  // TPL-234-NOTES N1: the list grant on the floor bucket itself, so a missing key answers NoSuchKey (a miss).
+  assert.match(role, /Action: s3:ListBucket\n\s+Resource: !Sub '\$\{FloorBucket\.Arn\}'\n/);
   assert.match(role, /Action: sqs:SendMessage\n\s+Resource: .*:sqs:.*:\$\{ParkedQueueName\}'/);
   assert.match(role, /Action: dynamodb:UpdateItem\n\s+Resource: .*:table\/\$\{LimiterTableName\}'/);
 });
 
-test('grants REFUSE: no wildcard resource or action, no delete or list, no grant on a front-door role', () => {
+test('grants REFUSE: no wildcard resource or action, no delete, no list but the floor bucket\'s, no grant on a front-door role', () => {
   const role = resources.get('ServerRole');
   assert.ok(!/Resource: '\*'/.test(role));
   assert.ok(!/Action: '?[a-z0-9]+:\*/.test(role));
-  assert.ok(!/Delete|List|Scan|GetItem|ReceiveMessage/.test(role));
+  assert.ok(!/Delete|Scan|GetItem|ReceiveMessage/.test(role));
+  // The one list grant (N1) is s3:ListBucket on the floor bucket's own ARN, never its objects or another bucket.
+  const lists = [...role.matchAll(/List[A-Za-z]*/g)].map((m) => m[0]);
+  assert.deepEqual(lists, ['ListBucket']);
+  assert.ok(!/s3:ListBucket\n\s+Resource: !Sub '\$\{FloorBucket\.Arn\}\/\*'/.test(role));
   for (const name of ['FrontDoorMarketingRole', 'FrontDoorHelpRole']) {
     assert.ok(!/Policies:|ManagedPolicyArns:/.test(resources.get(name)), name);
   }
+});
+
+// TPL-234-NOTES N2: the floor bucket's copies expire 30 days after their last write; the bucket is not versioned, so
+// a rewrite starts the count again. No other bucket expires (the artifact bucket holds the slots' zips for flip-back).
+test('N2 ALLOW: the floor bucket expires a copy 30 days after its last write, the whole bucket, unversioned', () => {
+  const floor = resources.get('FloorBucket');
+  assert.match(floor, /\n {6}LifecycleConfiguration:\n {8}Rules:\n {10}- Id: expire-floor-copies-after-30-days\n {12}Status: Enabled\n {12}ExpirationInDays: 30\n/);
+  assert.ok(!/Prefix|Filter|VersioningConfiguration/.test(floor), 'one rule over every key, no versions kept');
+});
+
+test('N2 REFUSE: no other bucket in the stack expires anything', () => {
+  const others = [...resources].filter(([name, body]) => name !== 'FloorBucket' && /Type: AWS::S3::Bucket/.test(body));
+  assert.ok(others.length >= 1, 'control: the stack has another bucket');
+  for (const [name, body] of others) assert.ok(!/LifecycleConfiguration|Expiration/.test(body), name);
+});
+
+// TPL-234-NOTES N1: with the list grant S3 answers a missing key NoSuchKey, which the store reads as a miss.
+test('N1: the floor store reads NoSuchKey as a miss (null) and rethrows anything else', () => {
+  const store = readFileSync(path.join(ROOT, 'src/lib/hosting/floorStore.ts'), 'utf8');
+  assert.match(store, /catch \(err\) \{\n[^\n]*\n\s+if \(err instanceof NoSuchKey\) return null;\n\s+throw err;\n/);
 });
 
 test('alarm row 3: vivreal-sites-unknown-host-spike counts the gate\'s line, actions OFF, missing data notBreaching', () => {

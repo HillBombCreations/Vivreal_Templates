@@ -150,12 +150,19 @@ Resources:
               SSEAlgorithm: AES256
 
   # The render floor store (F453): <siteId>/<version>/<path>, the last good copy a page answers from when a read fails.
+  # TPL-234-NOTES N2: each version writes new keys, so a copy no server has rewritten in 30 days (an old version, a
+  # page nobody reads) expires. Each process rewrites the keys it reads once (siteFloor.ts), so a read site keeps its copy.
   FloorBucket:
     Type: AWS::S3::Bucket
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
       BucketName: !Sub 'vr-sites-floor-${AWS::AccountId}'
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-floor-copies-after-30-days
+            Status: Enabled
+            ExpirationInDays: 30
       OwnershipControls:
         Rules:
           - ObjectOwnership: BucketOwnerEnforced
@@ -211,6 +218,11 @@ Resources:
                   - s3:GetObject
                   - s3:PutObject
                 Resource: !Sub '${FloorBucket.Arn}/*'
+              # TPL-234-NOTES N1: without a list grant S3 answers a missing key 403, never NoSuchKey, so floorStore.ts
+              # read every miss as a failure. The bucket itself, no other.
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub '${FloorBucket.Arn}'
               - Effect: Allow
                 Action: sqs:SendMessage
                 Resource: !Sub 'arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${ParkedQueueName}'
