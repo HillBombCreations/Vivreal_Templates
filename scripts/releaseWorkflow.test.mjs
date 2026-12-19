@@ -88,6 +88,10 @@ test('F286r (4) REFUSE: no other value, and never a branch or a word, is passed 
 test('release-frontdoors: stable moves only after the autobuild read, which refuses an empty read', () => {
   const names = [...S.keys()];
   const read = 'Refuse unless every old site app has autobuild off on stable';
+  const doors = 'Refuse unless both front doors are this repository\'s apps, built in the fixed mode';
+  assert.ok(names.indexOf(read) < names.indexOf(doors));
+  assert.ok(names.indexOf(doors) < names.indexOf('Mint GitHub App installation token'));
+  assert.ok(names.indexOf(doors) < names.indexOf('Fast-forward stable to the commit'));
   assert.ok(names.indexOf(read) < names.indexOf('Fast-forward stable to the commit'));
   assert.match(S.get(read), /\[ "\$READ" -ge 1 \]/);
   assert.match(S.get(read), /\[ "\$ON" -eq 0 \]/);
@@ -99,8 +103,11 @@ test('release-frontdoors: stable moves only after the autobuild read, which refu
 // that answers from the case (a function wins over any CLI on PATH, so nothing here reaches AWS). An app's answer is
 // its autobuild value, or `NotFoundException`, `AccessDeniedException` or `ThrottlingException` as the CLI writes it.
 const AUTOBUILD_READ = 'Refuse unless every old site app has autobuild off on stable';
+const THIS_REPOSITORY = 'Invented-Org/Invented_Templates';
+const THIS_REPO_URL = `https://github.com/${THIS_REPOSITORY}`;
 const FAKE_AWS = `
 aws() {
+  echo "aws $*" >> "$RUNNER_TEMP/calls.log"
   case "$2" in
     list-apps)
       if [ -n "\${FAKE_LIST_ERROR:-}" ]; then echo "An error occurred ($FAKE_LIST_ERROR) when calling the ListApps operation: no" >&2; return 254; fi
@@ -115,9 +122,12 @@ aws() {
   esac
 }
 `;
+/** `apps`: an id (built from this repository) or [id, repository as Amplify stores it]. */
 function runAutobuildRead({ apps, branches, listError = '' }) {
-  const body = S.get(AUTOBUILD_READ);
-  const run = body.split('run: |\n')[1].split('\n').map((l) => l.slice(10)).join('\n');
+  // The step's `run:` block only: a comment above the next step belongs to this step's text, and is not its script.
+  const lines = S.get(AUTOBUILD_READ).split('run: |\n')[1].split('\n');
+  const end = lines.findIndex((l) => l.trim() !== '' && !l.startsWith(' '.repeat(10)));
+  const run = lines.slice(0, end < 0 ? undefined : end).map((l) => l.slice(10)).join('\n');
   const temp = mkdtempSync(path.join(tmpdir(), 'autobuild-read-'));
   try {
     const r = spawnSync('bash', ['-c', FAKE_AWS + run], {
@@ -125,17 +135,44 @@ function runAutobuildRead({ apps, branches, listError = '' }) {
       env: {
         PATH: process.env.PATH,
         RUNNER_TEMP: temp,
+        GITHUB_REPOSITORY: THIS_REPOSITORY,
         FRONTDOOR_APP_IDS: 'frontdoor1 frontdoor2',
-        FAKE_APPS: apps.join('\t'),
+        FAKE_APPS: apps.map((a) => (Array.isArray(a) ? a : [a, THIS_REPO_URL]).join('\t')).join('\n'),
         FAKE_BRANCHES: Object.entries(branches).map(([app, v]) => `${app}=${v}`).join(' '),
         FAKE_LIST_ERROR: listError,
       },
     });
-    return { status: r.status, out: `${r.stdout}${r.stderr}` };
+    const log = path.join(temp, 'calls.log');
+    const calls = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
+    return { status: r.status, out: `${r.stdout}${r.stderr}`, calls };
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
 }
+
+// PROMOTE-STABLE-REPO-FILTER and PORTAL-AUTOBUILD-SCRIPT: the release read its own apps only. The portal's app (another
+// repository, autobuild on) was counted, so its build had to be paused by hand for the release.
+test('repo filter ALLOW: an app of another repository with autobuild on is skipped, never read; this repository\'s apps count in every spelling', () => {
+  const r = runAutobuildRead({
+    apps: [['portalapp', 'https://github.com/Invented-Org/Invented_Portal'], 'oldone',
+      ['oldtwo', `${THIS_REPO_URL.toLowerCase()}.git`], ['oldthree', `${THIS_REPO_URL}/`], ['unlinked', 'None'], 'frontdoor1'],
+    branches: { portalapp: 'True', oldone: 'False', oldtwo: 'False', oldthree: 'False', unlinked: 'True' },
+  });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /old apps with a stable branch: 3; autobuild on: 0; apps of another repository skipped: 2/);
+  assert.deepEqual(r.calls.filter((c) => /portalapp|unlinked/.test(c)), [], 'no call names the other apps');
+});
+
+test('repo filter REFUSE: this repository\'s app with autobuild on still stops the step; a lookalike repository is not this one', () => {
+  const on = runAutobuildRead({ apps: [['portalapp', 'https://github.com/Invented-Org/Invented_Portal'], 'oldone'], branches: { portalapp: 'False', oldone: 'True' } });
+  assert.notEqual(on.status, 0, on.out);
+  assert.match(on.out, /::error::1 old app\(s\) still build on a push to stable/);
+  // Only the other repository's apps: nothing of this one read, which proves nothing.
+  const none = runAutobuildRead({ apps: [['lookalike', `${THIS_REPO_URL}-fork`], ['portalapp', 'https://github.com/Invented-Org/Invented_Portal']], branches: { lookalike: 'False', portalapp: 'False' } });
+  assert.notEqual(none.status, 0, none.out);
+  assert.match(none.out, /::error::no app read/);
+  assert.deepEqual(none.calls.filter((c) => /get-branch/.test(c)), []);
+});
 
 test('B2 ALLOW: an app with no stable branch (NotFoundException) is skipped; autobuild off everywhere passes', () => {
   const r = runAutobuildRead({ apps: ['frontdoor1', 'oldone', 'oldtwo', 'frontdoor2'], branches: { oldone: 'False', oldtwo: 'NotFoundException' } });
@@ -159,6 +196,17 @@ test('B2 REFUSE: autobuild on, a failed app list and an empty read each stop the
   assert.doesNotMatch(listed.out, /old apps with a stable branch/);
   assert.notEqual(runAutobuildRead({ apps: ['frontdoor1'], branches: {} }).status, 0);
   assert.doesNotMatch(S.get(AUTOBUILD_READ), /--max-items|2>\/dev\/null|echo absent/);
+});
+
+// PROMOTE-STABLE-CHECKOUT-TOKEN: a kept GITHUB_TOKEN went out ahead of the App token on the push to stable (403).
+test('checkout token ALLOW and REFUSE: the release checkout keeps no token; the push names the App token alone', () => {
+  const checkout = S.get('Checkout the release commit');
+  assert.match(checkout, /\n {10}persist-credentials: false\n/);
+  assert.doesNotMatch(WORKFLOW, /persist-credentials: true/);
+  const push = S.get('Fast-forward stable to the commit');
+  assert.match(push, /git push "https:\/\/x-access-token:\$\{TOKEN\}@github\.com\/\$\{GITHUB_REPOSITORY\}\.git"/);
+  assert.match(push, /TOKEN: \$\{\{ steps\.app-token\.outputs\.token \}\}/);
+  assert.doesNotMatch(push, /GITHUB_TOKEN|github\.token|extraheader/i);
 });
 
 test('the refusal of a non-main dispatch comes before the AWS role', () => {
@@ -242,7 +290,7 @@ function runStep(name, temp, env) {
 }
 
 /** The slot read, then the publish (build-idle) or the flip, on one invented stack. */
-function release({ action, fakes, code = '', diff = '' }) {
+function release({ action, fakes, code = '', diff = '', idleCode = '' }) {
   const temp = mkdtempSync(path.join(tmpdir(), 'release-slots-'));
   try {
     mkdirSync(path.join(temp, 'origin'));
@@ -253,7 +301,7 @@ function release({ action, fakes, code = '', diff = '' }) {
       .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
     rmSync(path.join(temp, 'calls.log'), { force: true });
     const name = action === 'build-idle' ? PUBLISH : FLIP;
-    const r = runStep(name, temp, { ...fakes, ...stepEnv(S.get(name), outputs, { action, diff_sha256: diff }) });
+    const r = runStep(name, temp, { ...fakes, ...stepEnv(S.get(name), outputs, { action, diff_sha256: diff, idle_code_sha256: idleCode }) });
     const log = path.join(temp, 'calls.log');
     const calls = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
     return {
@@ -316,12 +364,12 @@ test('STOP-B6 REFUSE: a later release writes only the idle slot, and a build who
 
 test('STOP-B6 flip ALLOW and REFUSE: equal slots flip nothing (exit 0, no update); different slots move LiveSlot; no server refuses', () => {
   const diff = 'f'.repeat(64);
-  const equal = release({ action: 'flip', diff, fakes: { FAKE_LiveSlot: 'blue', FAKE_BlueCodeSha256: H('a'), FAKE_GreenCodeSha256: H('a') } });
+  const equal = release({ action: 'flip', diff, idleCode: H('a'), fakes: { FAKE_LiveSlot: 'blue', FAKE_BlueCodeSha256: H('a'), FAKE_GreenCodeSha256: H('a') } });
   assert.equal(equal.status, 0, equal.out);
   assert.match(equal.out, /both slots hold the same code; the live alias already serves it, live slot stays blue/);
   assert.deepEqual(equal.writes, [], 'no update-stack');
 
-  const different = release({ action: 'flip', diff, fakes: { FAKE_LiveSlot: 'blue', FAKE_BlueCodeSha256: H('a'), FAKE_GreenCodeSha256: H('b') } });
+  const different = release({ action: 'flip', diff, idleCode: H('b'), fakes: { FAKE_LiveSlot: 'blue', FAKE_BlueCodeSha256: H('a'), FAKE_GreenCodeSha256: H('b') } });
   assert.equal(different.status, 0, different.out);
   assert.equal(different.writes.length, 1);
   assert.match(different.writes[0], /ParameterKey=LiveSlot,ParameterValue=green /);
@@ -331,5 +379,104 @@ test('STOP-B6 flip ALLOW and REFUSE: equal slots flip nothing (exit 0, no update
     assert.notEqual(none.status, 0, none.out);
     assert.match(none.out, /::error::no server yet; run build-idle first/);
     assert.deepEqual(none.writes, []);
+  }
+});
+
+// TPL-234-NOTES N4 and PORTAL-AUTOBUILD-SCRIPT: the front-door check, run as the workflow runs it. `get-app` answers an
+// app's repository or its app-level VIVREAL_SITE_MODE (by the query it is asked); `get-branch` its stable branch's.
+const FRONT_DOORS = 'Refuse unless both front doors are this repository\'s apps, built in the fixed mode';
+const FAKE_DOORS = `
+aws() {
+  echo "aws $*" >> "$RUNNER_TEMP/calls.log"
+  local var
+  case "$*" in
+    "amplify get-app --app-id $4 --query app.repository --output text") var="FAKE_REPO_$4" ;;
+    "amplify get-app --app-id $4 --query app.environmentVariables.VIVREAL_SITE_MODE --output text") var="FAKE_APPMODE_$4" ;;
+    "amplify get-branch --app-id $4 --branch-name stable --query branch.environmentVariables.VIVREAL_SITE_MODE --output text") var="FAKE_BRANCHMODE_$4" ;;
+    *) echo "unexpected aws $*" >&2; return 99 ;;
+  esac
+  case "\${!var:-None}" in
+    *Exception) echo "An error occurred (\${!var}) when calling the operation: User: arn:aws:sts::invented-account:assumed-role/invented is not authorized" >&2; return 254 ;;
+    *) echo "\${!var:-None}" ;;
+  esac
+}
+`;
+function runFrontDoors(fakes) {
+  const lines = S.get(FRONT_DOORS).split('run: |\n')[1].split('\n');
+  const end = lines.findIndex((l) => l.trim() !== '' && !l.startsWith(' '.repeat(10)));
+  const run = lines.slice(0, end < 0 ? undefined : end).map((l) => l.slice(10)).join('\n');
+  const temp = mkdtempSync(path.join(tmpdir(), 'front-doors-'));
+  try {
+    const r = spawnSync('bash', ['-c', FAKE_DOORS + run], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, RUNNER_TEMP: temp, GITHUB_REPOSITORY: THIS_REPOSITORY, MARKETING: 'mkt', HELP: 'help', ...fakes },
+    });
+    const log = path.join(temp, 'calls.log');
+    return { status: r.status, out: `${r.stdout}${r.stderr}`, calls: existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [] };
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+const OURS = { FAKE_REPO_mkt: THIS_REPO_URL, FAKE_REPO_help: `${THIS_REPO_URL.toLowerCase()}.git` };
+
+test('N4 ALLOW: both front doors read fixed, from the branch or (branch unset) from the app; one setting read, by name', () => {
+  const r = runFrontDoors({ ...OURS, FAKE_BRANCHMODE_mkt: 'fixed', FAKE_APPMODE_help: 'fixed' });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /front door mkt: this repository, fixed mode\nfront door help: this repository, fixed mode/);
+  for (const c of r.calls) assert.match(c, /--query (app\.repository|branch\.environmentVariables\.VIVREAL_SITE_MODE|app\.environmentVariables\.VIVREAL_SITE_MODE) /, c);
+  const step = S.get(FRONT_DOORS);
+  assert.doesNotMatch(step, /environmentVariables'|environmentVariables\)|keys\(/, 'never the whole settings map');
+});
+
+test('N4 REFUSE: a front door in the shared mode (unset, or a branch value over the app\'s) stops before stable moves, the value unprinted', () => {
+  for (const fakes of [
+    { ...OURS, FAKE_BRANCHMODE_mkt: 'fixed' },
+    { ...OURS, FAKE_BRANCHMODE_mkt: 'fixed', FAKE_BRANCHMODE_help: 'shared-secret-looking-value', FAKE_APPMODE_help: 'fixed' },
+    { ...OURS, FAKE_BRANCHMODE_mkt: 'fixed', FAKE_BRANCHMODE_help: 'AccessDeniedException' },
+  ]) {
+    const r = runFrontDoors(fakes);
+    assert.notEqual(r.status, 0, r.out);
+    assert.match(r.out, /::error::(front door help is not built in the fixed mode \(VIVREAL_SITE_MODE\)|reading front door help's stable branch failed \(AccessDeniedException\)); stable is not moved/);
+    assert.doesNotMatch(r.out, /shared-secret-looking-value|arn:aws/);
+  }
+});
+
+test('PORTAL-AUTOBUILD-SCRIPT REFUSE: a front-door id naming another repository\'s app is refused before its settings are read or any build starts', () => {
+  const r = runFrontDoors({ FAKE_REPO_mkt: 'https://github.com/Invented-Org/Invented_Portal', FAKE_BRANCHMODE_mkt: 'fixed', FAKE_REPO_help: THIS_REPO_URL, FAKE_BRANCHMODE_help: 'fixed' });
+  assert.notEqual(r.status, 0, r.out);
+  assert.match(r.out, /::error::front door mkt is not built from this repository; stable is not moved and no build starts/);
+  assert.deepEqual(r.calls, ['aws amplify get-app --app-id mkt --query app.repository --output text']);
+  const names = [...S.keys()];
+  assert.ok(names.indexOf(FRONT_DOORS) < names.indexOf('Start the two front-door builds pinned to the commit'));
+  assert.equal([...WORKFLOW.matchAll(/start-job/g)].length, 1, 'the one start-job, on the two front doors');
+});
+
+// TPL-234-NOTES N5: the flip names the idle code its diff was read against, and refuses unless the idle slot holds it.
+test('N5 ALLOW: a flip whose idle_code_sha256 is the idle slot\'s CodeSha256 moves LiveSlot; flip-back needs neither input', () => {
+  const diff = 'f'.repeat(64);
+  const green = release({ action: 'flip', diff, idleCode: H('b'), fakes: { FAKE_LiveSlot: 'blue', FAKE_BlueCodeSha256: H('a'), FAKE_GreenCodeSha256: H('b') } });
+  assert.equal(green.status, 0, green.out);
+  assert.match(green.writes[0], /ParameterKey=LiveSlot,ParameterValue=green /);
+  const blue = release({ action: 'flip', diff, idleCode: H('a'), fakes: { FAKE_LiveSlot: 'green', FAKE_BlueCodeSha256: H('a'), FAKE_GreenCodeSha256: H('b') } });
+  assert.equal(blue.status, 0, blue.out);
+  assert.match(blue.writes[0], /ParameterKey=LiveSlot,ParameterValue=blue /);
+  const back = release({ action: 'flip-back', fakes: { FAKE_LiveSlot: 'green', FAKE_BlueCodeSha256: H('a'), FAKE_GreenCodeSha256: H('b') } });
+  assert.equal(back.status, 0, back.out);
+  assert.match(back.writes[0], /ParameterKey=LiveSlot,ParameterValue=blue /);
+});
+
+test('N5 REFUSE: a flip with the live slot\'s code, another build\'s, none, or a hex digest is refused before update-stack', () => {
+  const diff = 'f'.repeat(64);
+  const fakes = { FAKE_LiveSlot: 'blue', FAKE_BlueCodeSha256: H('a'), FAKE_GreenCodeSha256: H('b') };
+  for (const [idleCode, words] of [
+    [H('a'), /the diff was read against other code than the green slot holds/],
+    [H('c'), /the diff was read against other code than the green slot holds/],
+    ['', /flip needs idle_code_sha256/],
+    ['f'.repeat(64), /flip needs idle_code_sha256/],
+  ]) {
+    const r = release({ action: 'flip', diff, idleCode, fakes });
+    assert.notEqual(r.status, 0, r.out);
+    assert.match(r.out, words);
+    assert.deepEqual(r.writes, [], 'no update-stack');
   }
 });

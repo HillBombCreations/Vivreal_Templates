@@ -2,7 +2,10 @@
 // expected-change manifest. A planned difference passes; any other is NOT PLANNED and stops the flip.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classify, compareFleet, differingKinds, signature, stableUrl } from './fleet-diff.mjs';
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { CODE_SHA256, classify, compareFleet, differingKinds, listOf, signature, stableUrl } from './fleet-diff.mjs';
 
 const page = ({ title = 'Bakery', text = 'Fresh bread daily', links = ['/menu', '/about'], canonical = 'https://bakery.example.test/', img = '' } = {}) => ({
   status: 200,
@@ -71,4 +74,28 @@ test('compareFleet: every listed page is compared at the bounded rate; a failed 
   assert.deepEqual(differences, [{ host: 'bakery.example.test', path: '/menu', kind: 'title' }]);
   assert.deepEqual(failures, [{ host: 'bakery.example.test', path: '/down', error: 'TypeError' }]);
   assert.deepEqual(waits, [200, 200, 200]);
+});
+
+// TPL-234-NOTES N5: the list an owner reads records the idle code it was read against, and the flip takes the same value.
+const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fleet-diff.mjs');
+const IDLE_CODE = `${'Ab1+/'.repeat(8)}abc=`;
+
+test('N5 ALLOW: the list carries the idle CodeSha256 first, so the sha256 an owner reads covers it', () => {
+  assert.ok(CODE_SHA256.test(IDLE_CODE), 'control: a 44-character base64 CodeSha256');
+  const list = listOf({ idleCodeSha256: IDLE_CODE, hosts: [{ host: 'a.example.test' }, { host: 'b.example.test', paths: ['/', '/x'] }], failures: [], differences: [] });
+  assert.deepEqual(Object.keys(list), ['idleCodeSha256', 'pages', 'failures', 'differences']);
+  assert.equal(list.idleCodeSha256, IDLE_CODE);
+  assert.equal(list.pages, 3);
+});
+
+test('N5 REFUSE: a run with no idle CodeSha256, or one not in its form, is refused before any page is read', () => {
+  for (const extra of [[], ['--idle-code-sha256', ''], ['--idle-code-sha256', 'f'.repeat(64)], ['--idle-code-sha256', `${IDLE_CODE}x`]]) {
+    const r = spawnSync(process.execPath, [SCRIPT, '--hosts', 'missing-hosts.json', '--expected', 'missing-expected.json',
+      '--idle', 'http://127.0.0.1:9', '--out', 'never-written.json', ...extra], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, VIVREAL_EDGE_SECRET: 'invented-test-value' },
+    });
+    assert.equal(r.status, 2, `${JSON.stringify(extra)}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /REFUSED: --idle-code-sha256 must be the idle slot's CodeSha256/);
+  }
 });
