@@ -341,14 +341,45 @@ export const BUY_NOW_FAILED_MESSAGE =
 export const CHECKOUT_NOT_STARTED_COPY = "Checkout could not be started. Please try again.";
 
 /**
+ * CART-FAILED-TO-FETCH (release E, approved words vp-fi-1): a checkout whose
+ * request never got an answer. The browser's own words ("Failed to fetch")
+ * used to reach the shopper. True in every case: a payment needs the shopper
+ * to finish the payment page, which a checkout that got no answer never opens,
+ * so nothing was charged, and pressing again starts a fresh checkout.
+ */
+export const CHECKOUT_NETWORK_FAILED_COPY =
+  "We could not start checkout. Check your internet connection, then try again. You have not been charged.";
+
+/**
+ * How each browser words a `fetch` that got no answer (Chrome and Edge, Safari,
+ * Firefox, Node): always a `TypeError`. Any other `TypeError` is a fault of
+ * ours, not the shopper's connection, and keeps its fallback.
+ */
+const NETWORK_FAILURE_WORDS = /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource|fetch failed)/i;
+
+function isNetworkFailure(err: unknown): boolean {
+  return err instanceof TypeError && NETWORK_FAILURE_WORDS.test(err.message.trim());
+}
+
+/**
+ * The words a failed checkout shows the shopper: the network line when the
+ * request got no answer, else the refusal's own words (our route's
+ * `checkoutRefusal`, or a line's `CheckoutLineError`), else `fallback`. Never
+ * empty. Shared by the cart's Checkout and the product page's Buy now.
+ */
+export function checkoutFailureWords(err: unknown, fallback: string): string {
+  if (isNetworkFailure(err)) return CHECKOUT_NETWORK_FAILED_COPY;
+  return err instanceof Error && err.message.trim() ? err.message : fallback;
+}
+
+/**
  * D-76 (release D): the line the cart draws above Checkout for a refusal no
  * other notice owns (not a shop rule, a line no longer sold or a stock
- * shortfall): the refusal's own words (our route's `checkoutRefusal`, or a
- * line's `CheckoutLineError`), else `CHECKOUT_NOT_STARTED_COPY`. Never empty,
- * so no refused checkout ends with nothing on screen.
+ * shortfall): `checkoutFailureWords` with `CHECKOUT_NOT_STARTED_COPY` as the
+ * fallback. Never empty, so no refused checkout ends with nothing on screen.
  */
 export function checkoutRefusalLine(err: unknown): string {
-  return err instanceof Error && err.message.trim() ? err.message : CHECKOUT_NOT_STARTED_COPY;
+  return checkoutFailureWords(err, CHECKOUT_NOT_STARTED_COPY);
 }
 
 /** Thrown before any request when a bag line has no checkout price. */

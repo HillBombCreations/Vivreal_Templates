@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import {
   BUY_NOW_FAILED_MESSAGE,
+  CHECKOUT_NETWORK_FAILED_COPY,
   UNBUYABLE_ITEM_MESSAGE,
   UNBUYABLE_LINE_MESSAGE,
 } from "./utils/cartUtils/index.ts";
@@ -17,6 +18,7 @@ const EN = String.fromCharCode(8211);
 
 const SHOPPER_COPY = [
   ["BUY_NOW_FAILED_MESSAGE", BUY_NOW_FAILED_MESSAGE],
+  ["CHECKOUT_NETWORK_FAILED_COPY", CHECKOUT_NETWORK_FAILED_COPY],
   ["UNBUYABLE_ITEM_MESSAGE", UNBUYABLE_ITEM_MESSAGE],
   ["UNBUYABLE_LINE_MESSAGE", UNBUYABLE_LINE_MESSAGE],
 ] as const;

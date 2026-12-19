@@ -8,6 +8,7 @@ import {
   handleAddToCart,
   handleCheckout,
   BUY_NOW_FAILED_MESSAGE,
+  checkoutFailureWords,
   addRefusal,
   buyNowCart,
   fetchCartQuote,
@@ -123,12 +124,13 @@ export function useCartAdapter(): CartAdapter | null {
           //
           // `err.message` is the edge route's shopper-facing sentence, which is
           // chosen by status and never echoes upstream prose (see
-          // api/checkout/route.ts). It is safe to show as-is.
+          // api/checkout/route.ts). It is safe to show as-is. A request that
+          // got no answer reads the approved network line, never the
+          // browser's "Failed to fetch" (CART-FAILED-TO-FETCH).
           toast({
             variant: "destructive",
             title: "Checkout could not start",
-            description:
-              err instanceof Error && err.message ? err.message : BUY_NOW_FAILED_MESSAGE,
+            description: checkoutFailureWords(err, BUY_NOW_FAILED_MESSAGE),
             duration: FAILURE_TOAST_MS,
           });
         }
