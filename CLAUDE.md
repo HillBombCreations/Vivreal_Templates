@@ -105,7 +105,7 @@ src/
 │   │                               #   revalidate (webhook cache invalidation)
 │   ├── feeds/schedule.ics/route.ts # Public iCal feed for the schedule page's Subscribe button
 │   ├── mcp/route.ts, .well-known/  # Site MCP + mcp.json + llms.txt
-│   ├── robots.tsx, sitemap.tsx
+│   ├── robots.txt/route.ts, sitemap.xml/route.ts  # robots.txt: 5 min at the edge (robotsText.ts)
 │   └── icon.tsx, apple-icon.tsx    # Dynamic favicon from siteData
 ├── components/
 │   ├── Navigation/, Footer/        # Chrome shells — thread Studio nav/footer config to the renderer

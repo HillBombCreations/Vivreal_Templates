@@ -228,7 +228,6 @@ function appRouteUrl(file: string): string | null {
   const base = `/${segments.join('/')}`.replace(/\/$/, '') || '/';
   const join = (leaf: string) => (base === '/' ? `/${leaf}` : `${base}/${leaf}`);
   if (/^(page|route)\.tsx?$/.test(name)) return base;
-  if (name === 'robots.tsx') return join('robots.txt');
   if (name === 'icon.tsx') return join('icon');
   if (name === 'apple-icon.tsx') return join('apple-icon');
   return null;

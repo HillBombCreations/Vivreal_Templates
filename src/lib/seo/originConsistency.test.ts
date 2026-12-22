@@ -374,7 +374,7 @@ test('a rolled-back cutover (canonicalUrl kept, lifecycleState back to demo) wit
 // ── checkout result pages, across every real fleet input shape ───────────────
 //
 // `buildSitemapEntries` has its own unit tests for the exclusion. These prove
-// it through the FULL wiring both `robots.tsx` and `sitemap.tsx` actually use —
+// it through the FULL wiring both `robots.txt` and `sitemap.xml` actually use —
 // `toOriginSource` → `buildSiteMapForSite` (demo gate + resolver) → entries —
 // against each of the five origin shapes the fleet really carries, because
 // "the exclusion works but only on one origin shape" is the kind of gap that

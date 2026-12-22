@@ -10,7 +10,7 @@ import { ROOT_ICON_LINKS, withRootIconLinks } from '../lib/seo/rootMetadata.ts';
 // builds params ahead. The head's icon links are the root routes, declared in metadata.icons.
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
-const ROUTE_FILE = /^(route\.tsx?|icon\.tsx|apple-icon\.tsx|robots\.tsx)$/;
+const ROUTE_FILE = /^(route\.tsx?|icon\.tsx|apple-icon\.tsx)$/;
 
 function rootRouteFiles(dir = APP): string[] {
   const out: string[] = [];
@@ -43,7 +43,7 @@ const files = rootRouteFiles();
 
 test('the root route set is the one design 1.3 T3 names (and none moved under /sr)', () => {
   const rel = files.map((f) => path.relative(APP, f).split(path.sep).join('/')).sort();
-  for (const expected of ['icon.tsx', 'apple-icon.tsx', 'robots.tsx', 'feeds/schedule.ics/route.ts', 'favicon.ico/route.ts', 'sitemap.xml/route.ts', 'sitemaps/[file]/route.ts', 'og/[slug]/route.tsx', 'img/[slug]/[itemId]/route.ts', 'brand/logo/route.ts', 'llms.txt/route.ts', '.well-known/llms.txt/route.ts', '.well-known/mcp.json/route.ts', 'mcp/route.ts', 'api/contact/route.ts', 'api/subscribe/route.tsx']) {
+  for (const expected of ['icon.tsx', 'apple-icon.tsx', 'robots.txt/route.ts', 'feeds/schedule.ics/route.ts', 'favicon.ico/route.ts', 'sitemap.xml/route.ts', 'sitemaps/[file]/route.ts', 'og/[slug]/route.tsx', 'img/[slug]/[itemId]/route.ts', 'brand/logo/route.ts', 'llms.txt/route.ts', '.well-known/llms.txt/route.ts', '.well-known/mcp.json/route.ts', 'mcp/route.ts', 'api/contact/route.ts', 'api/subscribe/route.tsx']) {
     assert.ok(rel.includes(expected), `${expected} is not at the app root`);
   }
   assert.ok(files.length >= 30, `only ${files.length} root routes found`);
@@ -57,7 +57,7 @@ for (const file of files) {
 }
 
 test('the four that were cached (icon, apple-icon, robots 300 s; the schedule feed 3600 s) now say force-dynamic', () => {
-  for (const rel of ['icon.tsx', 'apple-icon.tsx', 'robots.tsx', 'feeds/schedule.ics/route.ts']) {
+  for (const rel of ['icon.tsx', 'apple-icon.tsx', 'robots.txt/route.ts', 'feeds/schedule.ics/route.ts']) {
     assert.match(code(fs.readFileSync(path.join(APP, rel), 'utf8')), /export const dynamic = ['"]force-dynamic['"]/, rel);
   }
 });
