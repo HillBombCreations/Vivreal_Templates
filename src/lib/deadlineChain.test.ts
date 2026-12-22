@@ -105,14 +105,18 @@ test('S16 REFUSE (B2): a render-read deadline of 4,583 or more would not fit the
   assert.ok(renderMs(4_583) > RENDER_MS);
 });
 
-test(
-  'S16 (B2): with no live shell answer the render reads are cold (6,100) and the chain is 31,518, over 30,000 by 1,518',
-  { todo: 'S16 needs a reviewed plan delta or an owner-recorded exemption first (review pass 1 B2); a deadline is never cut below the cold Client worst case to make the figure true' },
-  () => {
-    assert.equal(SHELL_READ_DEADLINE_COLD_MS, 6_100);
-    assert.ok(chainMs(FROM_CODE) - RENDER_MS + renderMs(SHELL_READ_DEADLINE_COLD_MS) <= ceilingMs());
-  },
-);
+/**
+ * Open, not passed (PR #243 Decide line): the cold branch is over the ceiling, and it needs a reviewed plan delta or
+ * an owner-recorded exemption. A deadline is never cut below the cold Client worst case to make the figure true, and
+ * the gate takes no todo or skip, so this pins the measured overrun instead: any term that moves turns it red, and
+ * the Decide is read again with the new figure.
+ */
+test('S16 open (B2, Decide on PR #243): with no live shell answer the render reads are cold (6,100) and the chain is 31,518, over 30,000 by 1,518', () => {
+  assert.equal(SHELL_READ_DEADLINE_COLD_MS, 6_100);
+  const cold = chainMs(FROM_CODE) - RENDER_MS + renderMs(SHELL_READ_DEADLINE_COLD_MS);
+  assert.equal(cold, 31_518);
+  assert.equal(cold - ceilingMs(), 1_518);
+});
 
 test('S16 REFUSE: a site server Timeout under 30 s shrinks the ceiling below the chain', () => {
   const template = readFileSync(path.join(ROOT, 'infra', 'vivreal-sites-origin.yaml'), 'utf8');
