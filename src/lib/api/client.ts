@@ -17,6 +17,18 @@ import { internalTokenFor } from './internalToken';
 import { currentMeterConfig, currentServerToken } from '../hosting/siteUpstream';
 import { viewerHeaders } from '../hosting/viewerToken';
 
+/**
+ * The request's key: Next's work store, the key `siteData/siteVersionFence.ts` keeps one shell resolution per request
+ * on, so a render read finds the reads window its request's shell opened. None outside a request.
+ */
+function currentRequestKey(): object | undefined {
+  try {
+    return workAsyncStorage.getStore();
+  } catch {
+    return undefined;
+  }
+}
+
 /** The visitor token headers for the request in hand (a route handler's write), or none outside a request. */
 async function requestViewerHeaders(): Promise<Record<string, string>> {
   try {
@@ -35,6 +47,7 @@ import { getFloorStore } from '../hosting/floorStore';
 import { parseSiteCacheTtlSeconds } from '../siteCacheTtl';
 import { siteVersionPath, versionedPath } from '../cacheInvalidation';
 import { readDeadlineFor, withReadDeadline } from './readDeadline';
+import { workAsyncStorage } from 'next/dist/server/app-render/work-async-storage.external';
 import { currentApiKey, currentSite, currentSiteCredentials, currentSiteId } from '../site/currentSite';
 import { contentReadPath, dataCacheKey, siteReadKey } from './siteCacheKey';
 
@@ -355,8 +368,9 @@ export async function clientFetchCached<T>(
   // site's server token as well). The preview path below never mints.
   // Site-server capacity T7 (review pass 1 B2): a read whose caller passed no signal (a page section's
   // collections, products, shows, team) gets the shell's per-read deadline by the same warm rule, so a hung
-  // Client API ends at it and the floor or the fallback answers (./readDeadline.ts).
-  const deadlineMs = readDeadlineFor(siteId, init?.signal);
+  // Client API ends at it and the floor or the fallback answers (./readDeadline.ts). Cold, it draws on what is
+  // left of this request's reads window, keyed by the request's work store as the shell's resolution is (S16).
+  const deadlineMs = readDeadlineFor(siteId, init?.signal, currentRequestKey());
   const cut = deadlineMs === null ? null : new AbortController();
   const readInit = cut ? { ...init, signal: cut.signal } : init;
   const renderRead = async (readPath: string) =>

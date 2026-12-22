@@ -96,7 +96,8 @@ export function readShellThroughFence<T>(
   if (shared) return shared as Promise<ShellResolution<T>>; // the one shell read of this request, always this type
   const resolution = (async () => {
     const siteId = await currentSiteId();
-    return fenceFor(siteId).resolve(await readerClass(siteId), reads, path, isLive);
+    // The request key also opens this request's cold reads window, which its render reads draw on (S16).
+    return fenceFor(siteId).resolve(await readerClass(siteId), reads, path, isLive, request);
   })();
   if (request) RESOLUTIONS.set(request, resolution);
   return resolution;

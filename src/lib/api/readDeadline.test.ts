@@ -111,21 +111,60 @@ test('B2 REFUSE: a warm section read is cut at the shell\'s warm 2,500 ms; with 
   assert.equal(fallbacks.length, 1);
 });
 
-test('B2 ALLOW: a read with no caller signal on a site at runtime takes its site\'s deadline', () => {
-  assert.equal(readDeadlineFor(SITE, undefined, undefined, () => 2_500), 2_500);
-  assert.equal(readDeadlineFor(SITE, null, 'phase-production-server', () => 6_100), 6_100);
+test('S16 REFUSE: a spent reads window (0 ms left) starts no read, aborts its signal and serves the floor copy at once', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  t.after(() => mock.timers.reset());
+  const h = floorHarness({ siteId: SITE, kept: { [MENU]: MENU_FLOOR } });
+  const cut = new AbortController();
+  const failures: unknown[] = [];
+  let reads = 0;
+  const value = await readCachedWithFloor<Page>({ memo: createFailureMemo(), floor: h.floor, now: Date.now }, {
+    path: MENU,
+    fallback: EMPTY,
+    floorOptOut: false,
+    preview: null,
+    read: () => withReadDeadline(0, cut, async () => {
+      reads += 1;
+      return LIVE;
+    }),
+    onFailure: (err) => failures.push(err),
+    onFallback: () => {},
+  });
+  assert.deepEqual(value, MENU_FLOOR, 'the floor answers with no clock moved');
+  assert.equal(reads, 0);
+  assert.equal(cut.signal.aborted, true);
+  assert.ok(failures[0] instanceof RenderReadDeadlineError);
+});
+
+test('S16 ALLOW: 1 ms left still makes the read, and a quick answer is served live', async (t) => {
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  t.after(() => mock.timers.reset());
+  const cut = new AbortController();
+  assert.deepEqual(await withReadDeadline(1, cut, async () => LIVE), LIVE);
+  assert.equal(cut.signal.aborted, false);
+});
+
+test('B2 ALLOW: a read with no caller signal on a site at runtime takes its site\'s deadline, for its own request', () => {
+  const request = {};
+  assert.equal(readDeadlineFor(SITE, undefined, request, undefined, (_site, r) => (r === request ? 5_100 : 6_100)), 5_100);
+  assert.equal(readDeadlineFor(SITE, undefined, undefined, undefined, () => 2_500), 2_500);
+  assert.equal(readDeadlineFor(SITE, null, undefined, 'phase-production-server', () => 6_100), 6_100);
 });
 
 test('B2 REFUSE: a caller\'s own signal, no site, or the build keeps no render-read deadline', () => {
   const never = () => assert.fail('no deadline is looked up');
-  assert.equal(readDeadlineFor(SITE, new AbortController().signal, undefined, never), null, 'the shell and the probe bring their own');
-  assert.equal(readDeadlineFor('', undefined, undefined, never), null);
-  assert.equal(readDeadlineFor(SITE, undefined, 'phase-production-build', never), null, 'a build never bakes a cut read\'s fallback');
+  assert.equal(readDeadlineFor(SITE, new AbortController().signal, {}, undefined, never), null, 'the shell and the probe bring their own');
+  assert.equal(readDeadlineFor('', undefined, {}, undefined, never), null);
+  assert.equal(readDeadlineFor(SITE, undefined, {}, 'phase-production-build', never), null, 'a build never bakes a cut read\'s fallback');
 });
 
 test('B2: clientFetchCached races its upstream read through the deadline whenever one applies', () => {
   const source = readFileSync(new URL('./client.ts', import.meta.url), 'utf8');
-  assert.match(source, /const deadlineMs = readDeadlineFor\(siteId, init\?\.signal\);/);
+  assert.match(source, /const deadlineMs = readDeadlineFor\(siteId, init\?\.signal, currentRequestKey\(\)\);/);
+  assert.match(source, /return workAsyncStorage\.getStore\(\);/, 'the request key is the work store the shell resolution is keyed by');
+  const glue = readFileSync(new URL('./siteData/siteVersionFence.ts', import.meta.url), 'utf8');
+  assert.match(glue, /request = workAsyncStorage\.getStore\(\);/);
+  assert.match(glue, /\.resolve\(await readerClass\(siteId\), reads, path, isLive, request\)/, 'the shell opens the window on the same key');
   assert.match(source, /const readInit = cut \? \{ \.\.\.init, signal: cut\.signal \} : init;/);
   assert.match(source, /doClientFetch<T>\(api, readPath, null, readInit, /, 'every upstream read carries the cut signal');
   assert.match(source, /const read = cut && deadlineMs !== null \? \(\) => withReadDeadline\(deadlineMs, cut, upstream\) : upstream;/);

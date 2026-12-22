@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SHELL_READ_DEADLINE_COLD_MS, SHELL_READ_DEADLINE_MS, SHELL_READS_BUDGET_COLD_MS, SITE_VERSION_TIMEOUT_MS } from './cacheInvalidation.ts';
+import {
+  createSiteVersionFence,
+  SHELL_READ_DEADLINE_COLD_MS,
+  SHELL_READ_DEADLINE_MS,
+  SHELL_READS_BUDGET_COLD_MS,
+  SITE_VERSION_TIMEOUT_MS,
+  type SiteVersionFence,
+} from './cacheInvalidation.ts';
 import { COLD_FETCH_DEADLINE_MS } from './edgeSiteMap.ts';
 import { FLEET_READ_COLD_MS, FLEET_READ_HELD_MS, SITE_VERSION_READ_MS } from './hosting/resolverCore.ts';
 import { SERVER_INIT_BOUND_MS } from './serverTiming.ts';
@@ -87,8 +94,8 @@ test('S16 REFUSE: a fleet cold deadline of 13,000 breaks the chain, and so does 
  * Review pass 1 B2: the render's own Client reads (a page's sections: collections, products, shows, team) run as
  * one wave after the shell (M1b: two `siteDetails` in series, then five `collectionObjects` together;
  * `spikes.md`, the first-request split) and now each carry the shell's per-read deadline by the fence's warm rule
- * (`src/lib/api/readDeadline.ts`). That wave sits inside the render's 7,800 beside the server's own work, M1b's
- * 3,218 ms p50 at 2,048 MB (`plan.md` T7, the render budget).
+ * (`src/lib/api/readDeadline.ts`). Warm, that wave sits inside the render's 7,800 beside the server's own work, M1b's
+ * 3,218 ms p50 at 2,048 MB (`plan.md` T7, the render budget); cold, it draws on the shell's reads window (below).
  */
 const RENDER_WORK_MS = 3_218;
 const renderMs = (renderReadMs: number) => RENDER_WORK_MS + renderReadMs;
@@ -106,16 +113,73 @@ test('S16 REFUSE (B2): a render-read deadline of 4,583 or more would not fit the
 });
 
 /**
- * Open, not passed (PR #243 Decide line): the cold branch is over the ceiling, and it needs a reviewed plan delta or
- * an owner-recorded exemption. A deadline is never cut below the cold Client worst case to make the figure true, and
- * the gate takes no todo or skip, so this pins the measured overrun instead: any term that moves turns it red, and
- * the Decide is read again with the new figure.
+ * The plan delta after review pass 1 B2 (S16, cold): a cold render read gets what is left of its request's one reads
+ * window, which the shell's reads began (`SiteVersionFence.readDeadlineMs(request)`), so the shell's reads and the
+ * render's reads together wait at most `SHELL_READS_BUDGET_COLD_MS`, however the window is split. The cold reads
+ * term is read from a real fence: for each split, the awake time spent in the window plus the deadline a render read
+ * then gets, at its worst.
  */
-test('S16 open (B2, Decide on PR #243): with no live shell answer the render reads are cold (6,100) and the chain is 31,518, over 30,000 by 1,518', () => {
+type DeadlineOf = (fence: SiteVersionFence, request: object) => number;
+const fenceDeadline: DeadlineOf = (fence, request) => fence.readDeadlineMs(request);
+
+async function coldReadsTermMs(deadlineOf: DeadlineOf): Promise<number> {
+  let worst = 0;
+  for (const spentMs of [0, 1_000, 3_000, 5_000, SHELL_READS_BUDGET_COLD_MS]) {
+    let now = 0;
+    const timers: Array<{ at: number; fn: () => void; live: boolean }> = [];
+    const fence = createSiteVersionFence({
+      siteId: 'c4'.repeat(12),
+      probe: async () => {
+        throw new Error('VR_Client_API 503');
+      },
+      now: () => now,
+      startTimeout: (ms: number, fn: () => void) => {
+        const timer = { at: now + ms, fn, live: true };
+        timers.push(timer);
+        return { cancel: () => { timer.live = false; } };
+      },
+      startStopwatch: () => {
+        const start = now;
+        let stoppedAt: number | null = null;
+        return { awakeMs: () => (stoppedAt ?? now) - start, stop: () => { stoppedAt ??= now; } };
+      },
+    });
+    const request = {};
+    const resolution = await fence.resolve('full', {
+      cached: async () => null,
+      fresh: async () => ({ value: null, refused: false }),
+      plain: async () => null,
+      floor: () => null,
+    }, '/site', () => false, request);
+    assert.equal(resolution.stale, true, 'precondition: no live answer, so the fence stays cold');
+    now = spentMs; // the shell's reads and the render's work so far, in awake time since the window began
+    for (const timer of timers.filter((t) => t.live && t.at <= now).sort((a, b) => a.at - b.at)) {
+      timer.live = false;
+      timer.fn();
+    }
+    worst = Math.max(worst, spentMs + deadlineOf(fence, request));
+  }
+  return worst;
+}
+
+const coldChainMs = (readsTermMs: number) => chainMs({ ...FROM_CODE, reads: readsTermMs }) - RENDER_MS + RENDER_WORK_MS;
+
+test('S16 ALLOW (plan delta): cold render reads share the request\'s reads window, so the cold chain is 25,418 and the render work 3,218 fits its 7,800', async () => {
   assert.equal(SHELL_READ_DEADLINE_COLD_MS, 6_100);
-  const cold = chainMs(FROM_CODE) - RENDER_MS + renderMs(SHELL_READ_DEADLINE_COLD_MS);
-  assert.equal(cold, 31_518);
-  assert.equal(cold - ceilingMs(), 1_518);
+  const readsTerm = await coldReadsTermMs(fenceDeadline);
+  assert.equal(readsTerm, SHELL_READS_BUDGET_COLD_MS, 'shell and render reads together wait at most the one cold window');
+  assert.equal(coldChainMs(readsTerm), 25_418);
+  assert.ok(coldChainMs(readsTerm) <= ceilingMs());
+  assert.ok(RENDER_WORK_MS <= RENDER_MS);
+});
+
+test('S16 REFUSE (plan delta): the PR #243 shape, a full cold render-read deadline after the window, sums to 31,518; so does a cold render deadline that ignores the window', async () => {
+  const pr243 = coldChainMs(SHELL_READS_BUDGET_COLD_MS + SHELL_READ_DEADLINE_COLD_MS);
+  assert.equal(pr243, 31_518);
+  assert.ok(pr243 > ceilingMs());
+  const ignoresWindow = await coldReadsTermMs(() => SHELL_READ_DEADLINE_COLD_MS);
+  assert.equal(coldChainMs(ignoresWindow), 31_518);
+  assert.ok(coldChainMs(ignoresWindow) > ceilingMs());
 });
 
 test('S16 REFUSE: a site server Timeout under 30 s shrinks the ceiling below the chain', () => {
