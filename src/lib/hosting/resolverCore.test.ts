@@ -240,16 +240,16 @@ function timedHarness() {
     };
   };
   const flush = () => new Promise((r) => setImmediate(r));
-  let fleet: (signal?: AbortSignal) => Promise<FleetRead> = async () => ({ status: 'found', data: siteAnswer() });
+  let fleet: (signal?: AbortSignal, host?: string) => Promise<FleetRead> = async () => ({ status: 'found', data: siteAnswer() });
   let version: (signal?: AbortSignal) => Promise<string | null> = async () => V1;
   const reads: number[] = [];
   const versionReads: { at: number; signal?: AbortSignal }[] = [];
   const versions = new Map<string, { value: string; at: number }>();
   const resolver = createSiteResolver(
     {
-      readFleetSite: (_host, signal) => {
+      readFleetSite: (host, signal) => {
         reads.push(now - start);
-        return fleet(signal);
+        return fleet(signal, host);
       },
       readSiteVersion: (_siteId, _credentials, signal) => {
         versionReads.push({ at: now - start, signal });
@@ -370,4 +370,169 @@ test('T7: the default deadline timer is the awake-time one (a frozen instance ne
   const source = readFileSync(new URL('./resolverCore.ts', import.meta.url), 'utf8');
   assert.match(source, /deps\.startTimeout \?\? \(\(ms: number, onExpire: \(\) => void\) => startAwakeTimeout\(ms, onExpire\)\)/);
   assert.match(source, /return await Promise\.race\(\[read\(controller\.signal\), cut\]\);/, 'raced, not trusted to the abort alone');
+});
+
+// ---------------------------------------------------------------------------------------------
+// Walk defect SC-1: a page's worth of SERIAL callers through the real resolver, on the same virtual
+// clock. One request is the gate's one `resolve`, then the render's `credentialsFor` calls one after
+// another (the layout, the metadata, each Client read), so a wait the resolver repeats is counted
+// here as often as a visitor waits for it. S16's sum (../deadlineChain.test.ts) counts it once.
+// ---------------------------------------------------------------------------------------------
+
+/** More than the five credential waits the walk counted on one home page. */
+const PAGE_CREDENTIAL_CALLS = 8;
+const KEY_A2 = 'key-a-made-up-0003';
+type Timed = ReturnType<typeof timedHarness>;
+
+/** One page view: the gate's resolve, then every credential read in series, with what each half waited. */
+async function pageView(t: Timed, host = HOST) {
+  const readsBefore = t.reads.length;
+  const versionReadsBefore = t.versionReads.length;
+  const gate = await t.run(t.resolver.resolve(host));
+  const waits: number[] = [];
+  const keys: (string | undefined)[] = [];
+  for (let i = 0; i < PAGE_CREDENTIAL_CALLS; i++) {
+    const caller = await t.run(t.resolver.credentialsFor(SITE_A));
+    waits.push(caller.ms);
+    keys.push(caller.value?.apiKey);
+  }
+  return {
+    kind: gate.value.kind,
+    gateMs: gate.ms,
+    laterMs: waits.reduce((a, b) => a + b, 0),
+    keys: [...new Set(keys)],
+    reads: t.reads.length - readsBefore,
+    versionReads: t.versionReads.length - versionReadsBefore,
+  };
+}
+
+/** A harness holding HOST's answer, just past its 60 s. */
+async function heldPastTtl(): Promise<Timed> {
+  const t = timedHarness();
+  await t.run(t.resolver.resolve(HOST));
+  t.jump(HOST_TTL_MS);
+  return t;
+}
+
+const hang = () => new Promise<never>(() => {});
+const rekeyed = async (): Promise<FleetRead> => ({ status: 'found', data: siteAnswer({ apiKey: KEY_A2 }) });
+
+test('SC-1 ALLOW: a hung or slow fleet read is waited for once in a page, 3,000 ms; every later caller has the held keys at once', async () => {
+  const t = await heldPastTtl();
+  const once = { kind: 'site', gateMs: 3_000, laterMs: 0, keys: [KEY_A], reads: 1, versionReads: 1 };
+  t.setFleet(hang);
+  assert.deepEqual(await pageView(t), once);
+  t.setFleet(t.after<FleetRead>(20_000, { status: 'found', data: siteAnswer() }));
+  assert.deepEqual(await pageView(t), { ...once, versionReads: 0 }, 'the next page view waits once too, never more');
+});
+
+test('SC-1 ALLOW: a failing fleet read is waited for once in a page, a slow failure and a fast one alike', async () => {
+  for (const failMs of [0, 2_900]) {
+    const t = await heldPastTtl();
+    t.setFleet(async () => {
+      await t.after(failMs, null)();
+      throw new Error('VR_Client_API 503');
+    });
+    const page = await pageView(t);
+    assert.deepEqual([page.kind, page.gateMs, page.laterMs, page.reads], ['site', failMs, 0, 1], `a failure after ${failMs} ms`);
+  }
+});
+
+test('SC-1 ALLOW: with the fleet and version reads both hung, the page waits 3,000 then 1,500, once each', async () => {
+  const t = await heldPastTtl();
+  t.setFleet(hang);
+  t.setVersion(hang);
+  assert.deepEqual(await pageView(t), { kind: 'site', gateMs: 4_500, laterMs: 0, keys: [KEY_A], reads: 1, versionReads: 1 });
+});
+
+test('SC-1 ALLOW: a site last read through its www host is still waited for once, on whichever host the visitor used', async () => {
+  const t = timedHarness();
+  const www = `www.${HOST}`;
+  t.setFleet(async (_signal, host) => ({ status: 'found', data: siteAnswer(host === www ? { redirectTo: `https://${HOST}` } : {}) }));
+  await t.run(t.resolver.resolve(HOST));
+  assert.equal((await t.run(t.resolver.resolve(www))).value.kind, 'redirect');
+  t.jump(HOST_TTL_MS);
+  t.setFleet(hang);
+  const page = await pageView(t);
+  assert.deepEqual([page.gateMs, page.laterMs, page.reads], [3_000, 0, 1]);
+});
+
+test('SC-1 ALLOW: an answer that turns 60 s old inside a page is waited for once by the render', async () => {
+  const t = timedHarness();
+  await t.run(t.resolver.resolve(HOST));
+  t.jump(HOST_TTL_MS - 1);
+  assert.equal((await t.run(t.resolver.resolve(HOST))).ms, 0);
+  t.jump(1);
+  t.setFleet(hang);
+  const waits: number[] = [];
+  for (let i = 0; i < PAGE_CREDENTIAL_CALLS; i++) waits.push((await t.run(t.resolver.credentialsFor(SITE_A))).ms);
+  assert.deepEqual(waits, [3_000, 0, 0, 0, 0, 0, 0, 0]);
+});
+
+test('SC-1 REFUSE: a failure is never held against the next request: it reads again, and a recovered, moved or deleted host shows on it at once', async () => {
+  const recovered = await heldPastTtl();
+  recovered.setFleet(hang);
+  await recovered.run(recovered.resolver.resolve(HOST));
+  await recovered.run(recovered.resolver.credentialsFor(SITE_A));
+  recovered.setFleet(rekeyed);
+  const page = await pageView(recovered);
+  assert.deepEqual([page.kind, page.gateMs, page.laterMs, page.keys, page.reads], ['site', 0, 0, [KEY_A2], 1]);
+
+  const changes: [FleetRead, string][] = [
+    [{ status: 'unknown' }, 'unknown'],
+    [{ status: 'found', data: parkedAnswer({ canonicalHost: HOST }) }, 'parked'],
+    [{ status: 'found', data: siteAnswer({ redirectTo: 'https://moved.example.test' }) }, 'redirect'],
+  ];
+  for (const [answer, kind] of changes) {
+    const t = await heldPastTtl();
+    t.setFleet(hang);
+    await t.run(t.resolver.resolve(HOST));
+    await t.run(t.resolver.credentialsFor(SITE_A));
+    t.setFleet(async () => answer);
+    assert.equal((await t.run(t.resolver.resolve(HOST))).value.kind, kind);
+  }
+});
+
+test('SC-1 REFUSE: with nothing held, or only an unknown answer, every request still waits the full cold deadline and answers 503', async () => {
+  const t = timedHarness();
+  t.setFleet(hang);
+  for (const reads of [1, 2]) {
+    const cold = await t.run(t.resolver.resolve(HOST));
+    assert.deepEqual(cold, { value: { kind: 'unavailable', host: HOST, reason: 'resolver-unreadable' }, ms: 6_100 });
+    assert.equal(t.reads.length, reads, 'a new request tries again');
+  }
+  const unknown = timedHarness();
+  unknown.setFleet(async () => ({ status: 'unknown' }));
+  await unknown.run(unknown.resolver.resolve(HOST));
+  unknown.jump(HOST_TTL_MS);
+  unknown.setFleet(hang);
+  for (let i = 0; i < 2; i++) {
+    const cold = await unknown.run(unknown.resolver.resolve(HOST));
+    assert.deepEqual([cold.value.kind, cold.ms], ['unavailable', 6_100]);
+  }
+});
+
+test('SC-1 REFUSE: a remembered failure never lengthens the held answer: 15 minutes after its real read there are no keys, and 503', async () => {
+  const t = await heldPastTtl();
+  t.setFleet(hang);
+  t.jump(LAST_KNOWN_MS - HOST_TTL_MS - 10_000);
+  const last = await t.run(t.resolver.resolve(HOST)); // read again at 14 min 50 s, cut at 14 min 53 s
+  assert.deepEqual([last.value.kind, last.ms], ['site', 3_000]);
+  t.jump(7_000); // 15 min exactly, 7 s after that failure
+  assert.deepEqual(await t.run(t.resolver.credentialsFor(SITE_A)), { value: null, ms: 6_100 }, 'read again on the cold deadline, then none');
+  assert.equal((await t.run(t.resolver.resolve(HOST))).value.kind, 'unavailable');
+});
+
+test('SC-1 REFUSE: 30 s after a failed read a later caller reads again, and a recovered answer is used', async () => {
+  const t = await heldPastTtl();
+  t.setFleet(hang);
+  await t.run(t.resolver.credentialsFor(SITE_A));
+  t.setFleet(rekeyed);
+  const reads = t.reads.length;
+  t.jump(29_999);
+  assert.equal((await t.run(t.resolver.credentialsFor(SITE_A))).value?.apiKey, KEY_A);
+  assert.equal(t.reads.length, reads, 'inside the 30 s nothing reads');
+  t.jump(1);
+  assert.equal((await t.run(t.resolver.credentialsFor(SITE_A))).value?.apiKey, KEY_A2);
+  assert.equal(t.reads.length, reads + 1);
 });

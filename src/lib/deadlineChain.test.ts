@@ -12,7 +12,7 @@ import {
   type SiteVersionFence,
 } from './cacheInvalidation.ts';
 import { COLD_FETCH_DEADLINE_MS } from './edgeSiteMap.ts';
-import { FLEET_READ_COLD_MS, FLEET_READ_HELD_MS, SITE_VERSION_READ_MS } from './hosting/resolverCore.ts';
+import { FAILED_READ_MEMORY_MS, FLEET_READ_COLD_MS, FLEET_READ_HELD_MS, SITE_VERSION_READ_MS } from './hosting/resolverCore.ts';
 import { SERVER_INIT_BOUND_MS } from './serverTiming.ts';
 
 /**
@@ -88,6 +88,22 @@ test('S16 REFUSE: a fleet cold deadline of 13,000 breaks the chain, and so does 
   for (const key of ['init', 'map', 'fleetCold', 'probe', 'reads'] as const) {
     assert.ok(chainMs({ ...FROM_CODE, [key]: FROM_CODE[key] + 1 }) > ceilingMs(), key);
   }
+});
+
+/**
+ * Walk defect SC-1: the chain counts the resolver's term once, which is true only while a request never waits for a
+ * second host read. After a failed one the resolver answers a request's later callers from the held keys for
+ * `FAILED_READ_MEMORY_MS`, so that must last as long as a request can. The callers themselves are counted, through the
+ * real resolver, in `hosting/resolverCore.test.ts` (SC-1).
+ */
+const countsHeldReadOnce = (memoryMs: number) => memoryMs >= ceilingMs();
+
+test('S16 ALLOW (SC-1): a failed host read is remembered for as long as a request can run, so its wait is counted once', () => {
+  assert.ok(countsHeldReadOnce(FAILED_READ_MEMORY_MS));
+});
+
+test('S16 REFUSE (SC-1): a memory shorter than the request lets a second 3,000 ms wait into it', () => {
+  assert.equal(countsHeldReadOnce(ceilingMs() - 1), false);
 });
 
 /**

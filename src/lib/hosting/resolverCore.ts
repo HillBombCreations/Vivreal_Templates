@@ -24,6 +24,14 @@
  * (`../cacheInvalidation.ts`, `runProbe`): raced, not trusted to the abort alone. A cut read is a
  * failed read: the held answer, or the last good version, as before.
  *
+ * One wait per request (walk defect SC-1): a request resolves its host once, at the gate, then asks
+ * `credentialsFor` again and again, one caller after another. So a host read that fails while the
+ * site's keys are held is remembered on those keys for `FAILED_READ_MEMORY_MS`, and `credentialsFor`
+ * answers from them at once instead of waiting for the same read again. `resolve` never looks at that
+ * memory: the next request reads the host itself, so a recovered, moved, parked or deleted host shows
+ * as soon as it did before. The memory never touches the held answer's age, is ignored once that
+ * answer is 15 minutes old, and is never kept for a host with no answer to serve.
+ *
  * TPL-PEEK-PARKED (delta 5, review N1): `peekParked(host)` answers from the held entry WITHOUT
  * refreshing it when one is held, whatever its age, and reads once only when none is. The parked
  * page's render calls it right after the middleware resolved the same host on the same resolver
@@ -51,6 +59,13 @@ export const FLEET_READ_HELD_MS = 3_000;
  * version, which is always held while the host answer is usable (both seeded together, both 15 min).
  */
 export const SITE_VERSION_READ_MS = 1_500;
+
+/**
+ * How long `credentialsFor` answers from the held keys after a failed host read: the longest a request
+ * can run (the site server's Timeout, 30 s, pinned in `../deadlineChain.test.ts`), so two waits for a
+ * host read never fall in one request. A shorter one would let a long request wait twice.
+ */
+export const FAILED_READ_MEMORY_MS = 30_000;
 
 /** What one resolver read gave: the answer's `data`, or `unknown` for the API's 404. Anything else throws. */
 export type FleetRead = { status: 'found'; data: unknown } | { status: 'unknown' };
@@ -135,10 +150,17 @@ interface Timed<T> {
   at: number;
 }
 
+/** A site's keys and the host they were read through; a new read replaces the whole entry. */
+interface HeldCredentials extends Timed<SiteCredentials> {
+  host: string;
+  /** When a host read last failed while these keys were held (SC-1); absent since they were read. */
+  failedAt?: number;
+}
+
 export function createSiteResolver(deps: ResolverDeps, internals: ResolverInternals = {}): SiteResolver {
   const hosts = new Map<string, Held>();
   const hostsInFlight = new Map<string, Promise<Held | null>>();
-  const sites = new Map<string, Timed<SiteCredentials> & { host: string }>();
+  const sites = new Map<string, HeldCredentials>();
   const versions: Map<string, Timed<string>> = internals.versions ?? new Map();
   const startTimeout = deps.startTimeout ?? ((ms: number, onExpire: () => void) => startAwakeTimeout(ms, onExpire));
 
@@ -219,6 +241,12 @@ export function createSiteResolver(deps: ResolverDeps, internals: ResolverIntern
     return null;
   }
 
+  /** Remembers, on the site's held keys, that its host could not be read just now (SC-1). */
+  function noteFailedRead(siteId: string): void {
+    const held = sites.get(siteId);
+    if (held) held.failedAt = deps.now();
+  }
+
   async function siteVersion(siteId: string, credentials: SiteCredentials): Promise<string | null> {
     const held = versions.get(siteId);
     if (held && deps.now() - held.at < VERSION_TTL_MS) return held.value;
@@ -262,6 +290,8 @@ export function createSiteResolver(deps: ResolverDeps, internals: ResolverIntern
     if (!found) return { kind: 'unavailable', host, reason: 'resolver-unreadable' };
     const { answer } = found.held;
     if (!answer) return found.lastKnown ? { kind: 'unavailable', host, reason: 'resolver-unreadable' } : { kind: 'unknown', host };
+    // By site, not by host: its keys may have been read last through another of its hosts (a www alias).
+    if (found.lastKnown && answer.kind === 'site') noteFailedRead(answer.siteId);
     if (answer.redirectTo) return { kind: 'redirect', host, location: answer.redirectTo };
     if (answer.kind === 'parked') return parkedOf(host, answer);
     const version = await siteVersion(answer.siteId, { groupID: answer.groupID, apiKey: answer.apiKey, internalMeterKey: answer.internalMeterKey });
@@ -282,8 +312,12 @@ export function createSiteResolver(deps: ResolverDeps, internals: ResolverIntern
   async function credentialsFor(siteId: string): Promise<SiteCredentials | null> {
     const held = sites.get(siteId);
     if (!held) return null;
-    if (deps.now() - held.at >= HOST_TTL_MS) {
-      await lookup(held.host);
+    const age = deps.now() - held.at;
+    if (age >= HOST_TTL_MS) {
+      const failedLately = held.failedAt !== undefined && deps.now() - held.failedAt < FAILED_READ_MEMORY_MS;
+      if (failedLately && age < LAST_KNOWN_MS) return held.value;
+      const found = await lookup(held.host);
+      if (!found || found.lastKnown) noteFailedRead(siteId);
     }
     const current = sites.get(siteId);
     // The host may now serve another site (a rename); its last keys stay usable only inside the last-known window.
