@@ -16,8 +16,8 @@
  * WHERE THE TIMES COME FROM. A request's clock starts in the handler wrapper (`scripts/origin-serve.cjs`),
  * because Next's standalone server listens before it runs `register()` (`src/instrumentation.ts`), so the
  * first request can arrive before any app code: the wrapper stamps each of the first requests (arrival,
- * head written, closed) and hands the record to the sink this module installs, holding any record that
- * closes before the sink exists. `ageMs` is wall-clock age (`Date.now()` against the process's start),
+ * head written, `end()` called) and hands the record to the sink this module installs, holding any record that
+ * ends before the sink exists. `ageMs` is wall-clock age (`Date.now()` against the process's start),
  * which keeps counting through a Lambda freeze; `wallMs` is the monotonic time inside one request.
  *
  * Plain module, no import: `node --test` drives it.
@@ -52,10 +52,10 @@ export interface RequestRecord {
   readonly ordinal: number;
   /** `Date.now()` at arrival. */
   readonly arrivedWallMs: number;
-  /** `performance.now()` at arrival, head written (null when none was) and close. */
+  /** `performance.now()` at arrival, head written (null when none was) and the `end()` call (never `close`: see origin-serve.cjs). */
   readonly arrivedMs: number;
   readonly headMs: number | null;
-  readonly closedMs: number;
+  readonly endedMs: number;
 }
 
 export interface TimingSink {
@@ -89,12 +89,12 @@ export function requestLine(record: RequestRecord, processStartWallMs: number): 
   const ageMs = record.arrivedWallMs - processStartWallMs;
   if (!shouldLogRequest(record.ordinal, ageMs)) return null;
   const phases: Partial<Record<RequestPhase, number>> =
-    record.headMs === null ? {} : { headMs: record.headMs - record.arrivedMs, bodyMs: record.closedMs - record.headMs };
+    record.headMs === null ? {} : { headMs: record.headMs - record.arrivedMs, bodyMs: record.endedMs - record.headMs };
   return JSON.stringify({
     event: 'server.request',
     ordinal: record.ordinal,
     ageMs: ms(ageMs),
-    wallMs: ms(record.closedMs - record.arrivedMs),
+    wallMs: ms(record.endedMs - record.arrivedMs),
     phases: pickPhases(REQUEST_PHASES, phases),
   });
 }
@@ -135,7 +135,7 @@ export function timingLineProblems(line: string): string[] {
 }
 
 /**
- * Installs the sink the wrapper hands request records to, and logs any record that closed before it
+ * Installs the sink the wrapper hands request records to, and logs any record that ended before it
  * existed. Once per process; a second call keeps the first sink.
  */
 export function installRequestTiming(deps: {

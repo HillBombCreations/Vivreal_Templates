@@ -998,3 +998,35 @@ test('TPL-10 REFUSE: the same stale L still renders an existing page (200), mark
   assert.equal(isFloorValue(built), true);
   assert.equal(isDegradedSiteData(built), false, 'the floor mark is not the degraded mark (assertUpstreamHealthy stays quiet)');
 });
+
+/**
+ * Site-server capacity T7, review pass 1 B2: a render-term read takes the shell's per-read deadline by the
+ * shell's own warm rule (`readDeadlineMs`), so the two never disagree about whether this instance is warm.
+ */
+type DeadlineFence = Fence & { readDeadlineMs(): number };
+
+test('B2 ALLOW: an instance that served a live shell gives a render-term read the warm deadline (2,500 ms)', async () => {
+  const { a } = await servedOnce();
+  assert.equal((a.fence as DeadlineFence).readDeadlineMs(), invalidation.SHELL_READ_DEADLINE_MS);
+  assert.equal(invalidation.SHELL_READ_DEADLINE_MS, 2_500);
+});
+
+test('B2 REFUSE: a new instance, and one quiet past the spell, give the cold deadline (6,100 ms, S15)', async () => {
+  const clock = fakeClock();
+  const fresh = instance(fakeClient(clock), clock);
+  assert.equal((fresh.fence as DeadlineFence).readDeadlineMs(), invalidation.SHELL_READ_DEADLINE_COLD_MS);
+  assert.equal(invalidation.SHELL_READ_DEADLINE_COLD_MS, 6_100);
+  const served = await servedOnce();
+  served.clock.advance(invalidation.QUIET_SPELL_MS);
+  assert.equal((served.a.fence as DeadlineFence).readDeadlineMs(), invalidation.SHELL_READ_DEADLINE_COLD_MS);
+});
+
+test('B2: renderReadDeadlineMs reads the site\'s own fence from the process slot, and is cold with none held', async () => {
+  const { a } = await servedOnce();
+  const target = { [invalidation.SITE_VERSION_FENCES_SLOT]: new Map([[SITE, a.fence]]) };
+  assert.equal(invalidation.renderReadDeadlineMs(SITE, target), 2_500);
+  assert.equal(invalidation.renderReadDeadlineMs('b2'.repeat(12), target), 6_100, 'another site\'s warm fence is not this one\'s');
+  assert.equal(invalidation.renderReadDeadlineMs(SITE, {}), 6_100);
+  const glue = fs.readFileSync(new URL('./api/siteData/siteVersionFence.ts', import.meta.url), 'utf8');
+  assert.match(glue, /const FENCE_SLOT = SITE_VERSION_FENCES_SLOT;/, 'the glue fills the slot this reads');
+});

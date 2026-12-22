@@ -15,7 +15,7 @@ import {
 
 const START = startLine({ initMs: 1234.4, phases: { beforeRegisterMs: 900, secretsMs: 210, sentryMs: 120 } });
 const REQUEST = (ordinal, wallMs) =>
-  requestLine({ ordinal, arrivedWallMs: 1_000 + ordinal, arrivedMs: 10, headMs: 10 + wallMs / 2, closedMs: 10 + wallMs }, 1_000);
+  requestLine({ ordinal, arrivedWallMs: 1_000 + ordinal, arrivedMs: 10, headMs: 10 + wallMs / 2, endedMs: 10 + wallMs }, 1_000);
 const notS25 = (line) => timingVerdict(line).problems.some((p) => p.startsWith('a timing line is not S25'));
 
 test('parity: the proof holds serverTiming.ts bound, phases and line keys', () => {

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
@@ -35,7 +36,7 @@ const record = (ordinal: number, ageMs: number, over: Partial<RequestRecord> = {
   arrivedWallMs: START + ageMs,
   arrivedMs: 1_000,
   headMs: 1_400,
-  closedMs: 1_450,
+  endedMs: 1_450,
   ...over,
 });
 
@@ -157,4 +158,67 @@ test('T5: register() installs the sink before the secret reads and writes one st
   assert.equal((register.match(/timing\.startLine\(/g) ?? []).length, 1);
   const serveSource = readFileSync(path.join(ROOT, 'scripts', 'origin-serve.cjs'), 'utf8');
   assert.match(serveSource, /if \(require\.main === module\) \{\s*install\(\);\s*stampRequests\(\);/, 'the bundle\'s handler stamps before Next starts');
+});
+
+/** A response stand-in: counts the original `end()` calls and emits `finish` and `close` when the test says. */
+class FakeResponse extends EventEmitter {
+  ended = 0;
+  end(): this {
+    this.ended += 1;
+    return this;
+  }
+}
+
+/**
+ * Review pass 1 B1: under Lambda a response's `finish` and `close` can wait for the next wake of a frozen
+ * environment (M1b: about six minutes on 8 of 80 first requests). The line's time ends at the `end()` call.
+ */
+function frozenCloseRun(handler: (res: FakeResponse, clock: { at: number }) => void) {
+  class Stamped extends http.Server {}
+  const target: Record<symbol, unknown> = {};
+  const clock = { at: 1_000 };
+  serve.stampRequests(Stamped.prototype, { now: () => clock.at, wall: () => START + 200 }, target);
+  const lines: string[] = [];
+  installRequestTiming({ log: (l) => lines.push(l), processStartWallMs: START, target });
+  const server = new Stamped();
+  const res = new FakeResponse();
+  server.on('request', () => handler(res, clock));
+  server.emit('request', {}, res);
+  return { lines, res, clock };
+}
+
+test('B1 ALLOW: a response ended at 450 ms and closed 360,000 ms later logs wallMs 450, at the end() call', () => {
+  const { lines, res, clock } = frozenCloseRun((r, c) => {
+    c.at = 1_450;
+    r.end();
+  });
+  assert.equal(res.ended, 1, 'the original end() ran once');
+  assert.equal(lines.length, 1, 'the line is written at end(), before any close');
+  clock.at = 361_450;
+  res.emit('finish');
+  res.emit('close');
+  assert.equal(lines.length, 1, 'close adds no second line');
+  assert.deepEqual(JSON.parse(lines[0]), { event: 'server.request', ordinal: 1, ageMs: 200, wallMs: 450, phases: {} });
+});
+
+test('B1 REFUSE: the close-time value (360,450 ms) is never what the line carries, and a second end() adds nothing', () => {
+  const { lines, res } = frozenCloseRun((r, c) => {
+    c.at = 1_450;
+    r.end();
+    c.at = 361_450;
+    r.end();
+  });
+  res.emit('close');
+  assert.equal(res.ended, 2, 'every end() call still reaches the response');
+  assert.equal(lines.length, 1);
+  assert.notEqual(JSON.parse(lines[0]).wallMs, 360_450);
+  assert.equal(JSON.parse(lines[0]).wallMs, 450);
+});
+
+test('B1 REFUSE: a response that never ends (the client went away) gets no line, however late it closes', () => {
+  const { lines, res, clock } = frozenCloseRun(() => {});
+  clock.at = 361_450;
+  res.emit('finish');
+  res.emit('close');
+  assert.deepEqual(lines, []);
 });

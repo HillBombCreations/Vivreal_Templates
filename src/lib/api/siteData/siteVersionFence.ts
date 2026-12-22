@@ -6,6 +6,7 @@ import { startAwakeStopwatch, startAwakeTimeout } from '@/lib/awakeTimeout';
 import {
   createSiteVersionFence,
   readerClassFor,
+  SITE_VERSION_FENCES_SLOT,
   type ReaderClass,
   type ShellReads,
   type ShellResolution,
@@ -15,7 +16,7 @@ import { currentSiteId } from '@/lib/site/currentSite';
 
 
 /** The process-wide slot this instance's fence lives in. */
-const FENCE_SLOT = Symbol.for('vivreal.templates.siteVersionFences');
+const FENCE_SLOT = SITE_VERSION_FENCES_SLOT;
 
 /**
  * This instance's site version fence (F41, RW-4): ONE per server process, on

@@ -60,8 +60,11 @@ test('ALLOW: clientFetchCached mints inside its data-cache closure, once, with t
   assert.match(cached, /const meter = await currentMeterConfig\(\);/);
   assert.match(
     cached,
-    /const renderRead = async \(readPath: string\) =>\s*doClientFetch<T>\(api, readPath, null, init, await internalTokenFor\(meter\)\);/,
+    /const renderRead = async \(readPath: string\) =>\s*doClientFetch<T>\(api, readPath, null, readInit, await internalTokenFor\(meter\)\);/,
   );
+  // Site-server capacity T7 (review pass 1 B2): `readInit` is the caller's init, with the render-read deadline's
+  // signal only when the caller passed none (./readDeadline.ts); the token argument is unchanged.
+  assert.match(cached, /const readInit = cut \? \{ \.\.\.init, signal: cut\.signal \} : init;/);
   // Release E (A8): the closure keeps a successful read on the floor through `readAndKeep`, which
   // calls `renderRead` once.
   assert.match(cached, /const readAndKeep = async \(readPath: string\): Promise<T> => \{\s*const value = await renderRead\(readPath\);/);

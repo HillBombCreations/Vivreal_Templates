@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SHELL_READS_BUDGET_COLD_MS, SITE_VERSION_TIMEOUT_MS } from './cacheInvalidation.ts';
+import { SHELL_READ_DEADLINE_COLD_MS, SHELL_READ_DEADLINE_MS, SHELL_READS_BUDGET_COLD_MS, SITE_VERSION_TIMEOUT_MS } from './cacheInvalidation.ts';
 import { COLD_FETCH_DEADLINE_MS } from './edgeSiteMap.ts';
 import { FLEET_READ_COLD_MS, FLEET_READ_HELD_MS, SITE_VERSION_READ_MS } from './hosting/resolverCore.ts';
 import { SERVER_INIT_BOUND_MS } from './serverTiming.ts';
@@ -82,6 +82,37 @@ test('S16 REFUSE: a fleet cold deadline of 13,000 breaks the chain, and so does 
     assert.ok(chainMs({ ...FROM_CODE, [key]: FROM_CODE[key] + 1 }) > ceilingMs(), key);
   }
 });
+
+/**
+ * Review pass 1 B2: the render's own Client reads (a page's sections: collections, products, shows, team) run as
+ * one wave after the shell (M1b: two `siteDetails` in series, then five `collectionObjects` together;
+ * `spikes.md`, the first-request split) and now each carry the shell's per-read deadline by the fence's warm rule
+ * (`src/lib/api/readDeadline.ts`). That wave sits inside the render's 7,800 beside the server's own work, M1b's
+ * 3,218 ms p50 at 2,048 MB (`plan.md` T7, the render budget).
+ */
+const RENDER_WORK_MS = 3_218;
+const renderMs = (renderReadMs: number) => RENDER_WORK_MS + renderReadMs;
+
+test('S16 ALLOW (B2): after a live shell answer the render reads are warm (2,500), and the render fits its 7,800', () => {
+  assert.equal(SHELL_READ_DEADLINE_MS, 2_500);
+  assert.equal(renderMs(SHELL_READ_DEADLINE_MS), 5_718);
+  assert.ok(renderMs(SHELL_READ_DEADLINE_MS) <= RENDER_MS);
+  assert.equal(chainMs(FROM_CODE) - RENDER_MS + renderMs(SHELL_READ_DEADLINE_MS), 27_918);
+});
+
+test('S16 REFUSE (B2): a render-read deadline of 4,583 or more would not fit the render beside its work', () => {
+  assert.ok(renderMs(4_582) <= RENDER_MS);
+  assert.ok(renderMs(4_583) > RENDER_MS);
+});
+
+test(
+  'S16 (B2): with no live shell answer the render reads are cold (6,100) and the chain is 31,518, over 30,000 by 1,518',
+  { todo: 'S16 needs a reviewed plan delta or an owner-recorded exemption first (review pass 1 B2); a deadline is never cut below the cold Client worst case to make the figure true' },
+  () => {
+    assert.equal(SHELL_READ_DEADLINE_COLD_MS, 6_100);
+    assert.ok(chainMs(FROM_CODE) - RENDER_MS + renderMs(SHELL_READ_DEADLINE_COLD_MS) <= ceilingMs());
+  },
+);
 
 test('S16 REFUSE: a site server Timeout under 30 s shrinks the ceiling below the chain', () => {
   const template = readFileSync(path.join(ROOT, 'infra', 'vivreal-sites-origin.yaml'), 'utf8');

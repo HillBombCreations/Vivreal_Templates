@@ -15,9 +15,9 @@
  *
  * It also starts the clock on a process's first requests (site-server capacity T5, plan S25): Next's standalone server
  * listens before it runs `register()`, so the first request can arrive before any app code. Each of the first
- * STAMP_LIMIT requests is stamped here (arrival, head written, closed) and handed to the sink that
+ * STAMP_LIMIT requests is stamped here (arrival, head written, `end()` called) and handed to the sink that
  * `src/lib/serverTiming.ts` installs from `register()`, which decides which get a `server.request` line and writes it;
- * a record that closes before the sink exists is held for it. Numbers only: no request field is read or kept.
+ * a record that ends before the sink exists is held for it. Numbers only: no request field is read or kept.
  *
  * Plain CommonJS with no dependency: it is copied into the bundle beside `server.js` (scripts/pack-origin.sh).
  */
@@ -99,20 +99,32 @@ function stampRequests(proto = http.Server.prototype, clock = { now: () => perfo
   let ordinal = 0;
   const emit = proto.emit;
   proto.emit = function emitStamped(event, req, res) {
-    if (event === 'request' && ordinal < STAMP_LIMIT && res && typeof res.once === 'function') {
+    if (event === 'request' && ordinal < STAMP_LIMIT && res && typeof res.end === 'function') {
       ordinal += 1;
       const stamp = { ordinal, arrivedWallMs: clock.wall(), arrivedMs: clock.now(), headMs: null };
       res[STAMP] = stamp;
-      res.once('close', () => {
-        try {
-          const record = { ...stamp, closedMs: clock.now() };
-          const sink = target[TIMING_SINK] || (target[TIMING_SINK] = { pending: [], deliver: null });
-          if (sink.deliver) sink.deliver(record);
-          else if (sink.pending.length < STAMP_LIMIT) sink.pending.push(record);
-        } catch {
-          // A timing line is never worth a request: a failed hand-off costs the line only.
+      // The request's time ends at its `end()` call, never at `finish` or `close`: under Lambda those can wait for the
+      // next wake of a frozen environment (M1b measured about six minutes on 8 of 80 first requests), which would put
+      // the freeze into `wallMs` and page the first-request alarm on false data. The Web Adapter cannot finish the
+      // invocation before `end()` is called, so the time to it is time the visitor waited. The record is handed off at
+      // that moment; a response that never ends (the client went away) gets no line.
+      const end = res.end;
+      let ended = false;
+      res.end = function endStamped() {
+        const out = end.apply(this, arguments);
+        if (!ended) {
+          ended = true;
+          try {
+            const record = { ...stamp, endedMs: clock.now() };
+            const sink = target[TIMING_SINK] || (target[TIMING_SINK] = { pending: [], deliver: null });
+            if (sink.deliver) sink.deliver(record);
+            else if (sink.pending.length < STAMP_LIMIT) sink.pending.push(record);
+          } catch {
+            // A timing line is never worth a request: a failed hand-off costs the line only.
+          }
         }
-      });
+        return out;
+      };
     }
     return emit.apply(this, arguments);
   };
