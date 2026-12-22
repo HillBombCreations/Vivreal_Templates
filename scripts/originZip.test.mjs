@@ -89,7 +89,9 @@ test('TPL-ZIP-LINKS ALLOW: the zip stores the linked package as real files, and 
   }
 });
 
-test('T5 REFUSE (walk row B-1): a start over the init bound fails the start proof on the zip, naming the init', async () => {
+// Skipped off Linux: the fixture's directory link and file modes need it (the release runner is Linux arm64), and the
+// verdict's own ALLOW and REFUSE cases run everywhere (scripts/originStartProof.test.mjs).
+test('T5 REFUSE (walk row B-1): a start over the init bound fails the start proof on the zip, naming the init', { skip: process.platform !== 'linux' && 'Linux only: links and modes' }, async () => {
   const t = tmp();
   try {
     fixtureBundle(path.join(t, 'b'), { initMs: 5_001 });
