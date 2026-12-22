@@ -30,6 +30,7 @@ import { createFailureMemo } from './failureMemo';
 import { createCaptureThrottle } from './captureThrottle';
 import { readCachedWithFloor, watchDataCacheRefresh } from './floor/seam';
 import { createSiteFloor, createWrittenFloorKeys, type SiteFloor } from './floor/siteFloor';
+import { keepLater } from './floor/keepLater';
 import { getFloorStore } from '../hosting/floorStore';
 import { parseSiteCacheTtlSeconds } from '../siteCacheTtl';
 import { siteVersionPath, versionedPath } from '../cacheInvalidation';
@@ -360,9 +361,11 @@ export async function clientFetchCached<T>(
   // of the floor is neither kept nor floored.
   const floor = opts?.floor === false ? null : siteFloorFor(siteId, version);
   const floorPath = opts?.floorPath ?? path;
+  // Site-server capacity T4a: the value returns at once and the floor write runs behind it
+  // (./floor/keepLater.ts), so a cold first page never waits on a store write.
   const readAndKeep = async (readPath: string): Promise<T> => {
     const value = await renderRead(readPath);
-    await floor?.keep(floorPath, value);
+    keepLater(floor, floorPath, value);
     return value;
   };
   const cacheOptions = { revalidate: revalidateSeconds, ...(tags && tags.length ? { tags } : {}) };

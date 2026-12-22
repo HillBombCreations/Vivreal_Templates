@@ -29,8 +29,12 @@ test('REFUSE: a shorter, empty or non-string secret throws the named error, neve
 test('REFUSE: the server start stops on a refused credential, before any request (instrumentation loads it first)', () => {
   const source = readFileSync(path.join(HERE, '..', '..', 'instrumentation.ts'), 'utf8');
   const register = source.slice(source.indexOf('export async function register'));
-  const load = register.indexOf('await loadFleetCredential()');
+  // Site-server capacity T4b: the read runs through readStartSecrets beside the edge secret
+  // (./serverStart.ts, whose own test proves a refused credential exits); register awaits it.
+  const load = register.indexOf('await readStartSecrets({');
   assert.ok(load > 0, 'register loads the fleet credential');
-  assert.ok(register.indexOf('process.exit(1)', load) > load, 'a refused credential exits the start');
+  const call = register.slice(load, register.indexOf('});', load));
+  assert.match(call, /\n\s+loadFleetCredential,\n/, 'the fleet credential read is passed in');
+  assert.match(call, /exit: \(code\) => process\.exit\(code\),/, 'a refused credential exits the start');
   assert.ok(load < register.indexOf('Sentry.init'), 'before the server takes anything else on');
 });

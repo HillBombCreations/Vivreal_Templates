@@ -15,11 +15,20 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ZIP_BUNDLE = path.join(HERE, 'zip-bundle.py');
 const LINK = '.next/node_modules/rim-2ca7b9c2766f317e';
 
-/** The server the fixture runs: it loads the linked package at start, then answers as the gate does. */
-const FIXTURE_SERVER = `
+/**
+ * The server the fixture runs: it loads the linked package at start, then answers as the gate does, and writes the
+ * S25 timing lines the start proof reads (site-server capacity T5): a given `initMs` stands in for a slow start.
+ */
+const fixtureServer = (initMs) => `
 const rim = require('./${LINK}');
 const http = require('node:http');
+const initMs = ${initMs === undefined ? "Math.round(performance.now())" : Number(initMs)};
+console.log(JSON.stringify({ event: 'server.start', initMs, phases: {} }));
+let ordinal = 0;
 http.createServer((req, res) => {
+  const n = ++ordinal;
+  const arrived = performance.now();
+  res.once('close', () => console.log(JSON.stringify({ event: 'server.request', ordinal: n, ageMs: Math.round(arrived), wallMs: Math.round(performance.now() - arrived), phases: {} })));
   if (req.url.startsWith('/_next/static/') && req.headers['x-vivreal-edge'] === ${JSON.stringify(PROOF_EDGE_SECRET)}) {
     res.end(rim);
     return;
@@ -29,7 +38,7 @@ http.createServer((req, res) => {
 }).listen(Number(process.env.PORT), '127.0.0.1');
 `;
 
-function fixtureBundle(root) {
+function fixtureBundle(root, { initMs } = {}) {
   const w = (rel, body, mode) => {
     fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
     fs.writeFileSync(path.join(root, rel), body);
@@ -40,7 +49,7 @@ function fixtureBundle(root) {
   w('node_modules/rim/index.js', 'module.exports = "rim:" + require("dep");\n');
   w('node_modules/rim/package.json', '{"name":"rim","main":"index.js"}\n');
   w('.next/static/chunks/main.js', '/* build file */\n');
-  w('server.js', FIXTURE_SERVER);
+  w('server.js', fixtureServer(initMs));
   w('run.sh', '#!/bin/sh\nexec node server.js\n', 0o755);
   fs.mkdirSync(path.join(root, '.next/node_modules'), { recursive: true });
   fs.symlinkSync('../../node_modules/rim', path.join(root, LINK));
@@ -74,6 +83,22 @@ test('TPL-ZIP-LINKS ALLOW: the zip stores the linked package as real files, and 
     assert.equal(fs.statSync(path.join(t, 'u', 'run.sh')).mode & 0o777, 0o755);
     const proof = await proveStarts(path.join(t, 'u'), { timeoutMs: 20_000 });
     assert.ok(proof.pass, proof.lines.join(' | '));
+    assert.ok(proof.lines.some((l) => /^server\.start initMs \d+ \(bound 5000\); first request wallMs \d+$/.test(l)), proof.lines.join(' | '));
+  } finally {
+    fs.rmSync(t, { recursive: true, force: true });
+  }
+});
+
+test('T5 REFUSE (walk row B-1): a start over the init bound fails the start proof on the zip, naming the init', async () => {
+  const t = tmp();
+  try {
+    fixtureBundle(path.join(t, 'b'), { initMs: 5_001 });
+    const zipped = spawnSync('python3', [ZIP_BUNDLE, path.join(t, 'b'), path.join(t, 'b.zip')], { encoding: 'utf8' });
+    assert.equal(zipped.status, 0, zipped.stdout);
+    unzip(path.join(t, 'b.zip'), path.join(t, 'u'));
+    const proof = await proveStarts(path.join(t, 'u'), { timeoutMs: 20_000 });
+    assert.equal(proof.pass, false);
+    assert.ok(proof.lines.includes('STOP: timing: init 5001 ms is over the 5000 ms bound'), proof.lines.join(' | '));
   } finally {
     fs.rmSync(t, { recursive: true, force: true });
   }

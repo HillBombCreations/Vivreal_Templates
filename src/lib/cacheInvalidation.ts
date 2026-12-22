@@ -86,8 +86,13 @@ export const SITE_VERSION_TIMEOUT_MS = 1_500;
 /** The reads budget after the probe step, awake time, while this instance has served a shell (`L`). */
 export const SHELL_READS_BUDGET_MS = 3_000;
 
-/** The reads budget before any shell was served: one cold Client (Init max 4.13 s plus 0.88 s, 5.01 s) and 0.5 s over it. */
-export const SHELL_READS_BUDGET_COLD_MS = 5_500;
+/**
+ * The reads budget before any shell was served: one cold Client (Init max 4.13 s plus 0.88 s, 5.01 s)
+ * and 0.5 s over it was 5,500; site-server capacity T7 (S15 cold) moves it to 6,100, the cold
+ * Client API figure the resolver's cold host read shares, inside the S16 chain
+ * (`deadlineChain.test.ts`).
+ */
+export const SHELL_READS_BUDGET_COLD_MS = 6_100;
 
 /**
  * One read's deadline while `L` exists. SW-C28 (release C, decisions.md:1163;
@@ -101,10 +106,11 @@ export const SHELL_READ_DEADLINE_MS = 2_500;
 
 /**
  * One read's deadline before any shell was served: a cold Client still answers.
- * 0.5 s over its measured 5.01 s worst case; a deadline is never cut below the
- * callee's worst case to make a budget figure true (design step 3, review pass 7 B1).
+ * It was 0.5 s over its measured 5.01 s worst case (5,500); site-server capacity T7 (S15 cold)
+ * moves it to 6,100 with the budget above. A deadline is never cut below the callee's worst case
+ * to make a budget figure true (design step 3, review pass 7 B1).
  */
-export const SHELL_READ_DEADLINE_COLD_MS = 5_500;
+export const SHELL_READ_DEADLINE_COLD_MS = 6_100;
 
 /**
  * T-268 (F268): after this much WALL-CLOCK time with no live shell answer,

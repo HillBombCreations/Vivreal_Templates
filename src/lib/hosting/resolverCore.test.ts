@@ -3,7 +3,17 @@
 // known, a never-seen host 503).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSiteResolver, HOST_TTL_MS, LAST_KNOWN_MS, VERSION_TTL_MS, type FleetRead } from './resolverCore.ts';
+import { readFileSync } from 'node:fs';
+import {
+  createSiteResolver,
+  FLEET_READ_COLD_MS,
+  FLEET_READ_HELD_MS,
+  HOST_TTL_MS,
+  LAST_KNOWN_MS,
+  SITE_VERSION_READ_MS,
+  VERSION_TTL_MS,
+  type FleetRead,
+} from './resolverCore.ts';
 
 const SITE_A = 'a01'.padStart(24, '0');
 const SITE_B = 'b01'.padStart(24, '0');
@@ -206,4 +216,158 @@ test('TPL-PEEK-PARKED REFUSE: with nothing held it reads once; a promotion at th
   assert.equal(await h.resolver.peekParked('bakery-a.example.test'), null);
   const aliased = harness({ 'www.parked-b.example.test': { status: 'found', data: parkedAnswer({ redirectTo: 'https://parked-b.example.test' }) } });
   assert.equal(await aliased.resolver.peekParked('www.parked-b.example.test'), null);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Site-server capacity T7 (plan 4.4 Step 3; S15, S16): the host read's two deadlines and the
+// version read's deadline, on an injected clock. Every timer, and every slow answer, runs on one
+// virtual queue, so "at 6.0 s" means 6,000 ms of that clock and nothing waits in real time.
+// ---------------------------------------------------------------------------------------------
+
+const HOST = 'bakery-a.example.test';
+
+function timedHarness() {
+  let now = Date.parse('2026-12-21T12:00:00.000Z');
+  const start = now;
+  const queue: { at: number; fn: () => void; live: boolean }[] = [];
+  const schedule = (ms: number, fn: () => void) => {
+    const entry = { at: now + ms, fn, live: true };
+    queue.push(entry);
+    return {
+      cancel() {
+        entry.live = false;
+      },
+    };
+  };
+  const flush = () => new Promise((r) => setImmediate(r));
+  let fleet: (signal?: AbortSignal) => Promise<FleetRead> = async () => ({ status: 'found', data: siteAnswer() });
+  let version: (signal?: AbortSignal) => Promise<string | null> = async () => V1;
+  const reads: number[] = [];
+  const versionReads: { at: number; signal?: AbortSignal }[] = [];
+  const versions = new Map<string, { value: string; at: number }>();
+  const resolver = createSiteResolver(
+    {
+      readFleetSite: (_host, signal) => {
+        reads.push(now - start);
+        return fleet(signal);
+      },
+      readSiteVersion: (_siteId, _credentials, signal) => {
+        versionReads.push({ at: now - start, signal });
+        return version(signal);
+      },
+      now: () => now,
+      log: () => {},
+      startTimeout: schedule,
+    },
+    { versions },
+  );
+  /** A read that answers `value` after `ms` of the virtual clock (or never, for `Infinity`). */
+  const after = <T,>(ms: number, value: T) => () =>
+    new Promise<T>((resolve) => {
+      if (Number.isFinite(ms)) schedule(ms, () => resolve(value));
+    });
+  return {
+    resolver,
+    reads,
+    versionReads,
+    versions,
+    after,
+    setFleet: (f: typeof fleet) => {
+      fleet = f;
+    },
+    setVersion: (f: typeof version) => {
+      version = f;
+    },
+    jump: (ms: number) => {
+      now += ms;
+    },
+    /** Runs `work`, advancing the virtual clock through every due timer, and answers with the elapsed ms. */
+    async run<T>(work: Promise<T>): Promise<{ value: T; ms: number }> {
+      const t0 = now;
+      let settled: { value: T } | null = null;
+      void work.then((value) => {
+        settled = { value };
+      });
+      await flush();
+      while (!settled) {
+        const next = queue.filter((e) => e.live).sort((a, b) => a.at - b.at)[0];
+        if (!next) throw new Error('nothing left to run and the work has not settled');
+        next.live = false;
+        now = Math.max(now, next.at);
+        next.fn();
+        await flush();
+        await flush();
+      }
+      return { value: (settled as { value: T }).value, ms: now - t0 };
+    },
+  };
+}
+
+test('T7 ALLOW: a fleet answer at 6.0 s on a new instance serves the page (cold deadline 6,100)', async () => {
+  assert.equal(FLEET_READ_COLD_MS, 6_100);
+  const h = timedHarness();
+  h.setFleet(h.after(6_000, { status: 'found', data: siteAnswer() } as FleetRead));
+  const { value, ms } = await h.run(h.resolver.resolve(HOST));
+  assert.equal(value.kind, 'site');
+  assert.equal(ms, 6_000);
+});
+
+test('T7 REFUSE: the same 6.0 s answer on an instance holding the host falls back to it at 3,000 ms; at 6.2 s with nothing held, 503', async () => {
+  assert.equal(FLEET_READ_HELD_MS, 3_000);
+  const h = timedHarness();
+  await h.run(h.resolver.resolve(HOST));
+  h.jump(HOST_TTL_MS);
+  let aborted = false;
+  h.setFleet((signal) => {
+    signal?.addEventListener('abort', () => {
+      aborted = true;
+    });
+    return h.after(6_000, { status: 'found', data: siteAnswer({ version: V2 }) } as FleetRead)();
+  });
+  const held = await h.run(h.resolver.resolve(HOST));
+  assert.equal(held.ms, 3_000, 'cut at the held deadline');
+  assert.equal(held.value.kind, 'site', 'the held answer serves');
+  assert.equal(aborted, true, 'the cut read was aborted');
+
+  const fresh = timedHarness();
+  fresh.setFleet(fresh.after(6_200, { status: 'found', data: siteAnswer() } as FleetRead));
+  const cold = await fresh.run(fresh.resolver.resolve(HOST));
+  assert.equal(cold.ms, 6_100);
+  assert.deepEqual(cold.value, { kind: 'unavailable', host: HOST, reason: 'resolver-unreadable' });
+});
+
+test('T7 version read ALLOW: a version answer at 1.4 s on a held host is used', async () => {
+  assert.equal(SITE_VERSION_READ_MS, 1_500);
+  const h = timedHarness();
+  await h.run(h.resolver.resolve(HOST));
+  assert.equal(h.versionReads.length, 0, 'REFUSE: a fresh fleet read makes no version read (the answer seeds it)');
+  h.jump(VERSION_TTL_MS);
+  h.setVersion(h.after(1_400, V2));
+  const { value, ms } = await h.run(h.resolver.resolve(HOST));
+  assert.equal(ms, 1_400);
+  assert.ok(value.kind === 'site');
+  assert.equal(value.version, String(Date.parse(V2)));
+});
+
+test('T7 version read REFUSE: a hang returns the last good version at 1,500 ms with its signal aborted; with no entry, version-unreadable at 1,500, never 30 s', async () => {
+  const h = timedHarness();
+  await h.run(h.resolver.resolve(HOST));
+  h.jump(VERSION_TTL_MS);
+  h.setVersion(h.after(Number.POSITIVE_INFINITY, V2));
+  const last = await h.run(h.resolver.resolve(HOST));
+  assert.equal(last.ms, 1_500);
+  assert.ok(last.value.kind === 'site');
+  assert.equal(last.value.version, String(Date.parse(V1)), 'the last good version');
+  assert.equal(h.versionReads.at(-1)?.signal?.aborted, true, 'the hung read was aborted');
+
+  h.versions.clear();
+  const none = await h.run(h.resolver.resolve(HOST));
+  assert.equal(none.ms, 1_500);
+  assert.deepEqual(none.value, { kind: 'unavailable', host: HOST, reason: 'version-unreadable' });
+});
+
+test('T7: the default deadline timer is the awake-time one (a frozen instance never times out on thaw)', () => {
+  const source = readFileSync(new URL('./resolverCore.ts', import.meta.url), 'utf8');
+  assert.match(source, /deps\.startTimeout \?\? \(\(ms: number, onExpire: \(\) => void\) => startAwakeTimeout\(ms, onExpire\)\)/);
+  assert.match(source, /return await Promise\.race\(\[read\(controller\.signal\), cut\]\);/, 'raced, not trusted to the abort alone');
 });

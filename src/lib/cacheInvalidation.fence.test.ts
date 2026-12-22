@@ -564,7 +564,7 @@ test('ALLOW (T17, T17\', I2, G5): a site webhook marks the probe due, never wait
   await drive(clock, pending);
 });
 
-test('REFUSE (I3): every read hangs: the answer comes within 4.7 s with L and within 7.2 s without', async () => {
+test('REFUSE (I3): every read hangs: the answer comes within 4.7 s with L and within 7.8 s without (site-server capacity T7: 7.2 before the cold 6.1 s)', async () => {
   // With L, and K above L so F runs too: probe 1.5 s, then V, F and a plain miss share 3.0 s.
   const { clock, client, a } = await servedOnce({ floor: true });
   clock.advance(1_000);
@@ -584,14 +584,14 @@ test('REFUSE (I3): every read hangs: the answer comes within 4.7 s with L and wi
   const withL = await a.shell();
   assert.ok(withL.ms <= 4_700, `with L: ${withL.ms} ms`);
   assert.ok(!isFloorValue(withL.value), 'L answers');
-  // S0: probe 1.5 s, then F 5.5 s, then the plain read is cache-only.
+  // S0: probe 1.5 s, then F 6.1 s (T7), then the plain read is cache-only.
   const clock2 = fakeClock();
   const client2 = fakeClient(clock2);
   client2.mode.probe = 'slow';
   client2.mode.F = 'hang';
   client2.mode.Pl = 'hang';
   const cold = await instance(client2, clock2, { floor: true }).shell();
-  assert.ok(cold.ms <= 7_200, `without L: ${cold.ms} ms`);
+  assert.ok(cold.ms <= 7_800, `without L: ${cold.ms} ms`);
 });
 
 test('REFUSE (I3, review pass 7 B1): on the real awake timer, every read hanging answers no sooner than its budget and no later than its ceiling', async () => {
@@ -599,15 +599,15 @@ test('REFUSE (I3, review pass 7 B1): on the real awake timer, every read hanging
     assert.ok(ms >= figure && ms <= ceiling, `${what}: ${ms} ms, outside ${figure} to ${ceiling} ms`);
   for (const lateMs of [0, 3]) {
     const ticks = `ticks ${lateMs} ms late`;
-    // S0, FULL: the probe waits 1.5 s, the fresh read 5.5 s, then the plain read is cache-only.
+    // S0, FULL: the probe waits 1.5 s, the fresh read 6.1 s (T7), then the plain read is cache-only.
     const clock = awakeClock(lateMs);
     const cold = fakeClient(clock);
     cold.mode.probe = 'slow';
     cold.mode.F = 'hang';
     cold.mode.Pl = 'hang';
-    within((await instance(cold, clock, { floor: true }).shell()).ms, 7_000, 7_200, `FULL without L, ${ticks}`);
-    // S0, KNOWN: one plain read, 5.5 s.
-    within((await instance(cold, clock, { floor: true }).shell('known')).ms, 5_500, 5_600, `KNOWN without L, ${ticks}`);
+    within((await instance(cold, clock, { floor: true }).shell()).ms, 7_600, 7_800, `FULL without L, ${ticks}`);
+    // S0, KNOWN: one plain read, 6.1 s (T7).
+    within((await instance(cold, clock, { floor: true }).shell('known')).ms, 6_100, 6_200, `KNOWN without L, ${ticks}`);
     // L, and K above L so F runs: probe 1.5 s, then V, F and the plain read share 3.0 s.
     const warm = fakeClient(clock);
     const a = instance(warm, clock, { floor: true });
@@ -788,10 +788,10 @@ test('the probe wait, the budgets and the deadlines are the design\'s (I3)', () 
   const n = invalidation as unknown as Record<string, number>; // numeric constants, each compared below
   assert.equal(n.SITE_VERSION_TIMEOUT_MS, 1_500);
   assert.equal(n.SHELL_READS_BUDGET_MS, 3_000);
-  assert.equal(n.SHELL_READS_BUDGET_COLD_MS, 5_500);
+  assert.equal(n.SHELL_READS_BUDGET_COLD_MS, 6_100); // site-server capacity T7 (S15 cold): was 5,500
   assert.equal(n.SHELL_READ_DEADLINE_MS, 2_500); // SW-C28 (release C): was 1,500
-  assert.equal(n.SHELL_READ_DEADLINE_COLD_MS, 5_500);
-  assert.ok(n.SITE_VERSION_TIMEOUT_MS + n.SHELL_READS_BUDGET_COLD_MS <= 7_000, 'FULL at S0 at most 7.0 s');
+  assert.equal(n.SHELL_READ_DEADLINE_COLD_MS, 6_100); // site-server capacity T7: was 5,500
+  assert.ok(n.SITE_VERSION_TIMEOUT_MS + n.SHELL_READS_BUDGET_COLD_MS <= 7_600, 'FULL at S0 at most 7.6 s (T7; the whole chain is deadlineChain.test.ts)');
   assert.ok(n.SITE_VERSION_TIMEOUT_MS + n.SHELL_READS_BUDGET_MS <= 4_500, 'FULL with L at most 4.5 s');
 });
 

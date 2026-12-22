@@ -1,0 +1,92 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { SHELL_READS_BUDGET_COLD_MS, SITE_VERSION_TIMEOUT_MS } from './cacheInvalidation.ts';
+import { COLD_FETCH_DEADLINE_MS } from './edgeSiteMap.ts';
+import { FLEET_READ_COLD_MS, FLEET_READ_HELD_MS, SITE_VERSION_READ_MS } from './hosting/resolverCore.ts';
+import { SERVER_INIT_BOUND_MS } from './serverTiming.ts';
+
+/**
+ * Site-server capacity S16 (plan 4.4 T7, Step 3): every serial wait in a cold first page's path,
+ * read from the code that waits, fits inside the 30 s the request has, with 7,800 ms left for the
+ * render and 2,000 ms of margin.
+ *
+ * The path, in order: the instance's start (init), the middleware's edge site map (cold deadline;
+ * the map fails open, so it is a wait, not a callee's worst case), the resolver (a cold host read,
+ * or a held host read then its version read, whichever is longer), the fence's version probe (in
+ * series before the reads on a full reader), the shell reads' cold budget, then the render.
+ */
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+/** S16's ceiling: the site server's Timeout and CloudFront's origin response timeout (unset, so 30 s; the edge template is EventHandler's, pinned there). */
+const EDGE_ORIGIN_RESPONSE_TIMEOUT_S = 30;
+const RENDER_MS = 7_800;
+const MARGIN_MS = 2_000;
+
+interface Chain {
+  init: number;
+  map: number;
+  fleetCold: number;
+  fleetHeld: number;
+  versionRead: number;
+  probe: number;
+  reads: number;
+}
+
+const resolverTerm = (c: Chain) => Math.max(c.fleetCold, c.fleetHeld + c.versionRead);
+const chainMs = (c: Chain) => c.init + c.map + resolverTerm(c) + c.probe + c.reads + RENDER_MS + MARGIN_MS;
+
+const FROM_CODE: Chain = {
+  init: SERVER_INIT_BOUND_MS,
+  map: COLD_FETCH_DEADLINE_MS,
+  fleetCold: FLEET_READ_COLD_MS,
+  fleetHeld: FLEET_READ_HELD_MS,
+  versionRead: SITE_VERSION_READ_MS,
+  probe: SITE_VERSION_TIMEOUT_MS,
+  reads: SHELL_READS_BUDGET_COLD_MS,
+};
+
+function ceilingMs(): number {
+  const template = readFileSync(path.join(ROOT, 'infra', 'vivreal-sites-origin.yaml'), 'utf8');
+  const server = /\n  ServerFunction:\n[\s\S]*?\n {6}Timeout: (\d+)\n/.exec(template);
+  assert.ok(server, 'the site server function carries a Timeout');
+  return Math.min(Number(server[1]), EDGE_ORIGIN_RESPONSE_TIMEOUT_S) * 1_000;
+}
+
+test('S16 ALLOW: the chain read from the code fits the 30 s ceiling with 7,800 ms for the render', () => {
+  assert.deepEqual(FROM_CODE, {
+    init: 5_000,
+    map: 1_500,
+    fleetCold: 6_100,
+    fleetHeld: 3_000,
+    versionRead: 1_500,
+    probe: 1_500,
+    reads: 6_100,
+  });
+  assert.equal(ceilingMs(), 30_000);
+  assert.equal(resolverTerm(FROM_CODE), 6_100, 'the cold host read is the longer branch (held 3,000 + version 1,500 = 4,500)');
+  assert.equal(chainMs(FROM_CODE), 30_000);
+  assert.ok(chainMs(FROM_CODE) <= ceilingMs());
+});
+
+test('S16 REFUSE: a fleet cold deadline of 13,000 breaks the chain, and so does a version read of 5,000 (through the held branch)', () => {
+  assert.ok(chainMs({ ...FROM_CODE, fleetCold: 13_000 }) > ceilingMs());
+  const slowVersion = { ...FROM_CODE, versionRead: 5_000 };
+  assert.equal(resolverTerm(slowVersion), 8_000, 'held 3,000 + version 5,000 passes the cold 6,100');
+  assert.ok(chainMs(slowVersion) > ceilingMs());
+  // Any single term a millisecond longer breaks it: the chain has no slack beyond the margin.
+  for (const key of ['init', 'map', 'fleetCold', 'probe', 'reads'] as const) {
+    assert.ok(chainMs({ ...FROM_CODE, [key]: FROM_CODE[key] + 1 }) > ceilingMs(), key);
+  }
+});
+
+test('S16 REFUSE: a site server Timeout under 30 s shrinks the ceiling below the chain', () => {
+  const template = readFileSync(path.join(ROOT, 'infra', 'vivreal-sites-origin.yaml'), 'utf8');
+  const server = /\n  ServerFunction:\n[\s\S]*?\n {6}Timeout: (\d+)\n/.exec(template);
+  assert.ok(server);
+  assert.equal(server[1], '30');
+  assert.ok(chainMs(FROM_CODE) > Math.min(29, EDGE_ORIGIN_RESPONSE_TIMEOUT_S) * 1_000);
+});

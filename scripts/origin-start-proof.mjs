@@ -7,9 +7,11 @@
  * It unzips the package (modes kept), makes the tree read-only (Lambda's /var/task is), and starts it with its own
  * handler (`./run.sh`) in the shared mode, with a local stand-in for Secrets Manager (the AWS SDK's
  * AWS_ENDPOINT_URL_SECRETS_MANAGER) holding two made-up values, so no AWS account is read and no credential exists.
- * PASS needs all three: a build file under `/_next/static` answers 200 with the made-up edge secret (the gate ran and
- * the server served); `/` without the secret answers 403 `no-store` (the gate refuses); and no line says the server
- * failed to prepare, could not find a module or refused its start.
+ * PASS needs all four: a build file under `/_next/static` answers 200 with the made-up edge secret (the gate ran and
+ * the server served); `/` without the secret answers 403 `no-store` (the gate refuses); no line says the server
+ * failed to prepare, could not find a module or refused its start; and the timing lines meet S25 with the start
+ * inside INIT_BOUND_MS (site-server capacity T5, below). It prints the start's `initMs` and the first request's
+ * `wallMs`, the numbers walk row B-1 records before and after.
  *
  * Usage: node scripts/origin-start-proof.mjs <zip>   (Linux; needs python3 to unzip). Exit 0 PASS, 1 STOP, 2 refused.
  */
@@ -24,6 +26,82 @@ import { pathToFileURL } from 'node:url';
 export const PROOF_EDGE_SECRET = 'start-proof-edge-value-made-up';
 const PROOF_FLEET_KEY = 'start-proof-fleet-key-made-up';
 const FAILURE_LINE = /Failed to prepare server|Cannot find module|start refused/;
+
+/**
+ * The timing lines (site-server capacity T5, plan S25; walk row B-1). The server writes one `server.start` line and a
+ * `server.request` line for each of its first requests (src/lib/serverTiming.ts). The proof needs exactly one start
+ * line, at least one request line, every line holding S25's fields and no other, and the start's `initMs` within
+ * INIT_BOUND_MS, so a package whose start grew past the bound stops here rather than on a customer's first request.
+ * Plain JavaScript on purpose (this runs as `node` on the release runner, with no TypeScript step); the field lists
+ * and the bound are SERVER_INIT_BOUND_MS, START_PHASES and REQUEST_PHASES there, and the parity is tested
+ * (scripts/originStartProof.test.mjs).
+ */
+export const INIT_BOUND_MS = 5_000;
+export const TIMING_FIELDS = {
+  'server.start': { keys: ['event', 'initMs', 'phases'], phases: ['beforeRegisterMs', 'secretsMs', 'sentryMs'] },
+  'server.request': { keys: ['event', 'ordinal', 'ageMs', 'wallMs', 'phases'], phases: ['headMs', 'bodyMs'] },
+};
+/** How long the proof waits, after its last request, for the timing lines to be written. */
+const TIMING_WAIT_MS = 3_000;
+
+const isTimingText = (line) => /"event"\s*:\s*"server\.(start|request)"/.test(line);
+
+/** What is wrong with one timing line against S25; empty when it is right. */
+function timingLineFaults(line) {
+  let obj;
+  try {
+    obj = JSON.parse(line);
+  } catch {
+    return ['not one JSON line'];
+  }
+  if (typeof obj !== 'object' || obj === null || Array.isArray(obj)) return ['not an object'];
+  const shape = TIMING_FIELDS[obj.event];
+  if (!shape) return [`unknown event ${String(obj.event)}`];
+  const faults = [];
+  for (const key of Object.keys(obj)) if (!shape.keys.includes(key)) faults.push(`field ${key} is not in S25`);
+  for (const key of shape.keys) {
+    if (!(key in obj)) faults.push(`field ${key} is missing`);
+    else if (key !== 'event' && key !== 'phases' && (typeof obj[key] !== 'number' || !Number.isFinite(obj[key]))) faults.push(`field ${key} is not a number`);
+  }
+  const phases = obj.phases;
+  if (typeof phases !== 'object' || phases === null || Array.isArray(phases)) faults.push('phases is not an object');
+  else {
+    for (const [name, value] of Object.entries(phases)) {
+      if (!shape.phases.includes(name)) faults.push(`phase ${name} is not in S25`);
+      if (typeof value !== 'number' || !Number.isFinite(value)) faults.push(`phase ${name} is not a number`);
+    }
+  }
+  return faults;
+}
+
+/**
+ * The verdict on a server's output: `problems` is empty when the timing lines meet S25 and the bound. `initMs` and
+ * `firstRequestWallMs` are what the walker records before and after (B-1, T4), null when the line is absent.
+ */
+export function timingVerdict(log, { initBoundMs = INIT_BOUND_MS } = {}) {
+  const lines = String(log)
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(isTimingText);
+  const problems = [];
+  const starts = [];
+  const requests = [];
+  for (const line of lines) {
+    const faults = timingLineFaults(line);
+    if (faults.length) {
+      problems.push(`a timing line is not S25: ${faults.join(', ')}`);
+      continue;
+    }
+    const obj = JSON.parse(line);
+    (obj.event === 'server.start' ? starts : requests).push(obj);
+  }
+  if (starts.length !== 1) problems.push(`${starts.length} server.start lines, not 1`);
+  if (requests.length === 0) problems.push('no server.request line');
+  const initMs = starts.length ? starts[0].initMs : null;
+  if (initMs !== null && initMs > initBoundMs) problems.push(`init ${initMs} ms is over the ${initBoundMs} ms bound`);
+  const first = requests.find((r) => r.ordinal === 1);
+  return { problems, initMs, firstRequestWallMs: first ? first.wallMs : null };
+}
 
 /** A local Secrets Manager answering GetSecretValue for the proof's two names. */
 function secretsStandIn() {
@@ -92,7 +170,7 @@ async function freePort() {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Runs the proof on an unzipped tree; returns { pass, lines }. */
-export async function proveStarts(dir, { timeoutMs = 90_000 } = {}) {
+export async function proveStarts(dir, { timeoutMs = 90_000, initBoundMs = INIT_BOUND_MS } = {}) {
   const lines = [];
   const staticPath = firstStaticFile(dir);
   if (!staticPath) return { pass: false, lines: ['STOP: the package holds no file under .next/static'] };
@@ -134,11 +212,21 @@ export async function proveStarts(dir, { timeoutMs = 90_000 } = {}) {
       await sleep(1000);
     }
     const refused = served ? await get('/') : null;
+    // A request's line is written when its response closes, which can follow the answer by a moment.
+    let timing = timingVerdict(log, { initBoundMs });
+    const timingDeadline = Date.now() + TIMING_WAIT_MS;
+    while (served && timing.problems.length && Date.now() < timingDeadline && child.exitCode === null) {
+      await sleep(100);
+      timing = timingVerdict(log, { initBoundMs });
+    }
     const failed = log.split('\n').find((l) => FAILURE_LINE.test(l));
     lines.push(`static ${staticPath}: ${served ? served.status : 'no answer'}`);
     lines.push(`/ without the edge secret: ${refused ? `${refused.status} ${refused.cacheControl}` : 'no answer'}`);
+    lines.push(`server.start initMs ${timing.initMs ?? 'none'} (bound ${initBoundMs}); first request wallMs ${timing.firstRequestWallMs ?? 'none'}`);
     if (failed) lines.push(`STOP: ${failed.slice(0, 200)}`);
-    const pass = !failed && served?.status === 200 && refused?.status === 403 && refused?.cacheControl === 'no-store';
+    for (const problem of timing.problems) lines.push(`STOP: timing: ${problem}`);
+    const pass =
+      !failed && !timing.problems.length && served?.status === 200 && refused?.status === 403 && refused?.cacheControl === 'no-store';
     return { pass, lines };
   } finally {
     try {

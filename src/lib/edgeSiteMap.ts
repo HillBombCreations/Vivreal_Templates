@@ -15,7 +15,8 @@
  * next/dist/server/web/sandbox/context.js wires `setTimeout`/`clearTimeout` to
  * its TimeoutsManager). Plus the pure `@/lib/redirects` helper and the pure
  * `./pages/builtInPages.ts` slug list, and the pure origin resolver
- * (`./og/siteOrigin.ts` through `./api/siteData/originSource.ts`).
+ * (`./og/siteOrigin.ts` through `./api/siteData/originSource.ts`), and the pure read-path
+ * builders the render uses (`./api/readPaths.ts`, `./api/siteCacheKey.ts`; site-server capacity T8).
  * No `server-only`,
  * no `next/headers`, no `next/cache`, no `@/lib/api/client` — those either
  * don't exist at the edge or assume a per-request scope this module's
@@ -26,6 +27,8 @@ import type { SiteRedirect } from '@/lib/redirects';
 import type { SiteData } from '@/types/SiteData';
 import { fetchWithReconnect } from './api/fetchWithReconnect.ts';
 import { INTERNAL_METER_HEADER, serverCallToken, type InternalMeterConfig } from './api/internalTokenCore.ts';
+import { siteDetailsPath } from './api/readPaths.ts';
+import { contentReadPath } from './api/siteCacheKey.ts';
 import { toOriginSource } from './api/siteData/originSource.ts';
 import { startAwakeTimeout } from './awakeTimeout.ts';
 import { resolveSiteOrigin } from './og/siteOrigin.ts';
@@ -202,6 +205,12 @@ export interface EdgeSite {
   apiKey: string;
   /** The site's internal-meter config (its own derived key); absent or null, the read is metered as direct. */
   meter?: InternalMeterConfig | null;
+  /**
+   * The site's version, the `[v]` token (epoch milliseconds) the resolver answered (site-server
+   * capacity T8). The map reads the same versioned path the render reads, so an uncached page makes
+   * one site-document read at the Client API's edge, not two. Absent, `0` or unreadable: the bare path.
+   */
+  version?: string | null;
 }
 
 /**
@@ -398,19 +407,21 @@ export function isSelfRedirectLoop(fromPath: string, target: string): boolean {
  * runs on every document request of every site, so it is guarded at its own
  * level too.
  */
-async function recordFrozenVerdictFromError(state: SiteMapState, res: Response): Promise<void> {
+async function recordFrozenVerdictFromError(state: SiteMapState, res: Response): Promise<boolean> {
   // Only a 400 can be a freeze. Checking first avoids reading a body on every
   // unrelated 500 or 401.
-  if (res.status !== 400) return;
+  if (res.status !== 400) return false;
   try {
     const body = (await res.json()) as { code?: unknown } | null;
     if (body?.code === FROZEN_CODE) {
       state.frozenState = { frozen: true, observedAt: Date.now() };
+      return true;
     }
   } catch {
     // Unreadable or non-JSON body. Cannot confirm a freeze, so do not claim
     // one.
   }
+  return false;
 }
 
 /**
@@ -458,7 +469,7 @@ export function isSiteFrozen(site?: EdgeSite | null): boolean {
 async function fetchSiteMap(state: SiteMapState, controller: AbortController): Promise<EdgeSiteMap | null> {
   // Read call-time, not hoisted to a module-scope const -- see the comment
   // above CLIENT_API_URL.
-  const { apiKey, siteId } = state.site;
+  const { apiKey, siteId, version } = state.site;
 
   // Guard the env before fetching (review pass 1 hardening note): a
   // misconfigured Amplify env would otherwise pay a permanent per-request
@@ -522,7 +533,12 @@ async function fetchSiteMap(state: SiteMapState, controller: AbortController): P
     // fleet cache probe's two runs an hour were metered as each owner's billable
     // API calls. No key on the app, or a mint that fails: no header, metered as
     // before; the read itself is never held back for it.
-    const path = `/tenant/siteDetails?siteId=${encodeURIComponent(siteId)}`;
+    // Site-server capacity T8: the render's own read path (`siteDetailsPath` plus the site version as
+    // `v`, `contentReadPath`), with the same Authorization and no Origin, so the render's read of this
+    // version is answered by the Client API's edge copy of this one (its key: Authorization, Origin and
+    // the whole query string). Version 0 or none: the bare path, as before.
+    const barePath = siteDetailsPath(siteId);
+    const path = contentReadPath(barePath, version ?? '');
     let internal: string | null = null;
     try {
       // Release E: the site's own derived key (EdgeSite.meter), never a process value; TPL-F416-4's server token.
@@ -530,15 +546,28 @@ async function fetchSiteMap(state: SiteMapState, controller: AbortController): P
     } catch {
       internal = null;
     }
-    const res = await fetchWithReconnect(
-      `${CLIENT_API_URL}${path}`,
-      {
-        headers: { Authorization: apiKey, ...(internal ? { [INTERNAL_METER_HEADER]: internal } : {}) },
-        signal: controller.signal,
-        cache: 'no-store',
-      },
-      { label: 'edgeSiteMap', backoffMs: EDGE_BACKOFF_MS },
-    );
+    const read = (readPath: string) =>
+      fetchWithReconnect(
+        `${CLIENT_API_URL}${readPath}`,
+        {
+          headers: { Authorization: apiKey, ...(internal ? { [INTERNAL_METER_HEADER]: internal } : {}) },
+          signal: controller.signal,
+          cache: 'no-store',
+        },
+        { label: 'edgeSiteMap', backoffMs: EDGE_BACKOFF_MS },
+      );
+    let res = await read(path);
+    if (res.status === 400 && path !== barePath) {
+      // A 400 to the versioned read: the frozen verdict first, as for any 400. Frozen, no second read
+      // (the verdict is the answer); otherwise the Client refused `v` itself, so one bare read, the
+      // shell's D-77 shape (`./cacheInvalidation.ts`).
+      if (await recordFrozenVerdictFromError(state, res)) {
+        console.error('[edgeSiteMap] 400 (GroupFrozen) fetching siteDetails');
+        return null;
+      }
+      console.error('[edgeSiteMap] versioned siteDetails refused (400), reading the bare path');
+      res = await read(barePath);
+    }
     if (!res.ok) {
       // Deliberate fail-open (matches clientFetchSafe's posture,
       // src/lib/api/client.ts:170-176): an upstream error here must never

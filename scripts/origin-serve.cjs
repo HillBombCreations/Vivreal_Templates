@@ -13,6 +13,12 @@
  *    per-request answer (force-dynamic, the `~q` twin, `/book`, a degraded render), which Next already sends
  *    `private, no-store`.
  *
+ * It also starts the clock on a process's first requests (site-server capacity T5, plan S25): Next's standalone server
+ * listens before it runs `register()`, so the first request can arrive before any app code. Each of the first
+ * STAMP_LIMIT requests is stamped here (arrival, head written, closed) and handed to the sink that
+ * `src/lib/serverTiming.ts` installs from `register()`, which decides which get a `server.request` line and writes it;
+ * a record that closes before the sink exists is held for it. Numbers only: no request field is read or kept.
+ *
  * Plain CommonJS with no dependency: it is copied into the bundle beside `server.js` (scripts/pack-origin.sh).
  */
 // CommonJS on purpose: it runs as `node serve.cjs` beside Next's CommonJS `server.js`, with no build step.
@@ -22,6 +28,13 @@ const http = require('node:http');
 const STALE_IF_ERROR = 'stale-if-error=86400';
 const NO_STORE = 'no-store';
 const WRAPPED = Symbol.for('vivreal.origin.cacheRules');
+const STAMPED = Symbol.for('vivreal.origin.requestStamps');
+const STAMP = Symbol.for('vivreal.origin.requestStamp');
+/** The sink `src/lib/serverTiming.ts` installs (TIMING_SINK there; the parity is tested). */
+const TIMING_SINK = Symbol.for('vivreal.origin.requestTiming');
+/** How many requests are stamped: TIMING_ORDINAL_MAX in `src/lib/serverTiming.ts` (the parity is tested). */
+const STAMP_LIMIT = 10;
+let clockNow = () => performance.now();
 
 const text = (value) => (Array.isArray(value) ? value.join(', ') : value === undefined || value === null ? '' : String(value));
 
@@ -69,15 +82,48 @@ function install(proto = http.ServerResponse.prototype) {
       robots: this.getHeader('x-robots-tag'),
     });
     if (next !== undefined) this.setHeader('cache-control', next);
+    const stamp = this[STAMP];
+    if (stamp && stamp.headMs === null) stamp.headMs = clockNow();
     return message === undefined ? original.call(this, statusCode) : original.call(this, statusCode, message);
   };
   proto[WRAPPED] = true;
 }
 
-module.exports = { cacheControlFor, install, STALE_IF_ERROR };
+/**
+ * Stamp a process's first STAMP_LIMIT requests on a Server prototype, once. `clock` and `target` are for tests: the
+ * monotonic and wall clocks, and the object the sink lives on (the process global in the bundle).
+ */
+function stampRequests(proto = http.Server.prototype, clock = { now: () => performance.now(), wall: () => Date.now() }, target = globalThis) {
+  if (proto[STAMPED]) return;
+  clockNow = clock.now;
+  let ordinal = 0;
+  const emit = proto.emit;
+  proto.emit = function emitStamped(event, req, res) {
+    if (event === 'request' && ordinal < STAMP_LIMIT && res && typeof res.once === 'function') {
+      ordinal += 1;
+      const stamp = { ordinal, arrivedWallMs: clock.wall(), arrivedMs: clock.now(), headMs: null };
+      res[STAMP] = stamp;
+      res.once('close', () => {
+        try {
+          const record = { ...stamp, closedMs: clock.now() };
+          const sink = target[TIMING_SINK] || (target[TIMING_SINK] = { pending: [], deliver: null });
+          if (sink.deliver) sink.deliver(record);
+          else if (sink.pending.length < STAMP_LIMIT) sink.pending.push(record);
+        } catch {
+          // A timing line is never worth a request: a failed hand-off costs the line only.
+        }
+      });
+    }
+    return emit.apply(this, arguments);
+  };
+  proto[STAMPED] = true;
+}
+
+module.exports = { cacheControlFor, install, stampRequests, STALE_IF_ERROR, STAMP_LIMIT, TIMING_SINK };
 
 if (require.main === module) {
   install();
+  stampRequests();
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- Next's standalone server, started after the patch
   require('./server.js');
 }

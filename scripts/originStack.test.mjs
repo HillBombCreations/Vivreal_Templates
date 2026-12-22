@@ -89,9 +89,12 @@ test('TPL-ORIGIN-AUTH REFUSE: no origin access control, no AWS_IAM URL, no Cloud
   }
 });
 
-test('TPL-SIZING ALLOW: the server reserves 100, and alarm 12 (A4) watches at 80% of it', () => {
+// Site-server-capacity T1, T2 (S1, S12): the reservation moved from 100 to 400 (plan N1 pin move; build-idle applies it
+// only once the account limit reads 2,000 or more, D-4), and alarm 12 follows it to 320.
+test('TPL-SIZING ALLOW: the server reserves 400, and alarm 12 (A4) watches at 80% of it, 320', () => {
   const reserved = assertSized(template);
-  assert.equal(reserved, 100);
+  assert.equal(reserved, 400);
+  assert.equal(Number(field(resources.get('ServerConcurrencyAlarm'), 'Threshold')), 320);
   const alarm = resources.get('ServerConcurrencyAlarm');
   assert.equal(field(alarm, 'MetricName'), 'ConcurrentExecutions');
   assert.equal(field(alarm, 'Statistic'), 'Maximum');
@@ -100,7 +103,7 @@ test('TPL-SIZING ALLOW: the server reserves 100, and alarm 12 (A4) watches at 80
 
 test('TPL-SIZING REFUSE: a reserved concurrency of 10 or less fails the pin (S4: 10 throttled one browser)', () => {
   for (const low of [10, 5, 1]) {
-    const mutated = template.replace('ReservedConcurrentExecutions: 100', `ReservedConcurrentExecutions: ${low}`);
+    const mutated = template.replace('ReservedConcurrentExecutions: 400', `ReservedConcurrentExecutions: ${low}`);
     assert.throws(() => assertSized(mutated), /TPL-SIZING: reserved concurrency \d+ is 10 or less/);
   }
 });
@@ -257,4 +260,73 @@ test('alarm row 12 (A4): actions on, missing data notBreaching, so it cannot pag
   assert.equal(field(alarm, 'ActionsEnabled'), 'true');
   assert.equal(field(alarm, 'TreatMissingData'), 'notBreaching');
   assert.equal(field(alarm, 'AlarmActions'), '[!Ref AlarmTopicArn]');
+});
+
+// Site-server-capacity T1, T2 and S24 (plan S1, S12, S24): the reservation, the two concurrency alarms and the
+// first-request metric, checked together on any template text so each REFUSE below is the same check on a copy.
+/** Throws with the row's name unless the template carries the plan's values. */
+function assertCapacity(text) {
+  const res = entries(section(text, 'Resources'));
+  const need = (name) => {
+    const body = res.get(name);
+    if (!body) throw new Error(`${name} is missing`);
+    return body;
+  };
+  const expect = (row, body, key, value) => {
+    // A key may sit behind a list dash (`- MetricNamespace:`, `- Name:`), which `field` does not read.
+    const got = new RegExp(`^\\s+(?:- )?${key}: (.+)$`, 'm').exec(body)?.[1].trim() ?? null;
+    if (got !== value) throw new Error(`${row}: ${key} reads ${got}, not ${value}`);
+  };
+  if (reservedConcurrency(text) !== 400) throw new Error('T1: reserved concurrency is not 400');
+  expect('T2 concurrency-high', need('ServerConcurrencyAlarm'), 'Threshold', '320');
+  const throttles = need('ServerThrottlesAlarm');
+  for (const [k, v] of [['Condition', 'ServerOn'], ['AlarmName', 'vivreal-sites-server-throttles'], ['Namespace', 'AWS/Lambda'],
+    ['MetricName', 'Throttles'], ['Value', '!Ref ServerFunction'], ['Statistic', 'Sum'], ['Period', '60'], ['EvaluationPeriods', '1'],
+    ['DatapointsToAlarm', '1'], ['Threshold', '1'], ['ComparisonOperator', 'GreaterThanOrEqualToThreshold'],
+    ['TreatMissingData', 'notBreaching'], ['ActionsEnabled', 'true'], ['AlarmActions', '[!Ref AlarmTopicArn]']]) {
+    expect('T2 throttles', throttles, k, v);
+  }
+  const filter = need('FirstRequestMetricFilter');
+  for (const [k, v] of [['LogGroupName', '!Ref ServerLogGroup'], ['FilterPattern', `'{ $.event = "server.request" && $.ordinal = 1 }'`],
+    ['MetricNamespace', 'Vivreal/Sites'], ['MetricName', 'FirstRequestMs'], ['MetricValue', '$.wallMs']]) {
+    expect('S24 filter', filter, k, v);
+  }
+  const slow = need('FirstRequestSlowAlarm');
+  for (const [k, v] of [['AlarmName', 'vivreal-sites-first-request-slow'], ['Namespace', 'Vivreal/Sites'], ['MetricName', 'FirstRequestMs'],
+    ['Statistic', 'Average'], ['Period', '3600'], ['EvaluationPeriods', '3'], ['DatapointsToAlarm', '3'], ['Threshold', '6000'],
+    ['ComparisonOperator', 'GreaterThanThreshold'], ['TreatMissingData', 'notBreaching'], ['ActionsEnabled', 'true'],
+    ['AlarmActions', '[!Ref AlarmTopicArn]']]) {
+    expect('S24 alarm', slow, k, v);
+  }
+}
+
+test('T1, T2, S24 ALLOW: reserved 400, concurrency-high 320, the throttles and first-request alarms notBreaching, the filter as S24', () => {
+  assert.doesNotThrow(() => assertCapacity(template));
+});
+
+test('T1, T2, S24 REFUSE: each changed value, a breaching alarm or a missing resource fails the same check', () => {
+  const cases = [
+    ['ReservedConcurrentExecutions: 400', 'ReservedConcurrentExecutions: 100', /T1: reserved concurrency is not 400/],
+    ['      Threshold: 320\n', '      Threshold: 80\n', /T2 concurrency-high: Threshold reads 80/],
+    ['AlarmName: vivreal-sites-server-throttles\n', 'AlarmName: vivreal-sites-server-throttled\n', /T2 throttles: AlarmName/],
+    ['      MetricName: Throttles\n', '      MetricName: Errors\n', /T2 throttles: MetricName/],
+    ['$.ordinal = 1 }', '$.ordinal = 2 }', /S24 filter: FilterPattern/],
+    ['MetricValue: $.wallMs', 'MetricValue: $.ageMs', /S24 filter: MetricValue/],
+    ['      Threshold: 6000\n', '      Threshold: 60000\n', /S24 alarm: Threshold/],
+    ['      Period: 3600\n', '      Period: 300\n', /S24 alarm: Period/],
+    ['  FirstRequestMetricFilter:\n', '  FirstRequestFilterGone:\n', /FirstRequestMetricFilter is missing/],
+  ];
+  for (const [from, to, words] of cases) {
+    const mutated = template.replace(from, to);
+    assert.notEqual(mutated, template, `control: ${from.trim()} is in the template`);
+    assert.throws(() => assertCapacity(mutated), words, from.trim());
+  }
+  // Missing data must never page: either new alarm switched to breaching fails.
+  for (const name of ['ServerThrottlesAlarm', 'FirstRequestSlowAlarm']) {
+    const at = template.indexOf(`  ${name}:\n`);
+    assert.ok(at >= 0, name);
+    const end = template.indexOf('TreatMissingData: notBreaching', at);
+    const mutated = `${template.slice(0, end)}TreatMissingData: breaching${template.slice(end + 'TreatMissingData: notBreaching'.length)}`;
+    assert.throws(() => assertCapacity(mutated), /TreatMissingData reads breaching/, name);
+  }
 });

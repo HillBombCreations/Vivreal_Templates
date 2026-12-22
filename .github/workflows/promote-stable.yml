@@ -102,6 +102,21 @@ jobs:
           echo "live slot: $LIVE, idle slot: $IDLE, first release: $FIRST"
 
       # ---------------------------------------------------------------- build-idle
+      # Site-server-capacity T3 (S3, L-E-56): the server's memory is the repository variable, passed explicitly by
+      # the publish below. An unset or out-of-range value stops the build before anything is built; there is no
+      # fallback, because a default would keep the old size silently.
+      - name: Refuse unless the server memory variable is set
+        if: inputs.action == 'build-idle'
+        env:
+          SITES_SERVER_MEMORY_MB: ${{ vars.SITES_SERVER_MEMORY_MB }}
+        run: |
+          set -euo pipefail
+          MB="${SITES_SERVER_MEMORY_MB-}"
+          if ! [[ "$MB" =~ ^[1-9][0-9]{3}$ ]] || [ "$MB" -lt 1769 ] || [ "$MB" -gt 3008 ]; then
+            echo "::error::SITES_SERVER_MEMORY_MB must be set (1769 to 3008)"; exit 1
+          fi
+          echo "server memory: $MB MB"
+
       # PROMOTE-STABLE-CHECKOUT-TOKEN: the checkout keeps no token. A kept GITHUB_TOKEN is sent as an extra header on
       # every later git call, ahead of the App token in the push URL, and that read-only token refused the push to
       # stable (403). This repository is public, so the fetch needs no token.
@@ -156,6 +171,7 @@ jobs:
           PARKED_QUEUE_NAME: ${{ vars.SITES_PARKED_QUEUE_NAME }}
           LIMITER_TABLE_NAME: ${{ vars.SITES_LIMITER_TABLE_NAME }}
           ALARM_TOPIC_PARAMETER: ${{ vars.SITES_ALARM_TOPIC_PARAMETER }}
+          SITES_SERVER_MEMORY_MB: ${{ vars.SITES_SERVER_MEMORY_MB }}
         run: |
           set -euo pipefail
           KEY="artifact/$GITHUB_SHA.zip"
@@ -169,7 +185,8 @@ jobs:
           TOPIC=$(aws ssm get-parameter --name "$ALARM_TOPIC_PARAMETER" --query Parameter.Value --output text)
           [[ "$TOPIC" =~ ^arn:aws:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]+$ ]] || { echo "::error::the alarm topic parameter does not hold an SNS ARN"; exit 1; }
           NAMES=(EdgeSecretId="$EDGE_SECRET_ID" FleetCredentialSecretId="$FLEET_CREDENTIAL_SECRET_ID"
-                 ParkedQueueName="$PARKED_QUEUE_NAME" LimiterTableName="$LIMITER_TABLE_NAME" AlarmTopicArn="$TOPIC")
+                 ParkedQueueName="$PARKED_QUEUE_NAME" LimiterTableName="$LIMITER_TABLE_NAME" AlarmTopicArn="$TOPIC"
+                 ServerMemorySize="$SITES_SERVER_MEMORY_MB")
           if [ "$LIVE" = none ]; then
             aws cloudformation deploy --stack-name "$STACK" --template-file infra/vivreal-sites-origin.yaml \
               --capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset \

@@ -262,7 +262,8 @@ async function serveSite(request: NextRequest, site: ServedSite, viewerPath: str
   const viewer = new URL(`${viewerPath}${request.nextUrl.search}`, redirectOrigin)
   const credentials = await siteCredentials(site.siteId)
   // The edge map's own read carries this site's server token (its derived key), never a process value.
-  const edgeSite: EdgeSite | null = credentials ? { siteId: site.siteId, apiKey: credentials.apiKey, meter: credentials.meter } : null
+  // Site-server capacity T8: with the site's version, so the map reads the render's versioned path.
+  const edgeSite: EdgeSite | null = credentials ? { siteId: site.siteId, apiKey: credentials.apiKey, meter: credentials.meter, version: site.version } : null
   const requestHeaders = forwardedHeaders(request, { siteId: site.siteId, version: site.version, host: site.host })
   const rewritePath = siteRewritePath(site, viewerPath, isPublicFile, request.nextUrl.search)
   // TPL-HELP-404: under a base path (the help centre's `/help`) Next's router matches a rewrite's

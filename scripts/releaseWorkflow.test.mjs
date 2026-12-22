@@ -599,3 +599,78 @@ test('N5 REFUSE: a flip with the live slot\'s code, another build\'s, none, or a
     assert.deepEqual(r.writes, [], 'no update-stack');
   }
 });
+
+// Site-server-capacity T3 (S3, L-E-56): the server's memory is the repository variable SITES_SERVER_MEMORY_MB,
+// refused before the build when unset or outside 1,769 to 3,008, and passed to every build-idle deploy explicitly.
+// No fallback value anywhere: a default would keep the old 1,024 MB silently.
+const MEMORY_GATE = 'Refuse unless the server memory variable is set';
+const MEMORY_ENV = /\n {10}SITES_SERVER_MEMORY_MB: \$\{\{ vars\.SITES_SERVER_MEMORY_MB \}\}\n/;
+
+/** Throws unless the workflow text gates build-idle on the memory variable and passes it with no fallback. */
+function assertMemoryGate(text) {
+  const s = steps(text);
+  const names = [...s.keys()];
+  const gate = s.get(MEMORY_GATE);
+  if (!gate) throw new Error('T3: build-idle has no memory refusal step');
+  if (!/\n {8}if: inputs\.action == 'build-idle'\n/.test(gate)) throw new Error('T3: the refusal does not run on build-idle');
+  if (!gate.includes('echo "::error::SITES_SERVER_MEMORY_MB must be set (1769 to 3008)"; exit 1')) throw new Error('T3: the refusal does not stop');
+  if (!MEMORY_ENV.test(gate)) throw new Error('T3: the refusal does not read the repository variable');
+  const build = names.indexOf('Build the shared server at the commit');
+  if (build < 0 || names.indexOf(MEMORY_GATE) > build) throw new Error('T3: the refusal comes after the build');
+  const publish = s.get('Publish the package into the idle slot');
+  if (!publish || !MEMORY_ENV.test(publish)) throw new Error('T3: the publish does not read the repository variable');
+  if (!/\n {17}ServerMemorySize="\$SITES_SERVER_MEMORY_MB"\)\n/.test(publish)) throw new Error('T3: the publish does not pass ServerMemorySize');
+  if (/\$\{SITES_SERVER_MEMORY_MB:?[-=+][^}]/.test(text)) throw new Error('T3: a fallback value for SITES_SERVER_MEMORY_MB');
+  if (/ServerMemorySize=(?!"\$SITES_SERVER_MEMORY_MB")/.test(text)) throw new Error('T3: ServerMemorySize set from anything else');
+}
+
+test('T3 ALLOW: build-idle refuses before the build on the variable, and passes ServerMemorySize from it explicitly', () => {
+  assert.doesNotThrow(() => assertMemoryGate(WORKFLOW));
+  // Every build-idle deploy carries it: the first create and the slot publish alike.
+  for (const fakes of [
+    { FAKE_NO_STACK: '1', FAKE_LiveSlot: 'blue', FAKE_ArtifactBucket: 'invented-bucket' },
+    { FAKE_LiveSlot: 'blue', FAKE_BlueCodeSha256: H('a'), FAKE_GreenCodeSha256: H('b'), FAKE_ArtifactBucket: 'invented-bucket' },
+  ]) {
+    const r = release({ action: 'build-idle', code: H('c'), fakes });
+    assert.equal(r.status, 0, r.out);
+    assert.ok(r.writes.length >= 1);
+    for (const w of r.writes) assert.ok(w.includes(' ServerMemorySize=invented-sites_server_memory_mb'), w);
+  }
+});
+
+test('T3 REFUSE: a copy with no refusal step, one that refuses after the build, or one with a fallback value fails', () => {
+  const noGate = WORKFLOW.replace(/\n {6}- name: Refuse unless the server memory variable is set\n[\s\S]*?\n(?= {6}# PROMOTE-STABLE-CHECKOUT-TOKEN)/, '\n');
+  assert.notEqual(noGate, WORKFLOW, 'control: the step was removed');
+  assert.throws(() => assertMemoryGate(noGate), /no memory refusal step/);
+  const gateBlock = WORKFLOW.slice(WORKFLOW.indexOf(`      - name: ${MEMORY_GATE}`), WORKFLOW.indexOf('      # PROMOTE-STABLE-CHECKOUT-TOKEN'));
+  const late = noGate.replace('      - name: Pack and prove the package', `${gateBlock}      - name: Pack and prove the package`);
+  assert.ok(late.includes(MEMORY_GATE) && late.indexOf(MEMORY_GATE) > late.indexOf('Build the shared server at the commit'), 'control: moved after the build');
+  assert.throws(() => assertMemoryGate(late), /comes after the build/);
+  const fallback = WORKFLOW.replace('ServerMemorySize="$SITES_SERVER_MEMORY_MB"', 'ServerMemorySize="${SITES_SERVER_MEMORY_MB:-1024}"');
+  assert.notEqual(fallback, WORKFLOW);
+  assert.throws(() => assertMemoryGate(fallback), /T3: /);
+  const fallbackGate = WORKFLOW.replace('MB="${SITES_SERVER_MEMORY_MB-}"', 'MB="${SITES_SERVER_MEMORY_MB:-1024}"');
+  assert.notEqual(fallbackGate, WORKFLOW);
+  assert.throws(() => assertMemoryGate(fallbackGate), /a fallback value/);
+  const notPassed = WORKFLOW.replace('\n                 ServerMemorySize="$SITES_SERVER_MEMORY_MB")', ')');
+  assert.notEqual(notPassed, WORKFLOW);
+  assert.throws(() => assertMemoryGate(notPassed), /does not pass ServerMemorySize/);
+});
+
+test('T3 run: the refusal step passes 1769, 2048 and 3008, and stops on unset, empty, out of range or not a whole number', () => {
+  const temp = mkdtempSync(path.join(tmpdir(), 'memory-gate-'));
+  try {
+    for (const mb of ['1769', '2048', '3008']) {
+      const r = runStep(MEMORY_GATE, temp, { SITES_SERVER_MEMORY_MB: mb });
+      assert.equal(r.status, 0, r.out);
+      assert.match(r.out, new RegExp(`server memory: ${mb} MB`));
+    }
+    for (const mb of [undefined, '', '1024', '1768', '3009', '10240', '02048', '2048MB', 'abc', ' 2048', '2048.0']) {
+      const r = runStep(MEMORY_GATE, temp, mb === undefined ? {} : { SITES_SERVER_MEMORY_MB: mb });
+      assert.notEqual(r.status, 0, `${JSON.stringify(mb)}: ${r.out}`);
+      assert.match(r.out, /::error::SITES_SERVER_MEMORY_MB must be set \(1769 to 3008\)/, JSON.stringify(mb));
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});

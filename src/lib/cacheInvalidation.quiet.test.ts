@@ -6,13 +6,14 @@
  * home, hours after its last request, read `siteDetails`; the read was cut at
  * its 1,515 ms limit while VR_Client_API answered it in 386 ms, so the time
  * went before the Lambda. Here the read answers at 3,000 ms of awake time,
- * which the warm 2,500 ms deadline cuts and the cold 5,500 ms one does not.
+ * which the warm 2,500 ms deadline cuts and the cold 6,100 ms one does not (site-server
+ * capacity T7; it was 5,500).
  * (SW-C28, release C: the warm deadline moved from 1,500 to 2,500, so the
  * slow read moved from 2,000 to 3,000 to stay between the two.)
  *
  * The ALLOW pair: a busy instance (last live answer 10 s ago) keeps the warm
  * limits, so a slow read there is still cut at 2,500 ms and answered from
- * `L`, as before. Without it, "every read gets 5.5 s" would pass the REFUSE.
+ * `L`, as before. Without it, "every read gets 6.1 s" would pass the REFUSE.
  *
  * Time: `now` is wall clock (it jumps across a quiet spell, as a frozen
  * Amplify instance's does); timers fire only when the test advances awake
@@ -143,7 +144,7 @@ test('[T-268 ALLOW] the quiet spell is five minutes, the shell data-cache window
   const ns = invalidation as unknown as Record<string, unknown>; // named exports, checked here
   assert.equal(ns.QUIET_SPELL_MS, 300_000);
   assert.equal(ns.SHELL_READ_DEADLINE_MS, 2_500); // SW-C28 (release C): was 1,500
-  assert.equal(ns.SHELL_READ_DEADLINE_COLD_MS, 5_500);
+  assert.equal(ns.SHELL_READ_DEADLINE_COLD_MS, 6_100); // site-server capacity T7: was 5,500
 });
 
 // SW-C28 (release C, decisions.md:1163; research-overnight-2026-11-21.md 2):

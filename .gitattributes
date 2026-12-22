@@ -23,3 +23,8 @@ test/fixtures/size-name-cases.json -text
 # Vivreal_Portal_Mobile's copy, pinned by sha256 in src/lib/consentRecord.test.ts and read raw by the
 # portal's parity test. -text so no checkout rewrites its bytes.
 tests/fixtures/consent-record-cases.json -text
+
+# Site-server capacity S6: the edge probe paths, byte equal to Vivreal_EventHandler's
+# test/fixtures/edge-probe-paths.json and pinned by sha256 in src/lib/neverAPagePath.test.ts.
+# -text so no checkout rewrites its bytes.
+src/lib/edge-probe-paths.json -text
