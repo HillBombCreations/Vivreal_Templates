@@ -56,7 +56,7 @@ async function answer(route: Route, site: Site): Promise<Response> {
   return currentSite.run(site, route.GET as () => Promise<Response>); // asserted a function above
 }
 
-const EDGE = 'public, max-age=0, s-maxage=300';
+const EDGE = 'public, max-age=0, s-maxage=300, stale-if-error=0';
 const UNSTORED = 'public, max-age=0, must-revalidate'; // what Next's robots wrapper sent for every site
 const LIVE = { lifecycleState: 'live', domainInformation: { live_url: 'https://shop.example.com' } };
 const VIVREAL = { lifecycleState: 'live', canonicalUrl: 'https://vivreal.io' };

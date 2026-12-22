@@ -19,9 +19,11 @@ import type { MetadataRoute } from 'next';
  * clears the edge, and vivreal.io's front door keeps an answer that names no
  * lifetime for a day (its cache policy's DefaultTTL). `max-age=0`: a crawler or
  * a browser still asks every time. No `stale-while-revalidate`, which would let
- * an old answer outlive the five minutes.
+ * an old answer outlive the five minutes. `stale-if-error=0`: without it
+ * CloudFront answers an outage with the expired copy as a 200, and this file is
+ * most of vivreal.io's requests, so its 5xx alarm would count too few to fire.
  */
-export const ROBOTS_CACHE_CONTROL = 'public, max-age=0, s-maxage=300';
+export const ROBOTS_CACHE_CONTROL = 'public, max-age=0, s-maxage=300, stale-if-error=0';
 
 /** What Next sent: stored by no edge. For an answer built from a kept copy because the live read failed. */
 export const ROBOTS_UNSTORED_CACHE_CONTROL = 'public, max-age=0, must-revalidate';
