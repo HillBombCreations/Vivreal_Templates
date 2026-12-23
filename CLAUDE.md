@@ -276,6 +276,7 @@ Studio-authored chrome threads through the shells:
 Pages are async Server Components that fetch data and pass it to Client Components:
 - `page.tsx` → fetches data → passes to client components
 - `Navbar.tsx` and `Footer` are also Server Components (they fetch nav data)
+- **Every page has one main area.** Each page puts what sits between its header and footer inside `components/PageMain`, and nothing in it draws another `<main>`. The layout's `SkipLink` ("Skip to content") moves the focus there. A new page file needs its case in `src/pageLandmarks.test.ts`, which draws every page whole.
 - **Pages are sent complete (F323, release C).** No page route holds a page-authored `<Suspense>` box or a `loading.tsx`, so a reader that runs no scripts (a search engine, a link preview) gets every page whole, and a guard anywhere in the render sets a real status. The only box left is the layout's progress bar (`RouteProgress`, the one `useSearchParams()` caller). The shop takes its query from the route (`liveProductsOverrides(query)`, seeded by `src/lib/composition/productQuerySeed.ts`), so it needs no box and a stored page that gains a shop still renders on the server. `src/lib/pageBoundaries.test.ts` and the no-script read (`scripts/no-script-read.mjs`, also the live probe) pin it.
 
 ### Metadata is Dynamic
