@@ -56,7 +56,7 @@ export default function ConfirmedOrderGate({
     <main className="flex min-h-[60vh] items-center justify-center px-4">
       <div className="w-full max-w-md py-16 text-center">
         {status === "checking" ? (
-          <p role="status" className="text-black/55">
+          <p role="status" className="text-[var(--text-secondary)]">
             {ORDER_CHECKING_COPY}
           </p>
         ) : (
@@ -64,7 +64,7 @@ export default function ConfirmedOrderGate({
             <h1 className="mb-2 text-2xl font-bold tracking-tight text-[var(--text-primary)]">
               {UNCONFIRMED_COPY[status].heading}
             </h1>
-            <p className="mb-8 leading-relaxed text-black/55">{UNCONFIRMED_COPY[status].body}</p>
+            <p className="mb-8 leading-relaxed text-[var(--text-secondary)]">{UNCONFIRMED_COPY[status].body}</p>
             <Link
               href={shopHref}
               className="inline-flex h-11 items-center rounded-2xl bg-[var(--primary,#365b99)] px-6 font-semibold text-white"

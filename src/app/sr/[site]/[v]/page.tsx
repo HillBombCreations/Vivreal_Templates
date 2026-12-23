@@ -40,7 +40,7 @@ async function Resolved() {
         <Navbar />
         <div className="content-grid py-20 text-center">
           <h1 className="text-3xl font-bold">Welcome</h1>
-          <p className="mt-4 text-lg text-black/50">
+          <p className="mt-4 text-lg text-[var(--text-secondary)]">
             {siteData.businessInfo?.description || "Discover our latest content, events, and more."}
           </p>
         </div>
