@@ -153,7 +153,7 @@ Resources:
 
   # The render floor store (F453): <siteId>/<version>/<path>, the last good copy a page answers from when a read fails.
   # TPL-234-NOTES N2: each version writes new keys, so a copy no server has rewritten in 30 days (an old version, a
-  # page nobody reads) expires. Each process rewrites the keys it reads once (siteFloor.ts), so a read site keeps its copy.
+  # page nobody reads) expires. A read of a key rewrites a copy 12 hours old (siteFloor.ts), so a read site keeps its copy.
   FloorBucket:
     Type: AWS::S3::Bucket
     DeletionPolicy: Retain

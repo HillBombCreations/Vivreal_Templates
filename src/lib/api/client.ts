@@ -100,7 +100,7 @@ function reportFloorAnswer(fields: Record<string, unknown>): void {
   });
 }
 
-/** The floor keys this process has written, shared by every site's floor (B3: one S3 write per key per process). */
+/** When each floor key is next due to be written, shared by every site's floor (B3, TPL-COST-2). */
 const floorKeysWritten = createWrittenFloorKeys();
 
 /**
@@ -377,9 +377,9 @@ export async function clientFetchCached<T>(
     doClientFetch<T>(api, readPath, null, readInit, await internalTokenFor(meter));
   // The floor store (design 6.3): a successful upstream read is kept on this site and version's
   // floor under the read's floor path, inside the data cache's callback, so a data cache hit writes
-  // nothing, and a refill of a key this process already wrote writes nothing either (B3: the version
-  // fixes the content, so one write per key per process, not one per refill). A read that opts out
-  // of the floor is neither kept nor floored.
+  // nothing, and a refill writes only a key whose stored copy is missing or 12 hours old (B3,
+  // TPL-COST-2: the version fixes the content). A read that opts out of the floor is neither kept
+  // nor floored.
   const floor = opts?.floor === false ? null : siteFloorFor(siteId, version);
   const floorPath = opts?.floorPath ?? path;
   // Site-server capacity T4a: the value returns at once and the floor write runs behind it

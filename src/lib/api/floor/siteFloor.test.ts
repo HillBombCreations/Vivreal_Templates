@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createWrittenFloorKeys, floorKey } from './siteFloor.ts';
-import { floorHarness } from './testSupport.ts';
+import { createWrittenFloorKeys, FLOOR_AGE_READ_BUDGET_MS, FLOOR_COPY_MAX_AGE_MS, floorKey } from './siteFloor.ts';
+import { fakeBucket, floorHarness, type FakeBucket } from './testSupport.ts';
 import { isFloorValue } from './floorValue.ts';
 import { collectionObjectsPath, integrationObjectsPath, siteDetailsPath } from '../readPaths.ts';
 
@@ -78,9 +78,9 @@ test('floorKey REFUSE: a bad site id, a bad version, a relative path or a key pa
 });
 
 // B3 (review pass 1): the data cache refills each read every minute in every instance, and every refill keeps its
-// value. The version in the key fixes the site, so a key this process wrote is never written again: one S3 write
-// per key per process, as the design costed (per save), not one per refill. Each request builds its own floor, so
-// the record is the process's, shared by every floor (`../client.ts` floorKeysWritten).
+// value. The version in the key fixes the site, so a key this process wrote is not written again until it comes due
+// (TPL-COST-2, below), not once per refill. Each request builds its own floor, so the record is the process's,
+// shared by every floor (`../client.ts` floorKeysWritten).
 test('B3 ALLOW: the first keep of a key writes it; a new version of the site writes its key once', async () => {
   const written = createWrittenFloorKeys();
   const v1 = floorHarness({ siteId: SITE, version: '1', written });
@@ -115,12 +115,173 @@ test('B3 ALLOW: a failed write is given back, so the next refill writes the key;
   assert.deepEqual(other.puts, [`${'b2'.repeat(12)}/1${MENU}`]);
 });
 
-test('B3 the record is bounded: past its limit the oldest key is forgotten (one more write), never unbounded', () => {
+test('B3 the record is bounded: past its limit the oldest key is forgotten (one more age read), never unbounded', () => {
   const written = createWrittenFloorKeys(2);
-  assert.equal(written.claim('a'), false);
-  assert.equal(written.claim('b'), false);
-  assert.equal(written.claim('a'), true);
-  assert.equal(written.claim('c'), false);
-  assert.equal(written.claim('a'), false, 'the oldest was forgotten');
-  assert.equal(written.claim('c'), true);
+  assert.equal(written.claim('a', 0), false);
+  assert.equal(written.claim('b', 0), false);
+  assert.equal(written.claim('a', 0), true);
+  assert.equal(written.claim('c', 0), false);
+  assert.equal(written.claim('a', 0), false, 'the oldest was forgotten');
+  assert.equal(written.claim('c', 0), true);
+});
+
+test('TPL-COST-2 the record stays bounded: a key that came due is the newest again, a forgotten one is not brought back', () => {
+  const written = createWrittenFloorKeys(2);
+  written.claim('a', 0);
+  written.claim('b', 0);
+  written.defer('b', 2 * FLOOR_COPY_MAX_AGE_MS);
+  assert.equal(written.claim('a', FLOOR_COPY_MAX_AGE_MS), false, 'due again');
+  assert.equal(written.claim('c', FLOOR_COPY_MAX_AGE_MS), false, 'forgets b, the oldest');
+  assert.equal(written.claim('a', FLOOR_COPY_MAX_AGE_MS), true, 'a went back in as the newest');
+  written.defer('b', 2 * FLOOR_COPY_MAX_AGE_MS);
+  assert.equal(written.claim('b', FLOOR_COPY_MAX_AGE_MS), false, 'a late answer for b did not put it back');
+});
+
+// TPL-COST-2: before a key is written, the stored copy's age is read, and only a missing copy or one 12 hours old is
+// written again. A harness with its own `written` record is a new server process; the bucket is what they share.
+const HOUR = 60 * 60 * 1000;
+const T0 = Date.UTC(2026, 11, 8, 2, 0, 0);
+const KEY = `${SITE}/1${MENU}`;
+
+/** A bucket holding MENU's copy, written `ageMs` before T0 (a negative age is a stamp ahead of the clock). */
+function bucketWithCopy(ageMs: number): FakeBucket {
+  const bucket = fakeBucket();
+  bucket.held.set(KEY, '"the stored copy"');
+  bucket.writtenAt.set(KEY, T0 - ageMs);
+  return bucket;
+}
+
+test('TPL-COST-2 ALLOW: a key the store does not hold is written, after one age read', async () => {
+  const h = floorHarness({ siteId: SITE });
+  await h.floor.keep(MENU, VALUE);
+  assert.deepEqual(h.ageReads, [KEY]);
+  assert.deepEqual(h.puts, [KEY]);
+  assert.equal(h.logs.length, 0, 'a missing copy is not a failure');
+});
+
+test('TPL-COST-2 REFUSE: a new process does not write a copy again that is an hour old, or just under 12 hours', async () => {
+  for (const ageMs of [HOUR, FLOOR_COPY_MAX_AGE_MS - 1]) {
+    const bucket = bucketWithCopy(ageMs);
+    const h = floorHarness({ siteId: SITE, bucket, now: T0 });
+    await h.floor.keep(MENU, VALUE);
+    assert.deepEqual(h.ageReads, [KEY], 'control: the age was read');
+    assert.deepEqual(h.puts, [], `${ageMs} ms old`);
+    assert.equal(bucket.held.get(KEY), '"the stored copy"');
+  }
+});
+
+test('TPL-COST-2 ALLOW: a copy 13 hours old, or exactly 12, is written again', async () => {
+  for (const ageMs of [13 * HOUR, FLOOR_COPY_MAX_AGE_MS]) {
+    const bucket = bucketWithCopy(ageMs);
+    const h = floorHarness({ siteId: SITE, bucket, now: T0 });
+    await h.floor.keep(MENU, VALUE);
+    assert.deepEqual(h.puts, [KEY], `${ageMs} ms old`);
+    assert.deepEqual(JSON.parse(bucket.held.get(KEY) ?? 'null'), VALUE);
+  }
+});
+
+test('TPL-COST-2 ALLOW: an age read that fails, or gives no usable time, still writes; only the failure is logged', async () => {
+  const denied = () => Object.assign(new Error('denied'), { name: 'AccessDenied' });
+  const rejects = async () => { throw denied(); };
+  const throws = () => { throw denied(); };
+  for (const storedAt of [rejects, throws]) {
+    const h = floorHarness({ siteId: SITE, bucket: bucketWithCopy(HOUR), now: T0, store: { storedAt } });
+    await h.floor.keep(MENU, { secretish: 'VALUE-NOT-LOGGED' });
+    assert.deepEqual(h.puts, [KEY]);
+    const [line] = h.events('site.floor.age_read_failed');
+    assert.equal(line.error, 'AccessDenied');
+    assert.equal(line.path, '/tenant/collectionObjects');
+    assert.equal(h.logs.length, 1);
+    assert.doesNotMatch(h.logs[0], /VALUE-NOT-LOGGED|collectionId=menu/);
+  }
+  const h = floorHarness({ siteId: SITE, bucket: bucketWithCopy(HOUR), now: T0, store: { storedAt: async () => NaN } });
+  await h.floor.keep(MENU, VALUE);
+  assert.deepEqual(h.puts, [KEY]);
+});
+
+test('TPL-COST-2 ALLOW: a skipped key is written once it comes due in the same process, and costs no request before', async () => {
+  const clock = { ms: T0 };
+  const h = floorHarness({ siteId: SITE, bucket: bucketWithCopy(HOUR), clock });
+  await h.floor.keep(MENU, VALUE);
+  clock.ms = T0 + 11 * HOUR - 1;
+  await h.floor.keep(MENU, VALUE);
+  assert.deepEqual(h.puts, [], 'the copy is not 12 hours old yet');
+  assert.equal(h.ageReads.length, 1, 'and the refill in between read no age');
+  clock.ms = T0 + 11 * HOUR;
+  await h.floor.keep(MENU, VALUE);
+  await h.floor.keep(MENU, VALUE);
+  assert.deepEqual(h.puts, [KEY], 'written once, when the copy turned 12 hours old');
+  assert.equal(h.ageReads.length, 2);
+});
+
+test('TPL-COST-2 ALLOW: a key this process wrote is due 12 hours after the write landed, and is written again then', async () => {
+  const clock = { ms: T0 };
+  const bucket = fakeBucket();
+  const puts: number[] = [];
+  const h = floorHarness({
+    siteId: SITE,
+    bucket,
+    clock,
+    store: { put: async (key) => { clock.ms += 30_000; bucket.writtenAt.set(key, clock.ms); puts.push(clock.ms); } },
+  });
+  await h.floor.keep(MENU, VALUE);
+  const landed = T0 + 30_000;
+  clock.ms = landed + FLOOR_COPY_MAX_AGE_MS - 1;
+  await h.floor.keep(MENU, VALUE);
+  assert.equal(h.ageReads.length, 1, 'not due: no request');
+  clock.ms = landed + FLOOR_COPY_MAX_AGE_MS;
+  await h.floor.keep(MENU, VALUE);
+  assert.deepEqual(puts, [landed, landed + FLOOR_COPY_MAX_AGE_MS + 30_000]);
+});
+
+test('TPL-COST-2 REFUSE: two refills racing on one key, missing or due, send one age read and one write', async () => {
+  for (const bucket of [fakeBucket(), bucketWithCopy(13 * HOUR)]) {
+    const written = createWrittenFloorKeys();
+    const one = floorHarness({ siteId: SITE, bucket, now: T0, written });
+    const two = floorHarness({ siteId: SITE, bucket, now: T0, written });
+    await Promise.all([one.floor.keep(MENU, VALUE), two.floor.keep(MENU, VALUE), one.floor.keep(MENU, VALUE)]);
+    assert.deepEqual([...one.ageReads, ...two.ageReads], [KEY]);
+    assert.deepEqual([...one.puts, ...two.puts], [KEY]);
+  }
+});
+
+test('TPL-COST-2 ALLOW: a new version is a new key and is written, however young the old version\'s copy is', async () => {
+  const bucket = bucketWithCopy(HOUR);
+  const h = floorHarness({ siteId: SITE, version: '2', bucket, now: T0 });
+  await h.floor.keep(MENU, VALUE);
+  assert.deepEqual(h.puts, [`${SITE}/2${MENU}`]);
+  assert.equal(bucket.held.get(KEY), '"the stored copy"', 'the old version keeps its copy');
+});
+
+test('TPL-COST-2 a copy stamped ahead of the clock: under 12 hours ahead is fresh and due 12 hours from now; more is written', async () => {
+  const clock = { ms: T0 };
+  const ahead = floorHarness({ siteId: SITE, bucket: bucketWithCopy(-11 * HOUR), clock });
+  await ahead.floor.keep(MENU, VALUE);
+  assert.deepEqual(ahead.puts, []);
+  clock.ms = T0 + 12 * HOUR;
+  await ahead.floor.keep(MENU, VALUE);
+  assert.equal(ahead.ageReads.length, 2, 'checked again 12 hours on, not 23');
+  const far = floorHarness({ siteId: SITE, bucket: bucketWithCopy(-13 * HOUR), now: T0 });
+  await far.floor.keep(MENU, VALUE);
+  assert.deepEqual(far.puts, [KEY]);
+});
+
+test('TPL-COST-2 an age read that never answers is cut after its budget of awake time, never by a freeze, and the key is written', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: T0 });
+  const hung = (_key: string, signal: AbortSignal) =>
+    new Promise<never>((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+  const h = floorHarness({ siteId: SITE, bucket: bucketWithCopy(HOUR), now: T0, store: { storedAt: hung } });
+  const kept = h.floor.keep(MENU, VALUE);
+  const awakeFor = async (ms: number) => {
+    for (let at = 0; at < ms; at += 100) t.mock.timers.tick(100);
+    await new Promise((done) => setImmediate(done));
+  };
+  // The process is frozen for an hour, then thaws: the hour is not awake time, so the read keeps its budget.
+  t.mock.timers.setTime(T0 + HOUR);
+  await awakeFor(FLOOR_AGE_READ_BUDGET_MS / 2);
+  assert.deepEqual(h.puts, [], 'the thaw did not cut the read');
+  await awakeFor(FLOOR_AGE_READ_BUDGET_MS / 2);
+  assert.deepEqual(h.puts, [KEY]);
+  assert.equal(h.events('site.floor.age_read_failed')[0]?.error, 'AbortError');
+  await kept;
 });

@@ -29,6 +29,9 @@ test('T4a ALLOW: a floor store whose put takes 5 s does not hold the read; the w
   const got = await readAndKeep(async () => VALUE, h.floor, MENU);
   assert.ok(performance.now() - started < 50, 'the read resolved under 50 ms');
   assert.deepEqual(got, VALUE);
+  // The put starts once the stored copy's age is read (TPL-COST-2).
+  await new Promise((done) => setImmediate(done));
+  assert.equal(h.ageReads.length, 1);
   assert.equal(h.puts.length, 0, 'the write is still in flight');
   t.mock.timers.tick(5_000);
   await new Promise((done) => setImmediate(done));
