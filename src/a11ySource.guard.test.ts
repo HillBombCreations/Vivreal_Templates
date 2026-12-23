@@ -89,6 +89,45 @@ test('[A11Y ACC-2 REFUSE] the same measure fails half black on the dark site, an
   assert.equal(seen('<p className="text-lg text-[var(--text-secondary)] bg-black/5">x</p>'), 0);
 });
 
+/* The added-to-cart card paints its own white ground, so it brings its own words: the site's are light on a dark shop (ACC-2). */
+
+const CARD = 'src/components/PageTemplates/ProductDetailClient/FloatingCartDialog.tsx';
+/** The card's ground as drawn: plain white on a phone, white at 90% over the shop on a computer (the darkest shop there is). */
+const CARD_GROUNDS = ['#ffffff', '#e6e6e6'];
+/** What each class the card may use paints, as Tailwind defines it. */
+const CARD_INKS: Readonly<Record<string, readonly [ink: string, opacity: number]>> = {
+  'text-[#111111]': ['#111111', 1],
+  'text-black/60': ['#000000', 0.6],
+  'text-green-700': ['#008236', 1],
+  'border-black/50': ['#000000', 0.5],
+};
+const worstOnCard = ([ink, opacity]: readonly [string, number]): number =>
+  Math.min(...CARD_GROUNDS.map((ground) => drawnRatio(ink, ground, opacity) ?? 0));
+const cardTag = (find: (t: JsxTag) => boolean): string => TAGS.filter((t) => t.file === CARD).find(find)?.attrs.className ?? '';
+/** The first of the card's known colours a tag carries, or 0 when it carries none and so inherits the shop's. */
+const cardRatio = (className: string): number => {
+  const name = Object.keys(CARD_INKS).find((c) => className.split(/[\s"]+/).includes(c));
+  return name ? worstOnCard(CARD_INKS[name]) : 0;
+};
+
+test('[A11Y ACC-2 ALLOW] the added-to-cart card draws its own words, tick and button edge, and each reads on its ground', () => {
+  const frame = cardTag((t) => t.tag === 'Dialog.Content');
+  assert.match(frame, /\bbg-white\b/, 'control: the card still paints its own ground');
+  assert.ok(cardRatio(frame) >= 4.5, 'the words every line of the card inherits');
+  assert.ok(cardRatio(cardTag((t) => t.tag === 'CheckCircle2')) >= 3, 'the tick');
+  assert.ok(cardRatio(cardTag((t) => t.attrs.onClick === '{handleOpenCart}')) >= 3, 'the edge of "View cart"');
+  const checkout = TAGS.find((t) => t.file === CARD && t.attrs.onClick === '{onCheckout}')?.attrs.style ?? '';
+  assert.match(checkout, /background: primary\b/, 'control: "Checkout" keeps the shop\'s colour');
+  assert.match(checkout, /color: labelInkOnFill\(/, 'and its words are picked for that colour');
+});
+
+test('[A11Y ACC-2 REFUSE] the same measure fails the shop\'s own light words, the old tick and the old edge', () => {
+  assert.ok(worstOnCard([PALETTES.dark['text-primary'], 1]) < 1.2, 'a dark shop\'s words on the card');
+  assert.ok(worstOnCard(['#00c950', 1]) < 3, 'the old tick, green-500');
+  assert.ok(worstOnCard(['#000000', 0.1]) < 3, 'the old edge, black at 10%');
+  assert.equal(cardRatio('"fixed bg-white p-4"'), 0, 'a card that names no colour of its own');
+});
+
 /* One main area per page (ACC-9). `PageMain` draws it on a page with a header; a screen that stands alone draws its own.
    A main area anywhere else sits inside the page's, in a state no render may reach (an order check, a sent form). */
 

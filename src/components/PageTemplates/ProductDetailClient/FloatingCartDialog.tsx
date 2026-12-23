@@ -21,6 +21,7 @@ import { quoteAsksQuestion } from "@/lib/cart/cartAsks";
 import type { FloatingCartDialogProps } from "@/types/Cart";
 import { shipsOrders } from "@/lib/shipping";
 import { deliveryConfigOf } from "@hillbombcreations/site-renderer";
+import { labelInkOnFill } from "@hillbombcreations/site-renderer/contrast";
 import { cartNeedsChoices, readCartSettings } from "@/lib/cart/cartSettings";
 
 /** Computers get a card beside the page (non-modal); phones a modal sheet. */
@@ -215,11 +216,12 @@ export default function FloatingCartDialog({
           }}
           onPointerEnter={() => record("pointerenter")}
           onPointerLeave={() => record("pointerleave")}
-          className="fixed z-[81] inset-x-0 bottom-0 rounded-t-3xl bg-white p-4 shadow-2xl outline-none md:inset-x-auto md:bottom-auto md:top-4 md:right-4 md:w-[360px] md:rounded-2xl md:border md:border-black/10 md:bg-white/90 md:backdrop-blur md:shadow-lg"
+          // The card's ground is white on every shop, so its words are its own too: a dark shop's are light.
+          className="fixed z-[81] inset-x-0 bottom-0 rounded-t-3xl bg-white p-4 text-[#111111] shadow-2xl outline-none md:inset-x-auto md:bottom-auto md:top-4 md:right-4 md:w-[360px] md:rounded-2xl md:border md:border-black/10 md:bg-white/90 md:backdrop-blur md:shadow-lg"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2">
-              <CheckCircle2 className="h-5 w-5 shrink-0 text-green-500" aria-hidden />
+              <CheckCircle2 className="h-5 w-5 shrink-0 text-green-700" aria-hidden />
               <Dialog.Title asChild>
                 <h2 ref={headingRef} tabIndex={-1} className="text-sm font-semibold outline-none">
                   {ADDED_CARD_HEADING}
@@ -261,7 +263,7 @@ export default function FloatingCartDialog({
               type="button"
               onClick={handleOpenCart}
               disabled={disableButtons}
-              className="h-11 rounded-xl cursor-pointer border border-black/10 bg-white text-sm font-semibold shadow-sm transition disabled:opacity-60"
+              className="h-11 rounded-xl cursor-pointer border border-black/50 bg-white text-sm font-semibold shadow-sm transition disabled:opacity-60"
             >
               {viewCartLabel(cartCount)}
             </button>
@@ -270,7 +272,7 @@ export default function FloatingCartDialog({
               onClick={onCheckout}
               disabled={disableButtons}
               className="h-11 rounded-xl text-sm font-semibold shadow-sm transition disabled:opacity-60 inline-flex items-center justify-center gap-2"
-              style={{ background: primary, color: "white" }}
+              style={{ background: primary, color: labelInkOnFill(siteData?.primary ?? "#365b99") }}
             >
               {loadingCheckout ? (
                 <>
