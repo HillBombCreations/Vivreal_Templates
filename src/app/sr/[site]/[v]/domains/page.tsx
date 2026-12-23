@@ -146,8 +146,9 @@ export default async function DomainsPage({ params }: { params: Promise<SiteRout
             </h2>
             {/* A real table, because it is tabular: the comparison is the
                 content, and a crawler reads a table as one. Scrolls sideways on
-                a phone rather than squeezing four columns into 390px. */}
-            <div className="mt-6 overflow-x-auto">
+                a phone rather than squeezing four columns into 390px, so it is a
+                named keyboard stop, as the engine's own tables are. */}
+            <div className="mt-6 overflow-x-auto" role="region" aria-label="Comparison table" tabIndex={0}>
               <table className="w-full min-w-[640px] border-collapse text-left text-sm md:text-base">
                 <thead>
                   <tr>

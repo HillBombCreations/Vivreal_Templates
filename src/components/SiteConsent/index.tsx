@@ -210,22 +210,23 @@ export default function SiteConsent({
             &times;
           </button>
           <div className="mb-2 flex min-h-0 flex-1 flex-col">
-            <h2 className="text-base sm:text-lg font-semibold leading-none tracking-tight mb-1 pr-6 shrink-0">
+            <h2 id="vr-consent-title" className="text-base sm:text-lg font-semibold leading-none tracking-tight mb-1 pr-6 shrink-0">
               We use cookies
             </h2>
             {/*
               Rev 2 requirement 3: the copy must match what Accept actually
               turns on (lib/consent.ts, lib/vendorTags.ts). Owner-approved
               wording, pinned by consentCopy.test.ts: change it only together
-              with what the controller loads.
+              with what the controller loads. On a phone the copy scrolls inside
+              its box, so it is a named keyboard stop.
             */}
             {customerTags && !vivrealOwnSite ? (
-              <p data-consent-copy="renderer" className="text-sm min-h-0 overflow-y-auto" style={{ color: 'var(--text-primary, #111111)' }}>
+              <p data-consent-copy="renderer" className="text-sm min-h-0 overflow-y-auto" role="group" aria-labelledby="vr-consent-title" tabIndex={0} style={{ color: 'var(--text-primary, #111111)' }}>
                 {consentBannerSentences(customerTags).join(' ')}
                 {bannerPolicySentence(privacyHref, Link)}
               </p>
             ) : (
-            <p className="text-sm min-h-0 overflow-y-auto" style={{ color: 'var(--text-primary, #111111)' }}>
+            <p className="text-sm min-h-0 overflow-y-auto" role="group" aria-labelledby="vr-consent-title" tabIndex={0} style={{ color: 'var(--text-primary, #111111)' }}>
               We use cookies to see how people use this site and to make it better. If you
               accept, we turn on Google Analytics, which counts visits, and Microsoft Clarity,
               which shows us how people move around a page, with anything you type hidden.
