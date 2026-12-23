@@ -1,7 +1,8 @@
 /**
- * One main area on every page (ACC-9), read from the page itself: the real layout, route, header, body
- * and footer of each route file, drawn whole by React's own server renderer over an invented site. Only
- * the network and what plain node cannot run are replaced (`testSupport/pageRouteLoader.mjs`).
+ * One main area on every page, and "Skip to content" as the first thing the keyboard reaches (ACC-9),
+ * read from the page itself: the real layout, route, header, body and footer of each route file, drawn
+ * whole by React's own server renderer over an invented site. Only the network and what plain node cannot
+ * run are replaced (`testSupport/pageRouteLoader.mjs`).
  *
  * The contract is the engine's from 1.111.0: this repo draws the main area (`components/PageMain`), the
  * engine draws none. The installed engine still draws its own on the pages in `WAITS_FOR_ENGINE`.
@@ -188,7 +189,8 @@ function areaFaults(html: string): string[] {
   const [main, ...more] = mains(nodes);
   if (!main) return ['no main area'];
   const faults = more.length ? [`${more.length + 1} main areas`] : [];
-  if (main.attrs.id !== 'main-content' || main.attrs.tabindex !== '-1') faults.push('the main area cannot take the focus');
+  if (main.attrs.id !== 'main-content') faults.push('the skip link cannot find the main area');
+  if ('tabindex' in main.attrs) faults.push('every press on the page focuses the main area');
   const header = nodes.find((n) => n.attrs['data-chrome'] === 'navbar');
   const footer = nodes.find((n) => n.attrs['data-chrome'] === 'footer');
   if (!header || !footer) return [...faults, 'no header or no footer'];
@@ -198,6 +200,28 @@ function areaFaults(html: string): string[] {
   if (!drawn.length) faults.push('the page draws nothing');
   const stray = drawn.filter((n) => !n.inside.includes(main));
   if (stray.length) faults.push(`outside the main area: ${stray.map((n) => n.text || n.tag).join(', ')}`);
+  return faults;
+}
+
+/** What the keyboard stops at: a control or a link that is not switched off, or a box made a stop. */
+function isStop({ tag, attrs, inside }: Node): boolean {
+  if ('disabled' in attrs || attrs.type === 'hidden' || inside.some((n) => 'inert' in n.attrs || 'hidden' in n.attrs)) return false;
+  if ('tabindex' in attrs) return Number(attrs.tabindex) >= 0;
+  return tag === 'a' ? 'href' in attrs : ['button', 'iframe', 'input', 'select', 'summary', 'textarea'].includes(tag);
+}
+const skipLinks = (nodes: Node[]) => nodes.filter((n) => n.tag === 'a' && n.attrs.href === '#main-content');
+
+/** What is wrong with a page's way past the header, in words. Empty when nothing is. */
+function skipFaults(html: string): string[] {
+  const nodes = readPage(html);
+  const [link, ...more] = skipLinks(nodes);
+  if (!link || more.length) return [`${more.length + (link ? 1 : 0)} links to the main area`];
+  const faults: string[] = [];
+  const stops = nodes.filter(isStop);
+  if (stops[0] !== link) faults.push(`the keyboard reaches <${stops[0].tag}> first`);
+  if (stops.some((n) => Number(n.attrs.tabindex) > 0)) faults.push('a stop with a positive tabindex goes ahead of it');
+  const words = nodes.filter((n) => n.tag === '#text' && n.inside.includes(link)).map((n) => n.text).join(' ');
+  if (words !== 'Skip to content') faults.push(`the link says "${words}"`);
   return faults;
 }
 
@@ -250,6 +274,13 @@ before(async () => {
 });
 after(() => mock.restoreAll());
 
+/** Each page is drawn once, for every check that reads it. */
+const drawnPages = new Map<string, Promise<string>>();
+const drawnPage = (name: string): Promise<string> => {
+  if (!drawnPages.has(name)) drawnPages.set(name, draw(CASES[name]));
+  return drawnPages.get(name)!;
+};
+
 /* ------------------------------------------------------------------ the checks */
 
 test('[A11Y-1 control] every page file of the app has a page drawn here', () => {
@@ -263,14 +294,19 @@ test('[A11Y-1 control] every page file of the app has a page drawn here', () => 
 
 for (const [name, one] of Object.entries(CASES)) {
   if (one.alone) {
-    test(`[A11Y-1 ALLOW] ${name}: one main area`, async () => {
-      assert.equal(mains(readPage(await draw(one))).length, 1);
+    test(`[A11Y-1 ALLOW] ${name}: one main area, and with no header nothing to skip`, async () => {
+      const nodes = readPage(await drawnPage(name));
+      assert.equal(mains(nodes).length, 1);
+      assert.equal(skipLinks(nodes).length, 0);
     });
   } else {
     test(`[A11Y-1 ALLOW] ${name}: one main area, between the header and the footer`, async () => {
-      const html = await draw(one);
+      const html = await drawnPage(name);
       assert.ok(html.includes(one.says ?? ''), 'the case draws its own branch of the route');
       assert.deepEqual(areaFaults(html), WAITS_FOR_ENGINE.has(name) ? ['2 main areas'] : []);
+    });
+    test(`[A11Y-2 ALLOW] ${name}: "Skip to content" is the first stop`, async () => {
+      assert.deepEqual(skipFaults(await drawnPage(name)), []);
     });
   }
 }
@@ -278,15 +314,69 @@ for (const [name, one] of Object.entries(CASES)) {
 test('[A11Y-1 REFUSE] the check names each way a page can miss', () => {
   const header = '<header data-chrome="navbar"><a href="/">Shop</a></header><div aria-hidden="true"></div>';
   const footer = '<footer data-chrome="footer">Shop</footer>';
-  const main = (inner: string) => `<main id="main-content" tabindex="-1">${inner}</main>`;
+  const main = (inner: string) => `<main id="main-content">${inner}</main>`;
   assert.deepEqual(areaFaults(`${header}${main('<h1>Hi</h1>')}${footer}`), []);
   assert.deepEqual(areaFaults(`${header}<h1>Hi</h1>${footer}`), ['no main area']);
   assert.deepEqual(areaFaults(`${header}${main('<main>Hi</main>')}${footer}`), ['2 main areas']);
   assert.deepEqual(areaFaults(`${header}${main('<div role="main">Hi</div>')}${footer}`), ['2 main areas']);
-  assert.deepEqual(areaFaults(`${header}<main>Hi</main>${footer}`), ['the main area cannot take the focus']);
+  assert.deepEqual(areaFaults(`${header}<main>Hi</main>${footer}`), ['the skip link cannot find the main area']);
+  assert.deepEqual(areaFaults(`${header}<main id="main-content" tabindex="-1">Hi</main>${footer}`), ['every press on the page focuses the main area']);
   assert.deepEqual(areaFaults(main(`${header}Hi${footer}`)), ['the header or the footer is inside the main area']);
   assert.deepEqual(areaFaults(`${header}<h1>Hi</h1><img src="/x"/>${main('More')}${footer}`), ['outside the main area: Hi, img']);
   assert.deepEqual(areaFaults(`${header}${main('<div></div>')}${footer}`), ['the page draws nothing']);
   assert.deepEqual(areaFaults(`${header}${main('<div aria-busy="true"></div>')}${footer}`), []);
   assert.deepEqual(areaFaults(`${header}${main('Hi')}`), ['no header or no footer']);
+});
+
+test('[A11Y-2 REFUSE] the check names each way the skip link can miss', () => {
+  const skip = '<a href="#main-content">Skip to content</a>';
+  const rest = '<header><a href="/">Shop</a></header><main id="main-content"><button>Buy</button></main>';
+  assert.deepEqual(skipFaults(`<div role="region" tabindex="-1"></div>${skip}${rest}`), []);
+  assert.deepEqual(skipFaults(`<button disabled="">x</button><div hidden=""><a href="/x">x</a></div>${skip}${rest}`), []);
+  assert.deepEqual(skipFaults(rest), ['0 links to the main area']);
+  assert.deepEqual(skipFaults(`${skip}${skip}${rest}`), ['2 links to the main area']);
+  assert.deepEqual(skipFaults(`<a href="#top">Skip to content</a>${rest}`), ['0 links to the main area']);
+  assert.deepEqual(skipFaults(`${rest}${skip}`), ['the keyboard reaches <a> first']);
+  assert.deepEqual(skipFaults(`<div tabindex="0"></div>${skip}${rest}`), ['the keyboard reaches <div> first']);
+  assert.deepEqual(skipFaults(`${skip}<div tabindex="2"></div>${rest}`), ['a stop with a positive tabindex goes ahead of it']);
+  assert.deepEqual(skipFaults(`<a href="#main-content">Skip</a>${rest}`), ['the link says "Skip"']);
+});
+
+/** Presses the real link over a stand-in page, and tells what it did there, in order. */
+async function press(area: boolean): Promise<{ did: string[]; leave: () => void }> {
+  const did: string[] = [];
+  let leave = () => {};
+  const main = {
+    set tabIndex(n: number) { did.push(`tabindex ${n}`); },
+    removeAttribute: (name: string) => did.push(`no ${name}`),
+    addEventListener: (type: string, then: () => void, options: unknown) => {
+      if (type === 'blur' && JSON.stringify(options) === '{"once":true}') leave = then;
+    },
+    focus: (options: unknown) => did.push(`focus ${JSON.stringify(options)}`),
+    scrollIntoView: () => did.push('scroll'),
+  };
+  const { default: SkipLink } = await import('./components/SkipLink.tsx');
+  Object.assign(globalThis, { document: { getElementById: (id: string) => (area && id === 'main-content' ? main : null) } });
+  try {
+    SkipLink().props.onClick({ preventDefault: () => did.push('own jump') });
+  } finally {
+    Reflect.deleteProperty(globalThis, 'document');
+  }
+  return { did, leave: () => leave() };
+}
+
+test('[A11Y-2 ALLOW] pressing the link puts the focus in the main area, which lets go of it afterwards', async () => {
+  const { did, leave } = await press(true);
+  assert.deepEqual(did, ['own jump', 'tabindex -1', 'focus {"preventScroll":true}', 'scroll']);
+  leave();
+  assert.equal(did.at(-1), 'no tabindex');
+});
+
+test('[A11Y-2 REFUSE] with no main area on the page the link stays a plain link', async () => {
+  assert.deepEqual((await press(false)).did, []);
+});
+
+test('[A11Y-2 control] the shared stylesheet hides the link until it has the focus', () => {
+  const css = readFileSync(join(process.cwd(), 'src/styles/globals.css'), 'utf8');
+  assert.match(css, /\n\.skip-link:not\(:focus\) \{\s*clip-path: inset\(100%\);/);
 });

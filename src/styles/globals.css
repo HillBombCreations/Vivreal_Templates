@@ -287,6 +287,34 @@
   }
 }
 
+/* "Skip to content" (components/SkipLink). Its own colours, not the site's, so it reads on a light site, a
+   dark one and one with no palette. Without the focus it is clipped away: nothing to see, press or scroll. */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 110; /* over the header and every dialog (z 100) */
+  padding: 10px 16px;
+  border: 2px solid #111827;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #111827;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+.skip-link:not(:focus) {
+  clip-path: inset(100%);
+}
+/* The main area starts below the header that stays on screen, and has no ring of its own: nothing in it is
+   pressed. */
+#main-content {
+  scroll-margin-top: var(--vr-header-h, 72px);
+}
+#main-content:focus {
+  outline: none;
+}
+
 /* ── Per-site visual density — styling-parity "compact" variant ──────────────
    Opt-in ONLY: theme.styleVariant='compact' → Providers stamps
    [data-style-variant="compact"] on the root. Retargets the renderer's default

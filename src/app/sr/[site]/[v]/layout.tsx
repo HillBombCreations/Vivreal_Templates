@@ -31,6 +31,7 @@ import { themeVarStyle } from '@/lib/theme/themeVarStyle';
 import { resolveMonoFamily } from '@hillbombcreations/site-renderer/theme';
 import { themePalette } from '@hillbombcreations/site-renderer/contrast';
 import Providers from '@/components/Providers';
+import SkipLink from '@/components/SkipLink';
 import QuotaExceeded from '@/components/QuotaExceeded';
 import { FloatingCta, FulfillmentStrip, UtilityDock, EdgeDock } from '@/components/RendererExports';
 import { JsonLd, buildSiteJsonLd } from '@/components/JsonLd';
@@ -291,6 +292,7 @@ const RootLayout = async ({ children, params }: { children: ReactNode; params: P
                     : undefined
             }
         >
+            <SkipLink />
             <Providers siteData={siteData} vivrealOwnSite={vivrealOwnSite}>
               {/* F649: this site's social brand marks are loaded before the chrome
                   renders, in the chrome's own module graph, so a reader with no
