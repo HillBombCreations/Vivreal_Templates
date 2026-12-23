@@ -4,7 +4,7 @@ import { AlertTriangle } from 'lucide-react';
 
 export default function QuotaExceeded() {
   return (
-    <div className="min-h-[100dvh] flex items-center justify-center bg-gray-50 px-6">
+    <main className="min-h-[100dvh] flex items-center justify-center bg-gray-50 px-6">
       <div className="max-w-md text-center">
         <div className="mx-auto mb-6 h-16 w-16 rounded-2xl bg-amber-100 flex items-center justify-center">
           <AlertTriangle className="h-8 w-8 text-amber-600" />
@@ -23,6 +23,6 @@ export default function QuotaExceeded() {
           </p>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

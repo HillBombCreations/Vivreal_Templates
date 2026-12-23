@@ -1,6 +1,7 @@
 import { notFound, permanentRedirect } from "next/navigation";
 import Navbar from "@/components/Navigation/Navbar";
 import Footer from "@/components/Footer";
+import PageMain from "@/components/PageMain";
 import { CTASectionTemplate } from "@/components/RendererExports";
 import { DetailPageTemplate, resolveDetailSections, withoutSeedCopyItems } from "@hillbombcreations/site-renderer";
 import { lookSiblingItems } from "@/lib/detail/lookSiblingItems";
@@ -467,21 +468,23 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
       <>
         <JsonLd schema={withDetailBreadcrumbs(showJsonLd, { siteData, page: pageConfig, slug, itemSegment: showSegment, itemName: show.title })} />
         <Navbar hasMasthead={false} />
-        {/* H177: the resolver wraps the RENDERER only. JsonLd, Navbar and Footer
-            carry no CMS rich text, so the client boundary stays as small as it
-            can be. See src/components/RichTextImages. */}
-        <RichTextImages map={richTextImages}>
-          <DetailPageTemplate
-            slug={slug}
-            format="shows"
-            item={show as unknown as DetailItem}
-            siteData={siteData as unknown as RendererSiteData}
-            cta={pageConfig.cta as RendererPageCtaConfig | undefined}
-            detailPage={pageConfig.detailPage as DetailPageConfig | undefined}
-            // Cast: a show is the renderer's content item at runtime (id, title, image).
-            relatedItems={showRelated as unknown as ContentItem[] | undefined}
-          />
-        </RichTextImages>
+        <PageMain>
+          {/* H177: the resolver wraps the RENDERER only. JsonLd, Navbar and Footer
+              carry no CMS rich text, so the client boundary stays as small as it
+              can be. See src/components/RichTextImages. */}
+          <RichTextImages map={richTextImages}>
+            <DetailPageTemplate
+              slug={slug}
+              format="shows"
+              item={show as unknown as DetailItem}
+              siteData={siteData as unknown as RendererSiteData}
+              cta={pageConfig.cta as RendererPageCtaConfig | undefined}
+              detailPage={pageConfig.detailPage as DetailPageConfig | undefined}
+              // Cast: a show is the renderer's content item at runtime (id, title, image).
+              relatedItems={showRelated as unknown as ContentItem[] | undefined}
+            />
+          </RichTextImages>
+        </PageMain>
         <Footer />
       </>
     );
@@ -562,18 +565,20 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
       <>
         <JsonLd schema={withDetailBreadcrumbs(memberJsonLd, { siteData, page: pageConfig, slug, itemSegment: memberSegment, itemName: member.name })} />
         <Navbar hasMasthead={false} />
-        <RichTextImages map={richTextImages}>
-          <DetailPageTemplate
-            slug={slug}
-            format="team"
-            item={member as unknown as DetailItem}
-            siteData={siteData as unknown as RendererSiteData}
-            cta={pageConfig.cta as RendererPageCtaConfig | undefined}
-            detailPage={pageConfig.detailPage as DetailPageConfig | undefined}
-            // Cast: a member is the renderer's content item at runtime (id, title, image).
-            relatedItems={memberRelated as unknown as ContentItem[] | undefined}
-          />
-        </RichTextImages>
+        <PageMain>
+          <RichTextImages map={richTextImages}>
+            <DetailPageTemplate
+              slug={slug}
+              format="team"
+              item={member as unknown as DetailItem}
+              siteData={siteData as unknown as RendererSiteData}
+              cta={pageConfig.cta as RendererPageCtaConfig | undefined}
+              detailPage={pageConfig.detailPage as DetailPageConfig | undefined}
+              // Cast: a member is the renderer's content item at runtime (id, title, image).
+              relatedItems={memberRelated as unknown as ContentItem[] | undefined}
+            />
+          </RichTextImages>
+        </PageMain>
         <Footer />
       </>
     );
@@ -743,34 +748,36 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
       <>
         <JsonLd schema={withDetailBreadcrumbs(productJsonLd, { siteData, page: pageConfig, slug, itemSegment: itemId, itemName: productName })} />
         <Navbar hasMasthead={false} />
-        <RichTextImages map={richTextImages}>
-          <ProductDetailRenderer
-            item={templatesProductToRenderer(product, siteLogo)}
-            siteData={siteData}
-            slug={slug}
-            detailPage={rendererDetailPage}
-            cta={pageConfig.cta as RendererPageCtaConfig | undefined}
-            storefrontConfig={resolveStorefrontSectionConfig(pageConfig)}
-            relatedItems={productRelated as unknown as ContentItem[] | undefined}
-          />
-        </RichTextImages>
-        {detailSupplemental.length > 0 && (
-          <div className="content-grid py-8">
-            {detailSupplemental.map((section, i) => (
-              <div key={i} className="mb-8">
-                <h3 className="text-lg font-semibold mb-4 capitalize" style={{ color: 'var(--text-primary)' }}>
-                  {section.type}
-                </h3>
-                <ContentRenderer
-                  items={section.items}
-                  displayAs={section.displayAs}
-                  slug={slug}
-                />
-              </div>
-            ))}
-          </div>
-        )}
-        <CTASectionTemplate siteData={siteData as unknown as RendererSiteData} />
+        <PageMain>
+          <RichTextImages map={richTextImages}>
+            <ProductDetailRenderer
+              item={templatesProductToRenderer(product, siteLogo)}
+              siteData={siteData}
+              slug={slug}
+              detailPage={rendererDetailPage}
+              cta={pageConfig.cta as RendererPageCtaConfig | undefined}
+              storefrontConfig={resolveStorefrontSectionConfig(pageConfig)}
+              relatedItems={productRelated as unknown as ContentItem[] | undefined}
+            />
+          </RichTextImages>
+          {detailSupplemental.length > 0 && (
+            <div className="content-grid py-8">
+              {detailSupplemental.map((section, i) => (
+                <div key={i} className="mb-8">
+                  <h3 className="text-lg font-semibold mb-4 capitalize" style={{ color: 'var(--text-primary)' }}>
+                    {section.type}
+                  </h3>
+                  <ContentRenderer
+                    items={section.items}
+                    displayAs={section.displayAs}
+                    slug={slug}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+          <CTASectionTemplate siteData={siteData as unknown as RendererSiteData} />
+        </PageMain>
         <Footer />
       </>
     );
@@ -931,43 +938,45 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
         <>
           <JsonLd schema={withDetailBreadcrumbs(itemJsonLd, { siteData, page: pageConfig, slug, itemSegment: itemId, itemName: effectiveItem.title || undefined })} />
           <Navbar hasMasthead={false} />
-          <RichTextImages map={postImages}>
-          <ProductDetailRenderer
-            item={{ ...collectionProduct, imageUrl: collectionProduct.imageUrl || siteLogo }}
-            siteData={siteData}
-            slug={slug}
-            // Same Templates-to-renderer config bridge the generic arm below uses.
-            detailPage={scopedDetailPage as DetailPageConfig | undefined}
-            cta={pageConfig.cta as RendererPageCtaConfig | undefined}
-            storefrontConfig={storefrontConfig}
-            // Storefront designs (plan-2a): a look's product page reads the item's
-            // own fields and its sibling items (a venue's seasons). The look itself
-            // rides `storefrontConfig.shell`. F916: the siblings cross to the browser
-            // only when a look draws the page; a standard product page reads none.
-            // TPL-7 (D-W2-31): and each look gets only what it reads (a venue its
-            // Seasons shelf's season fields, Butter & Bloom each category, every
-            // other look nothing), decided here by a Templates table keyed by the
-            // engine's look ids (D-W2-15: no client module's export is called on
-            // the server).
-            productSource={effectiveItem.raw as Record<string, unknown> | undefined}
-            collectionItems={lookSiblingItems(storefrontConfig?.shell, unscopedItems)}
-            // F771 A3: the related row, from the list as this page scopes it.
-            relatedItems={relatedRowFor(scopedDetailPage as DetailPageConfig | undefined, () => scopedItems, effectiveItem, slug, (entry) => itemSegment(entry, itemKeyField), withoutSeedCopyItems) as unknown as ContentItem[] | undefined}
-            // V7 F-D1: the product's own outbound link (a tile's Order link) and
-            // card facts, under the buy box, as on every other item page.
-            // Decided HERE, on the server: the renderer is a client component,
-            // and only the result (a few strings) crosses to it.
-            itemSummary={resolveItemSummary({
-              page: pageConfig,
-              pages: sitePages,
-              collectionId,
-              item: effectiveItem,
-              format: "products",
-              detailPage: scopedDetailPage as DetailPageConfig | undefined,
-              sections: resolveDetailSections("products", scopedDetailPage as DetailPageConfig | undefined),
-            })}
-          />
-          </RichTextImages>
+          <PageMain>
+            <RichTextImages map={postImages}>
+            <ProductDetailRenderer
+              item={{ ...collectionProduct, imageUrl: collectionProduct.imageUrl || siteLogo }}
+              siteData={siteData}
+              slug={slug}
+              // Same Templates-to-renderer config bridge the generic arm below uses.
+              detailPage={scopedDetailPage as DetailPageConfig | undefined}
+              cta={pageConfig.cta as RendererPageCtaConfig | undefined}
+              storefrontConfig={storefrontConfig}
+              // Storefront designs (plan-2a): a look's product page reads the item's
+              // own fields and its sibling items (a venue's seasons). The look itself
+              // rides `storefrontConfig.shell`. F916: the siblings cross to the browser
+              // only when a look draws the page; a standard product page reads none.
+              // TPL-7 (D-W2-31): and each look gets only what it reads (a venue its
+              // Seasons shelf's season fields, Butter & Bloom each category, every
+              // other look nothing), decided here by a Templates table keyed by the
+              // engine's look ids (D-W2-15: no client module's export is called on
+              // the server).
+              productSource={effectiveItem.raw as Record<string, unknown> | undefined}
+              collectionItems={lookSiblingItems(storefrontConfig?.shell, unscopedItems)}
+              // F771 A3: the related row, from the list as this page scopes it.
+              relatedItems={relatedRowFor(scopedDetailPage as DetailPageConfig | undefined, () => scopedItems, effectiveItem, slug, (entry) => itemSegment(entry, itemKeyField), withoutSeedCopyItems) as unknown as ContentItem[] | undefined}
+              // V7 F-D1: the product's own outbound link (a tile's Order link) and
+              // card facts, under the buy box, as on every other item page.
+              // Decided HERE, on the server: the renderer is a client component,
+              // and only the result (a few strings) crosses to it.
+              itemSummary={resolveItemSummary({
+                page: pageConfig,
+                pages: sitePages,
+                collectionId,
+                item: effectiveItem,
+                format: "products",
+                detailPage: scopedDetailPage as DetailPageConfig | undefined,
+                sections: resolveDetailSections("products", scopedDetailPage as DetailPageConfig | undefined),
+              })}
+            />
+            </RichTextImages>
+          </PageMain>
           <Footer />
         </>
       );
@@ -983,37 +992,39 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
       <>
         <JsonLd schema={withDetailBreadcrumbs(itemJsonLd, { siteData, page: pageConfig, slug, itemSegment: itemId, itemName: effectiveItem.title || undefined })} />
         <Navbar hasMasthead={false} />
-        <RichTextImages map={postImages}>
-          {renderItemDetail({
-            Template: DetailPageTemplate,
-            resolveSections: resolveDetailSections,
-            format: pageConfig.format,
-            props: {
-              slug,
+        <PageMain>
+          <RichTextImages map={postImages}>
+            {renderItemDetail({
+              Template: DetailPageTemplate,
+              resolveSections: resolveDetailSections,
               format: pageConfig.format,
-              // Same bridge as every arm in this file: the collection item is the
-              // renderer's generic detail item at runtime, under another declared type.
-              item: withoutUnsafeHeroLink(effectiveItem) as unknown as DetailItem,
-              siteData: siteData as unknown as RendererSiteData,
-              cta: pageConfig.cta as RendererPageCtaConfig | undefined,
-              detailPage: scopedDetailPage as DetailPageConfig | undefined,
-              context: contextRaw,
-              // F771 A3: the related row, from the list as this page scopes it.
-              relatedItems: relatedRowFor(scopedDetailPage as DetailPageConfig | undefined, () => scopedItems, effectiveItem, slug, (entry) => itemSegment(entry, itemKeyField), withoutSeedCopyItems) as unknown as ContentItem[] | undefined,
-            },
-            summary: resolveItemSummary({
-              page: pageConfig,
-              pages: sitePages,
-              collectionId,
-              item: effectiveItem,
-              format: pageConfig.format,
-              detailPage: scopedDetailPage as DetailPageConfig | undefined,
-              sections: resolveDetailSections(pageConfig.format, scopedDetailPage as DetailPageConfig | undefined),
-            }),
-            accent: siteData.primary ?? undefined,
-            textInverse: siteData["text-inverse"] ?? undefined,
-          })}
-        </RichTextImages>
+              props: {
+                slug,
+                format: pageConfig.format,
+                // Same bridge as every arm in this file: the collection item is the
+                // renderer's generic detail item at runtime, under another declared type.
+                item: withoutUnsafeHeroLink(effectiveItem) as unknown as DetailItem,
+                siteData: siteData as unknown as RendererSiteData,
+                cta: pageConfig.cta as RendererPageCtaConfig | undefined,
+                detailPage: scopedDetailPage as DetailPageConfig | undefined,
+                context: contextRaw,
+                // F771 A3: the related row, from the list as this page scopes it.
+                relatedItems: relatedRowFor(scopedDetailPage as DetailPageConfig | undefined, () => scopedItems, effectiveItem, slug, (entry) => itemSegment(entry, itemKeyField), withoutSeedCopyItems) as unknown as ContentItem[] | undefined,
+              },
+              summary: resolveItemSummary({
+                page: pageConfig,
+                pages: sitePages,
+                collectionId,
+                item: effectiveItem,
+                format: pageConfig.format,
+                detailPage: scopedDetailPage as DetailPageConfig | undefined,
+                sections: resolveDetailSections(pageConfig.format, scopedDetailPage as DetailPageConfig | undefined),
+              }),
+              accent: siteData.primary ?? undefined,
+              textInverse: siteData["text-inverse"] ?? undefined,
+            })}
+          </RichTextImages>
+        </PageMain>
         <Footer />
       </>
     );
@@ -1123,41 +1134,43 @@ export default async function DynamicItemPage({ params, searchParams }: Props) {
       <>
         <JsonLd schema={withDetailBreadcrumbs(itemJsonLd, { siteData, page: pageConfig, slug, itemSegment: itemId, itemName: item.title || undefined })} />
         <Navbar hasMasthead={false} />
-        <RichTextImages map={richTextImages}>
-          {/* V7 F-D1: a sibling pool's card (the catering page's tiles) links
-              here while Detail pages are on, so the item's own external link is
-              drawn here, as on the collection arm. A menu tile never draws an
-              item-authored link (MenuTileCard), and a relative link draws
-              nothing, so a plain menu item renders as before. */}
-          {renderItemDetail({
-            Template: DetailPageTemplate,
-            resolveSections: resolveDetailSections,
-            format: pageConfig.format,
-            props: {
-              slug,
+        <PageMain>
+          <RichTextImages map={richTextImages}>
+            {/* V7 F-D1: a sibling pool's card (the catering page's tiles) links
+                here while Detail pages are on, so the item's own external link is
+                drawn here, as on the collection arm. A menu tile never draws an
+                item-authored link (MenuTileCard), and a relative link draws
+                nothing, so a plain menu item renders as before. */}
+            {renderItemDetail({
+              Template: DetailPageTemplate,
+              resolveSections: resolveDetailSections,
               format: pageConfig.format,
-              // Same bridge as the arms above: a collection item, under another declared type.
-              item: withoutUnsafeHeroLink(item) as unknown as DetailItem,
-              siteData: siteData as unknown as RendererSiteData,
-              cta: pageConfig.cta as RendererPageCtaConfig | undefined,
-              detailPage: pageConfig.detailPage as DetailPageConfig | undefined,
-              relatedItems,
-            },
-            summary: poolCollectionId
-              ? resolveItemSummary({
-                  page: pageConfig,
-                  pages: sitePages,
-                  collectionId: poolCollectionId,
-                  item,
-                  format: pageConfig.format,
-                  detailPage: pageConfig.detailPage as DetailPageConfig | undefined,
-                  sections: resolveDetailSections(pageConfig.format, pageConfig.detailPage as DetailPageConfig | undefined),
-                })
-              : undefined,
-            accent: siteData.primary ?? undefined,
-            textInverse: siteData["text-inverse"] ?? undefined,
-          })}
-        </RichTextImages>
+              props: {
+                slug,
+                format: pageConfig.format,
+                // Same bridge as the arms above: a collection item, under another declared type.
+                item: withoutUnsafeHeroLink(item) as unknown as DetailItem,
+                siteData: siteData as unknown as RendererSiteData,
+                cta: pageConfig.cta as RendererPageCtaConfig | undefined,
+                detailPage: pageConfig.detailPage as DetailPageConfig | undefined,
+                relatedItems,
+              },
+              summary: poolCollectionId
+                ? resolveItemSummary({
+                    page: pageConfig,
+                    pages: sitePages,
+                    collectionId: poolCollectionId,
+                    item,
+                    format: pageConfig.format,
+                    detailPage: pageConfig.detailPage as DetailPageConfig | undefined,
+                    sections: resolveDetailSections(pageConfig.format, pageConfig.detailPage as DetailPageConfig | undefined),
+                  })
+                : undefined,
+              accent: siteData.primary ?? undefined,
+              textInverse: siteData["text-inverse"] ?? undefined,
+            })}
+          </RichTextImages>
+        </PageMain>
         <Footer />
       </>
     );

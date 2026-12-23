@@ -69,7 +69,7 @@ export default function SubscribeClient({
   };
 
   return (
-    <main className="min-h-[80vh] flex items-center justify-center pt-24 md:pt-32 pb-20 md:pb-32">
+    <div className="min-h-[80vh] flex items-center justify-center pt-24 md:pt-32 pb-20 md:pb-32">
       <section className="mx-auto max-w-xl w-full px-6">
         <div className="text-center mb-10">
           <div
@@ -198,6 +198,6 @@ export default function SubscribeClient({
           </form>
         )}
       </section>
-    </main>
+    </div>
   );
 }

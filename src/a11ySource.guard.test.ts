@@ -88,3 +88,27 @@ test('[A11Y ACC-2 REFUSE] the same measure fails half black on the dark site, an
   assert.equal(seen('<p className="text-gray-400">x</p>'), 1);
   assert.equal(seen('<p className="text-lg text-[var(--text-secondary)] bg-black/5">x</p>'), 0);
 });
+
+/* One main area per page (ACC-9). `PageMain` draws it on a page with a header; a screen that stands alone draws its own.
+   A main area anywhere else sits inside the page's, in a state no render may reach (an order check, a sent form). */
+
+const MAIN_AREAS = [
+  'src/app/error.tsx',
+  'src/app/global-error.tsx',
+  'src/app/not-found.tsx',
+  'src/app/pk/[host]/page.tsx',
+  'src/components/PageMain.tsx',
+  'src/components/QuotaExceeded/index.tsx',
+];
+const isMain = (t: JsxTag): boolean => t.tag === 'main' || t.attrs.role === '"main"';
+
+test('[A11Y-1 ALLOW] a main area is drawn by the shared one and by each screen that stands alone, nowhere else', () => {
+  assert.deepEqual(TAGS.filter(isMain).map((t) => t.file).sort(), MAIN_AREAS);
+});
+
+test('[A11Y-1 REFUSE] the check sees a main area by its tag and by its role, and lets a plain box through', () => {
+  const seen = (source: string): number => jsxTags(source).filter(isMain).length;
+  assert.equal(seen('<main className="px-4"><p>x</p></main>'), 1);
+  assert.equal(seen('<div role="main" />'), 1);
+  assert.equal(seen('<div className="px-4"><PageMain /></div>'), 0);
+});

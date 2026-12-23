@@ -53,7 +53,7 @@ export default function ConfirmedOrderGate({
   if (status === "confirmed") return <>{children}</>;
 
   return (
-    <main className="flex min-h-[60vh] items-center justify-center px-4">
+    <div className="flex min-h-[60vh] items-center justify-center px-4">
       <div className="w-full max-w-md py-16 text-center">
         {status === "checking" ? (
           <p role="status" className="text-[var(--text-secondary)]">
@@ -74,6 +74,6 @@ export default function ConfirmedOrderGate({
           </>
         )}
       </div>
-    </main>
+    </div>
   );
 }

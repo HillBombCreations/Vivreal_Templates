@@ -184,9 +184,12 @@ test('[N1 REFUSE] on a treated page both wrappers mount the band inside the trea
       /<div style=\{bandTreatment\}>\s*\{titleBand\}\s*\{body\}\s*<\/div>/,
       `${name} does not mount the band and the body inside one treated element`,
     );
-    // The untreated arm keeps the children it always had, so an untreated
-    // page renders the same bytes.
-    assert.match(source, /\{navbar\}\s*\{titleBand\}\s*\{body\}\s*<Footer \/>/, `${name}: the untreated arm changed shape`);
+    // The untreated arm draws the band and the body straight in the page's main area, with no box of its own.
+    assert.match(
+      source,
+      /\{navbar\}\s*<PageMain>\s*\{titleBand\}\s*\{body\}\s*<\/PageMain>\s*<Footer \/>/,
+      `${name}: the untreated arm changed shape`,
+    );
   }
 });
 

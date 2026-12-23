@@ -2,6 +2,7 @@ import { notFound, permanentRedirect } from "next/navigation";
 import Navbar from "@/components/Navigation/Navbar";
 import { darkRenderedHero, needsHeroInputAbove } from "@/components/Navigation/darkRenderedHero";
 import Footer from "@/components/Footer";
+import PageMain from "@/components/PageMain";
 import type { PageConfig as RendererPageConfig } from "@hillbombcreations/site-renderer";
 import { getSiteData, getPageLabel } from "@/lib/api/siteData";
 import { resolveMissingItemRedirect } from "@/lib/redirects";
@@ -678,10 +679,12 @@ export default async function DynamicPage({
       return (
         <>
           {navbar}
-          <div style={bandTreatment}>
-            {titleBand}
-            {body}
-          </div>
+          <PageMain>
+            <div style={bandTreatment}>
+              {titleBand}
+              {body}
+            </div>
+          </PageMain>
           <Footer />
         </>
       );
@@ -689,8 +692,10 @@ export default async function DynamicPage({
     return (
       <>
         {navbar}
-        {titleBand}
-        {body}
+        <PageMain>
+          {titleBand}
+          {body}
+        </PageMain>
         <Footer />
       </>
     );

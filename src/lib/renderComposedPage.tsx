@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import Navbar from '@/components/Navigation/Navbar';
 import { darkRenderedHero, needsHeroInputAbove } from '@/components/Navigation/darkRenderedHero';
 import Footer from '@/components/Footer';
+import PageMain from '@/components/PageMain';
 import {
   composePage,
   renderedHeroFor,
@@ -262,10 +263,12 @@ export async function renderComposedPage({
     return (
       <>
         {navbar}
-        <div style={bandTreatment}>
-          {titleBand}
-          {body}
-        </div>
+        <PageMain>
+          <div style={bandTreatment}>
+            {titleBand}
+            {body}
+          </div>
+        </PageMain>
         <Footer />
       </>
     );
@@ -273,8 +276,10 @@ export async function renderComposedPage({
   return (
     <>
       {navbar}
-      {titleBand}
-      {body}
+      <PageMain>
+        {titleBand}
+        {body}
+      </PageMain>
       <Footer />
     </>
   );

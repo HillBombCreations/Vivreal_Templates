@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { connection } from "next/server";
 import Navbar from "@/components/Navigation/Navbar";
 import Footer from "@/components/Footer";
+import PageMain from "@/components/PageMain";
 import BookingManageClient from "@/components/Booking/BookingManageClient";
 import { getSiteData } from "@/lib/api/siteData";
 import { assertUpstreamHealthy } from "@/lib/api/siteData/degraded";
@@ -42,9 +43,11 @@ export default async function BookingManagePage({ params }: { params: Promise<Si
   return (
     <>
       <Navbar />
-      <main className="mx-auto w-full max-w-xl px-4 py-10 sm:py-14">
-        <BookingManageClient shopName={shopName} shopPhone={shopPhone} timeZone={siteData.timezone} />
-      </main>
+      <PageMain>
+        <div className="mx-auto w-full max-w-xl px-4 py-10 sm:py-14">
+          <BookingManageClient shopName={shopName} shopPhone={shopPhone} timeZone={siteData.timezone} />
+        </div>
+      </PageMain>
       <Footer />
     </>
   );
