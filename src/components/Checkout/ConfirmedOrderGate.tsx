@@ -67,7 +67,7 @@ export default function ConfirmedOrderGate({
             <p className="mb-8 leading-relaxed text-[var(--text-secondary)]">{UNCONFIRMED_COPY[status].body}</p>
             <Link
               href={shopHref}
-              className="inline-flex h-11 items-center rounded-2xl bg-[var(--primary,#365b99)] px-6 font-semibold text-white"
+              className="inline-flex h-11 items-center rounded-2xl bg-[var(--primary,#365b99)] px-6 font-semibold text-[var(--inverse-readable,var(--text-inverse,#ffffff))]"
             >
               {BACK_TO_SHOP_COPY}
             </Link>

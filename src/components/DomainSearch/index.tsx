@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useRef, useState } from "react";
+import { labelInkOnFill } from "@hillbombcreations/site-renderer/contrast";
 import { Search, Loader2, ArrowRight, AlertCircle, CheckCircle2 } from "lucide-react";
 import { useSiteData } from "@/contexts/SiteDataContext";
 import {
@@ -52,10 +53,15 @@ export default function DomainSearch() {
   const validity = useMemo(() => evaluateQuery(query), [query]);
 
   const accent = siteData?.primary || "#1a1a2e";
-  const muted = siteData?.["text-secondary"] || "rgba(0,0,0,0.6)";
+  const muted = "var(--text-secondary)";
+  const boxRef = useRef<HTMLInputElement>(null);
 
   const runSearch = useCallback(async () => {
-    if (!validity.ok || busy) return;
+    if (busy) return;
+    if (!validity.ok) {
+      boxRef.current?.focus();
+      return;
+    }
     const domain = normalizeQuery(query);
     const reqId = ++requestIdRef.current;
 
@@ -117,12 +123,13 @@ export default function DomainSearch() {
           e.preventDefault();
           void runSearch();
         }}
-        className="flex flex-col gap-2 sm:flex-row"
+        className="flex flex-col gap-2 sm:flex-row sm:flex-wrap"
       >
-        <label htmlFor="domain-query" className="sr-only">
+        <label htmlFor="domain-query" className="text-sm font-medium sm:w-full">
           {COPY.inputLabel}
         </label>
         <input
+          ref={boxRef}
           id="domain-query"
           name="domain"
           type="text"
@@ -134,13 +141,14 @@ export default function DomainSearch() {
           onChange={(e) => setQuery(e.target.value)}
           placeholder={COPY.placeholder}
           aria-describedby={validity.hint ? "domain-query-hint" : undefined}
-          className="min-h-12 flex-1 rounded-xl border border-black/15 bg-white px-4 text-base outline-none focus:border-black/40"
+          className="min-h-12 flex-1 rounded-xl border border-black/15 bg-[var(--surface,#ffffff)] px-4 text-base"
         />
         <button
           type="submit"
-          disabled={!validity.ok || busy}
-          className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl px-6 text-base font-medium text-white disabled:opacity-50"
-          style={{ backgroundColor: accent }}
+          // Never `disabled`: that drops the focus while it checks, and before that greys the button without saying why.
+          aria-disabled={busy || undefined}
+          className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl px-6 text-base font-medium aria-disabled:cursor-wait"
+          style={{ backgroundColor: accent, color: labelInkOnFill(accent) }}
         >
           {busy ? (
             <>
@@ -311,8 +319,8 @@ function Row({
           client-side navigation would have nothing to navigate to. */}
       <a
         href={registerHref(domain)}
-        className="inline-flex min-h-11 shrink-0 items-center rounded-lg px-4 text-sm font-medium text-white"
-        style={{ backgroundColor: accent }}
+        className="inline-flex min-h-11 shrink-0 items-center rounded-lg px-4 text-sm font-medium"
+        style={{ backgroundColor: accent, color: labelInkOnFill(accent) }}
       >
         {COPY.choose}
         <ArrowRight className="ml-1.5 h-3.5 w-3.5" aria-hidden="true" />

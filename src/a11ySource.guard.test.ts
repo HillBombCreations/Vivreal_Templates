@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { drawnRatio, mixOklab, parseColor, toHex, type Rgb } from '@hillbombcreations/site-renderer/contrast';
 import { themeVarStyle } from './lib/theme/themeVarStyle.ts';
-import { everyTag, jsxTags, type JsxTag } from './testSupport/jsxSweep.ts';
+import { componentFiles, everyTag, jsxTags, type JsxTag } from './testSupport/jsxSweep.ts';
 
 /** The accessibility rules a source line can break with no sign on screen. Each check has its REFUSE beside it. */
 
@@ -126,6 +127,100 @@ test('[A11Y ACC-2 REFUSE] the same measure fails the shop\'s own light words, th
   assert.ok(worstOnCard(['#00c950', 1]) < 3, 'the old tick, green-500');
   assert.ok(worstOnCard(['#000000', 0.1]) < 3, 'the old edge, black at 10%');
   assert.equal(cardRatio('"fixed bg-white p-4"'), 0, 'a card that names no colour of its own');
+});
+
+/* Words on a fill, on a fixed ground and in a shared style (ACC-2). The customer's colour is never changed: the words on it are picked. */
+
+const WHITE_WORDS = /(?:^|[\s"`])text-white(?![\w/-])/;
+const WHITE_STYLE = /\bcolor: *["'](?:white|#fff(?:fff)?)["']/i;
+const DARK_FILL = /(?:^|[\s"`])bg-(?:black|(?:gray|slate|zinc|neutral|stone)-(?:8|9)00)(?![\w/-])/;
+/** White words with no fixed dark ground of their own: on a pale brand colour they vanish. */
+const whiteOnBrand = (t: JsxTag): boolean =>
+  (WHITE_WORDS.test(t.attrs.className ?? '') || WHITE_STYLE.test(t.attrs.style ?? '')) && !DARK_FILL.test(t.attrs.className ?? '');
+
+test('[A11Y ACC-2 ALLOW] no words are white on a customer\'s colour', () => {
+  assert.ok(TAGS.some((t) => WHITE_WORDS.test(t.attrs.className ?? '')), 'control: white words on a fixed dark button were read');
+  assert.deepEqual(TAGS.filter(whiteOnBrand).map(where), []);
+});
+
+test('[A11Y ACC-2 REFUSE] the check sees white words by class and by style, and lets a dark button and a picked colour through', () => {
+  const seen = (source: string): number => jsxTags(source).filter(whiteOnBrand).length;
+  assert.equal(seen('<a className="bg-[var(--primary,#365b99)] px-6 text-white">x</a>'), 1);
+  assert.equal(seen('<button className="text-white" style={{ backgroundColor: accent }}>x</button>'), 1);
+  assert.equal(seen('<button style={{ background: primary, color: "white" }}>x</button>'), 1);
+  assert.equal(seen('<button className="bg-gray-900 text-white">x</button>'), 0);
+  assert.equal(seen('<button style={{ background: primary, color: labelInkOnFill(primary) }}>x</button>'), 0);
+});
+
+/** An opaque white ground, not one a hover brings. */
+const WHITE_GROUND = /(?:^|[\s"`])bg-white(?![\w/-])/;
+const whiteGround = (t: JsxTag): boolean => WHITE_GROUND.test(t.attrs.className ?? '');
+
+test('[A11Y ACC-2 ALLOW] only a screen that brings its own words paints a white ground: anywhere else the site\'s light words land on it', () => {
+  const white = TAGS.filter(whiteGround);
+  assert.ok(white.some((t) => t.file === CARD), 'control: the card\'s white ground was read');
+  assert.deepEqual(white.filter((t) => !(t.file in OWN_GROUND)).map(where), []);
+});
+
+test('[A11Y ACC-2 REFUSE] the check sees a white box, and lets the site\'s own ground and a hover through', () => {
+  const seen = (source: string): number => jsxTags(source).filter(whiteGround).length;
+  assert.equal(seen('<input className="rounded-xl border bg-white px-4" />'), 1);
+  assert.equal(seen('<input className="rounded-xl border bg-[var(--surface,#ffffff)] px-4" />'), 0);
+  assert.equal(seen('<button className="hover:bg-white md:bg-white/90" />'), 0);
+});
+
+/** A share of black kept as the colour to fall back on: `siteData?.["text-secondary"] || "rgba(0,0,0,0.6)"`. */
+const BLACK_FALLBACK = /(?:\|\||\?\?)\s*["'`]rgba\(0, ?0, ?0/;
+
+test('[A11Y ACC-2 ALLOW] no component falls back to a share of black: `--text-secondary` always holds a colour that reads', () => {
+  const files = componentFiles();
+  assert.ok(files.length > 30, 'control: the components were read');
+  assert.deepEqual(files.filter((f) => BLACK_FALLBACK.test(readFileSync(f, 'utf8'))), []);
+});
+
+test('[A11Y ACC-2 REFUSE] the check sees the fallback, and lets a shadow through', () => {
+  assert.match('siteData?.["text-secondary"] || "rgba(0,0,0,0.6)"', BLACK_FALLBACK);
+  assert.match("muted ?? 'rgba(0, 0, 0, 0.4)'", BLACK_FALLBACK);
+  assert.doesNotMatch("boxShadow: '0 4px 24px rgba(0,0,0,0.12)'", BLACK_FALLBACK);
+});
+
+/** Too pale for words on white, the lightest ground there is: 400 reads 2.6 to 1. */
+const PALE_GREY = /(?:^|[\s"`])text-(?:gray|slate|zinc|neutral|stone)-(?:50|[1-4]00)(?![\w/-])/;
+const paleGrey = (t: JsxTag): boolean => PALE_GREY.test(t.attrs.className ?? '');
+
+test('[A11Y ACC-2 ALLOW] no words on a screen\'s own light ground are a pale grey', () => {
+  assert.deepEqual(TAGS.filter(paleGrey).map(where), []);
+});
+
+test('[A11Y ACC-2 REFUSE] the check sees a pale grey, and lets a darker one through', () => {
+  const seen = (source: string): number => jsxTags(source).filter(paleGrey).length;
+  assert.equal(seen('<p className="text-sm text-gray-400">x</p>'), 1);
+  assert.equal(seen('<p className="text-sm text-gray-600 hover:text-gray-300">x</p>'), 0);
+});
+
+/* A field says what it is (ACC-4): a label tied to it in the same file, or a name of its own. */
+
+const FIELD = /^(?:input|select|textarea)$/;
+const named = (t: JsxTag, beside: readonly JsxTag[]): boolean =>
+  'aria-label' in t.attrs ||
+  'aria-labelledby' in t.attrs ||
+  t.attrs.type === '"hidden"' ||
+  (!!t.attrs.id && beside.some((b) => b.tag === 'label' && b.attrs.htmlFor === t.attrs.id));
+
+test('[A11Y ACC-4 ALLOW] every field has a name', () => {
+  const fields = TAGS.filter((t) => FIELD.test(t.tag));
+  assert.ok(fields.length >= 3, 'control: the fields were read');
+  assert.deepEqual(fields.filter((t) => !named(t, TAGS.filter((b) => b.file === t.file))).map(where), []);
+});
+
+test('[A11Y ACC-4 REFUSE] the check sees a field whose only words are its hint, and lets a tied label through', () => {
+  const nameless = (source: string): number => {
+    const tags = jsxTags(source);
+    return tags.filter((t) => FIELD.test(t.tag) && !named(t, tags)).length;
+  };
+  assert.equal(nameless('<form><input type="email" placeholder="Enter your email" /></form>'), 1);
+  assert.equal(nameless('<form><label htmlFor={otherId}>Email</label><input id={emailId} /></form>'), 1, 'a label tied to something else');
+  assert.equal(nameless('<form><label htmlFor={emailId}>Email</label><input id={emailId} /></form>'), 0);
 });
 
 /* One main area per page (ACC-9). `PageMain` draws it on a page with a header; a screen that stands alone draws its own.
