@@ -260,6 +260,35 @@ test('[A11Y ACC-4 REFUSE] the check sees a field whose only words are its hint, 
   assert.equal(nameless('<form><label htmlFor={emailId}>Email</label><input id={emailId} /></form>'), 0);
 });
 
+/* A phone zooms the page into a box whose words are under 16px, and the rest of the page is then off screen. A
+   box says its own size, because the size it would inherit is its parent's. The holding page has no Tailwind:
+   its `.field` takes the page's 16px. A box out of the Tab order is the spam trap, which no finger reaches. */
+
+const typedIn = (t: JsxTag): boolean => FIELD.test(t.tag) && t.attrs.tabIndex !== '{-1}' && !/^"(?:checkbox|radio|hidden)"$/.test(t.attrs.type ?? '');
+const readsAt16 = (t: JsxTag): boolean => /(?:^|[\s"'`])(?:text-(?:base|lg|xl|\dxl)|field)(?=[\s"'`]|$)/.test(t.attrs.className ?? '');
+
+test('[A11Y ALLOW] the words in every box are 16px on a phone', () => {
+  const boxes = TAGS.filter(typedIn);
+  assert.deepEqual([...new Set(boxes.map((t) => t.file))].sort(), [
+    'src/components/DomainSearch/index.tsx',
+    'src/components/PageTemplates/SubscribeClient.tsx',
+    'src/components/Parked/SignupForm.tsx',
+  ], 'control: the boxes were read');
+  assert.deepEqual(boxes.filter((t) => !readsAt16(t)).map(where), []);
+  const parked = readFileSync('src/app/pk/[host]/parked.css', 'utf8');
+  assert.match(parked, /\nbody \{[^}]*\bfont-size: 16px;/);
+  assert.match(parked, /\n\.field \{[^}]*\bfont: inherit;/);
+});
+
+test('[A11Y REFUSE] the check fails a small box, one small only from a phone up, and one that says no size', () => {
+  const small = (source: string): number => jsxTags(source).filter((t) => typedIn(t) && !readsAt16(t)).length;
+  assert.equal(small('<input type="email" className="px-4 text-sm" />'), 1);
+  assert.equal(small('<select className="text-xs md:text-base" />'), 1);
+  assert.equal(small('<textarea className="px-4" />'), 1);
+  assert.equal(small('<input type="email" className="px-4 text-base md:text-sm" />'), 0);
+  assert.equal(small('<input type="checkbox" className="h-5 w-5" />'), 0);
+});
+
 /* A control switched off under the focus drops it, and the next Tab starts at the top of the page (ACC-5).
    While it works it stays reachable: `aria-disabled`, a handler that does nothing, `readOnly` on a box. */
 

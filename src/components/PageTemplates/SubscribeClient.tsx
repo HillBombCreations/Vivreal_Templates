@@ -167,7 +167,7 @@ export default function SubscribeClient({
                   if (status === "error") setStatus("idle");
                 }}
                 placeholder={labels?.placeholder || "Enter your email"}
-                className="min-h-12 flex-1 px-4 rounded-xl border text-sm"
+                className="min-h-12 flex-1 px-4 rounded-xl border text-base md:text-sm"
                 style={{ background: ground }}
                 // Never `disabled` while it sends: a browser drops the focus from a control switched off under it.
                 readOnly={loading}
