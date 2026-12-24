@@ -342,8 +342,8 @@ test('[A11Y-2 REFUSE] the check names each way the skip link can miss', () => {
   assert.deepEqual(skipFaults(`<a href="#main-content">Skip</a>${rest}`), ['the link says "Skip"']);
 });
 
-/** Presses the real link over a stand-in page, and tells what it did there, in order. */
-async function press(area: boolean): Promise<{ did: string[]; leave: () => void }> {
+/** Does `act` over a stand-in page, and tells what it did there, in order. */
+function onPage(area: boolean, act: (did: string[]) => void): { did: string[]; leave: () => void } {
   const did: string[] = [];
   let leave = () => {};
   const main = {
@@ -355,25 +355,44 @@ async function press(area: boolean): Promise<{ did: string[]; leave: () => void 
     focus: (options: unknown) => did.push(`focus ${JSON.stringify(options)}`),
     scrollIntoView: () => did.push('scroll'),
   };
-  const { default: SkipLink } = await import('./components/SkipLink.tsx');
   Object.assign(globalThis, { document: { getElementById: (id: string) => (area && id === 'main-content' ? main : null) } });
   try {
-    SkipLink().props.onClick({ preventDefault: () => did.push('own jump') });
+    act(did);
   } finally {
     Reflect.deleteProperty(globalThis, 'document');
   }
   return { did, leave: () => leave() };
 }
 
+/** Presses the real link. */
+async function press(area: boolean): Promise<{ did: string[]; leave: () => void }> {
+  const { default: SkipLink } = await import('./components/SkipLink.tsx');
+  return onPage(area, (did) => SkipLink().props.onClick({ preventDefault: () => did.push('own jump') }));
+}
+
 test('[A11Y-2 ALLOW] pressing the link puts the focus in the main area, which lets go of it afterwards', async () => {
   const { did, leave } = await press(true);
-  assert.deepEqual(did, ['own jump', 'tabindex -1', 'focus {"preventScroll":true}', 'scroll']);
+  assert.deepEqual(did, ['tabindex -1', 'focus {"preventScroll":true}', 'own jump', 'scroll']);
   leave();
   assert.equal(did.at(-1), 'no tabindex');
 });
 
 test('[A11Y-2 REFUSE] with no main area on the page the link stays a plain link', async () => {
   assert.deepEqual((await press(false)).did, []);
+});
+
+test('[A11Y ACC-5 ALLOW] a control that goes away hands the focus to the main area by the same step, and the page stays where it is', async () => {
+  const { focusMain } = await import('./lib/focusMain.ts');
+  const { did, leave } = onPage(true, () => void focusMain());
+  assert.deepEqual(did, ['tabindex -1', 'focus {"preventScroll":true}']);
+  leave();
+  assert.equal(did.at(-1), 'no tabindex');
+  assert.match(readFileSync(join(process.cwd(), 'src/components/SkipLink.tsx'), 'utf8'), /const main = focusMain\(\);/, 'one way to do it');
+});
+
+test('[A11Y ACC-5 REFUSE] on a page with no main area it does nothing', async () => {
+  const { focusMain } = await import('./lib/focusMain.ts');
+  assert.deepEqual(onPage(false, () => void focusMain()).did, []);
 });
 
 test('[A11Y-2 control] the shared stylesheet hides the link until it has the focus', () => {

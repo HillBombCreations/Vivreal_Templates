@@ -295,7 +295,7 @@ test('[A11Y ACC-2 REFUSE] the same measure fails the site\'s hairline', () => {
 });
 
 test('[A11Y ACC-10 ALLOW] every button in the cookie notice is 44px to the finger', () => {
-  assert.match(press('{() => setDismissed(true)}').attrs.className, /\bh-11 w-11\b/);
+  assert.match(press('{onClose}').attrs.className, /\bh-11 w-11\b/);
   for (const handler of ['{onReject}', '{onAccept}']) assert.match(press(handler).attrs.className, /\brelative\b.*\bafter:absolute after:-inset-y-1 after:inset-x-0\b/, handler);
   // 16px of words: 16 above and 12 below, and nothing past the foot of the page.
   assert.match(press('{onWithdraw}').attrs.className, /\brelative\b.*\bafter:absolute after:-inset-x-3 after:-top-4 after:-bottom-3(?![.\w])/);
@@ -304,6 +304,19 @@ test('[A11Y ACC-10 ALLOW] every button in the cookie notice is 44px to the finge
 test('[A11Y ACC-5 ALLOW] an answer takes the cookie notice away, and "Cookie settings", which took its place, takes the focus', () => {
   // "Cookie settings" itself reloads the page (`withdrawConsent`), so nothing here can hold a focus for it.
   assert.deepEqual(TAGS.filter((t) => t.file === NOTICE && t.attrs.ref === '{landing}').map((t) => t.attrs.onClick), ['{onWithdraw}']);
+});
+
+/** What the X does with the focus, read from the handler it names. */
+const closes = (source: string): string => /const onClose = useCallback\(\(\) => \{([\s\S]*?)\n {2}\}, \[\]\);/.exec(source)?.[1] ?? '';
+
+test('[A11Y ACC-5 ALLOW] the X takes the cookie notice away and leaves nothing in its place, so the main area takes the focus', () => {
+  const does = closes(readFileSync(NOTICE, 'utf8'));
+  assert.match(does, /\bfocusMain\(\);/);
+  assert.match(does, /\bsetDismissed\(true\);/);
+});
+
+test('[A11Y ACC-5 REFUSE] the check fails an X that only takes the notice away', () => {
+  assert.doesNotMatch(closes('  const onClose = useCallback(() => {\n    setDismissed(true);\n  }, []);'), /focusMain/);
 });
 
 /* One main area per page (ACC-9). `PageMain` draws it on a page with a header; a screen that stands alone draws its own.

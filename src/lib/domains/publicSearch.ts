@@ -417,7 +417,7 @@ export const DOMAIN_SEARCH_COPY = Object.freeze({
   heading: 'Get the web address for your business',
   intro:
     'Type the name you want and we will tell you whether it is free and what it costs. You do not need an account to look.',
-  inputLabel: 'What address do you want?',
+  inputLabel: 'What web address do you want?',
   placeholder: 'mybusiness.com',
   submit: 'Check',
   checking: 'Checking',

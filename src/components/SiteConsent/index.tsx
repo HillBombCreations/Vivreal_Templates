@@ -21,6 +21,7 @@ import {
   type GoogleTagConfig,
 } from '@/lib/adsTag';
 import { consentBannerSentences } from '@hillbombcreations/site-renderer';
+import { focusMain } from '@/lib/focusMain';
 import { bannerPolicySentence } from './bannerPolicy';
 
 /**
@@ -190,6 +191,11 @@ export default function SiteConsent({
     },
     [gate, opts],
   );
+  // The X answers nothing, so no "Cookie settings" takes the notice's place: the page itself has the focus.
+  const onClose = useCallback(() => {
+    focusMain();
+    setDismissed(true);
+  }, []);
   const onWithdraw = useCallback(
     () => setState(withdrawConsent(gate, undefined, opts)),
     [gate, opts],
@@ -222,7 +228,7 @@ export default function SiteConsent({
           <button
             type="button"
             className="absolute right-0 top-0 grid h-11 w-11 cursor-pointer place-items-center text-xl leading-none opacity-70 hover:opacity-100 sm:right-1 sm:top-1"
-            onClick={() => setDismissed(true)}
+            onClick={onClose}
             aria-label="Close cookie consent"
           >
             &times;
