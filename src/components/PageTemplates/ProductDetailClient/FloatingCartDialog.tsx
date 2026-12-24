@@ -53,7 +53,7 @@ export default function FloatingCartDialog({
   variant,
 }: FloatingCartDialogProps) {
   const siteData = useSiteData();
-  const { cart, setOpenCartMenu } = useCartContext();
+  const { cart, openCartMenu, setOpenCartMenu } = useCartContext();
 
   const primary = siteData?.primary ?? "var(--primary,#365b99)";
   const siteLogo = siteData?.logo?.currentFile?.source || "/logo.png";
@@ -71,6 +71,8 @@ export default function FloatingCartDialog({
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   // The button the shopper pressed to add the item; every close returns here.
   const openerRef = useRef<HTMLElement | null>(null);
+  // This close is on the way to the cart.
+  const toCartRef = useRef(false);
   const eventsRef = useRef<AddedCardEvent[]>([]);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -133,10 +135,18 @@ export default function FloatingCartDialog({
     return clearTimer;
   }, [open, held, record]);
 
+  // The cart opened from the page's header takes over from the card, which would sit over its buttons. Not while a
+  // checkout starts: its failure would go unsaid.
+  useEffect(() => {
+    if (open && openCartMenu && !loadingCheckout) onClose();
+    // Only the cart opening does this: a checkout that fails under an open cart still says so.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openCartMenu]);
+
   const handleOpenCart = () => {
     if (disableButtons) return;
+    toCartRef.current = true;
     onClose();
-    setOpenCartMenu(true);
   };
 
   const onCheckout = async () => {
@@ -209,7 +219,12 @@ export default function FloatingCartDialog({
           }}
           onCloseAutoFocus={(e) => {
             e.preventDefault();
+            const toCart = toCartRef.current;
+            toCartRef.current = false;
+            if (openCartMenu) return;
             openerRef.current?.focus();
+            // Last, so the cart takes the focus from there and gives it back there when it closes.
+            if (toCart) setOpenCartMenu(true);
           }}
           // A computer's card sits beside the page: clicking the page never dismisses it.
           onInteractOutside={(e) => {

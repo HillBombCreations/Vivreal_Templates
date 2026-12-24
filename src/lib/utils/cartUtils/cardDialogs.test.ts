@@ -110,6 +110,38 @@ test("[A11Y ACC-5 ALLOW] a checkout that took longer than those 10 s and did not
   assert.equal(cartUtils.cardCloseAt(slow.filter((e) => e.type !== "hold")), 12_100);
 });
 
+/** What the card does as the cart opens from the page's header, and what makes it look again. */
+const cartOpens = (src: string): string[] => /if \((open && openCartMenu[^)]*)\) onClose\(\);\s*\}, \[([^\]]*)\]\);/.exec(src)?.slice(1) ?? [];
+
+test("[A11Y ACC-5 ALLOW] the card goes when the cart opens from the header, so its line never sits over the cart's buttons", () => {
+  // Not while a checkout starts: its failure would then go unsaid. Nor when one fails under an open cart.
+  assert.deepEqual(cartOpens(code(CARD)), ["open && openCartMenu && !loadingCheckout", "openCartMenu"]);
+});
+
+test("[A11Y ACC-5 REFUSE] the check fails a card that also goes as a checkout fails under the open cart", () => {
+  assert.notDeepEqual(cartOpens("useEffect(() => {\n    if (open && openCartMenu && !loadingCheckout) onClose();\n  }, [openCartMenu, loadingCheckout]);"), ["open && openCartMenu && !loadingCheckout", "openCartMenu"]);
+});
+
+/** The steps the card takes as it closes, in order. */
+const closing = (src: string): string[] =>
+  (/onCloseAutoFocus=\{\(e\) => \{([\s\S]*?)\n {10}\}\}/.exec(src)?.[1] ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
+/** The opener has the focus before the cart opens, so the cart returns it there; an open cart keeps it. */
+const handsOver = (steps: string[]): boolean => {
+  const [kept, back, opens] = ["if (openCartMenu) return;", "openerRef.current?.focus();", "if (toCart) setOpenCartMenu(true);"].map((s) => steps.indexOf(s));
+  return kept >= 0 && kept < back && back < opens;
+};
+
+test("[A11Y ACC-5 ALLOW] View cart: the card gives the focus back first, and then the cart opens and takes it", () => {
+  const src = code(CARD);
+  assert.ok(handsOver(closing(src)), closing(src).join(" / "));
+  assert.match(src, /const handleOpenCart = \(\) => \{\s*if \(disableButtons\) return;\s*toCartRef\.current = true;\s*onClose\(\);\s*\};/, "one way to the cart");
+});
+
+test("[A11Y ACC-5 REFUSE] the check fails a card that takes the focus from the cart it opened", () => {
+  assert.ok(!handsOver(["e.preventDefault();", "openerRef.current?.focus();"]));
+  assert.ok(!handsOver(["if (openCartMenu) return;", "if (toCart) setOpenCartMenu(true);", "openerRef.current?.focus();"]));
+});
+
 test("[A11Y ACC-5 ALLOW] the card's line is the approved one, and it names the button that is there", () => {
   assert.equal(cartUtils.ADDED_CARD_CHECKOUT_FAILED, "We could not start checkout. Everything is still in your cart. Press View cart and check out from there.");
   assert.ok(cartUtils.viewCartLabel(2).startsWith("View cart"));
