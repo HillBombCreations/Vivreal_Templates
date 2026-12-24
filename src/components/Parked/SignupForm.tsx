@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import {
   EMAIL_LABEL,
   EMAIL_PLACEHOLDER,
@@ -32,16 +32,27 @@ const MESSAGE_FOR_CODE: Record<SubscribeErrorCode, string> = {
 export function ParkedSignupForm({ businessName }: { businessName: string }) {
   const emailId = useId();
   const honeypotId = useId();
+  const errorId = useId();
+  const boxRef = useRef<HTMLInputElement>(null);
+  const doneRef = useRef<HTMLParagraphElement>(null);
   const [state, setState] = useState<FormState>('idle');
   const [message, setMessage] = useState<string | null>(null);
+  const [wrongEmail, setWrongEmail] = useState(false);
+  const sending = state === 'sending';
+
+  // The form leaves when it is sent, so the focus goes to the line that replaced it.
+  useEffect(() => {
+    if (state === 'done') doneRef.current?.focus();
+  }, [state]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (state === 'sending') return;
+    if (sending) return;
 
     const form = new FormData(event.currentTarget);
     setState('sending');
     setMessage(null);
+    setWrongEmail(false);
 
     try {
       const response = await fetch(sitePath(SUBSCRIBE_PATH), {
@@ -60,8 +71,13 @@ export function ParkedSignupForm({ businessName }: { businessName: string }) {
       }
 
       const body: unknown = await response.json().catch(() => null);
+      const code = readErrorCode(body);
       setState('error');
-      setMessage(MESSAGE_FOR_CODE[readErrorCode(body)]);
+      setMessage(MESSAGE_FOR_CODE[code]);
+      if (code === 'invalid_email') {
+        setWrongEmail(true);
+        boxRef.current?.focus();
+      }
     } catch {
       // The visitor lost their connection, or we did. Either way they can try again.
       setState('error');
@@ -71,7 +87,7 @@ export function ParkedSignupForm({ businessName }: { businessName: string }) {
 
   if (state === 'done') {
     return (
-      <p className="status status-done" role="status">
+      <p ref={doneRef} tabIndex={-1} className="status status-done" role="status">
         {message}
       </p>
     );
@@ -88,6 +104,7 @@ export function ParkedSignupForm({ businessName }: { businessName: string }) {
 
       <div className="field-row">
         <input
+          ref={boxRef}
           id={emailId}
           className="field"
           type="email"
@@ -96,10 +113,13 @@ export function ParkedSignupForm({ businessName }: { businessName: string }) {
           autoComplete="email"
           inputMode="email"
           required
-          disabled={state === 'sending'}
+          // Never `disabled` while it sends: a browser drops the focus from a control switched off under it.
+          readOnly={sending}
+          aria-invalid={wrongEmail || undefined}
+          aria-describedby={message ? errorId : undefined}
         />
-        <button className="submit" type="submit" disabled={state === 'sending'}>
-          {state === 'sending' ? SUBMIT_PENDING_LABEL : SUBMIT_LABEL}
+        <button className="submit" type="submit" aria-disabled={sending || undefined}>
+          {sending ? SUBMIT_PENDING_LABEL : SUBMIT_LABEL}
         </button>
       </div>
 
@@ -112,7 +132,7 @@ export function ParkedSignupForm({ businessName }: { businessName: string }) {
       <p className="consent">{consentLine(businessName)}</p>
 
       {message ? (
-        <p className="status status-error" role="alert">
+        <p id={errorId} className="status status-error" role="alert">
           {message}
         </p>
       ) : null}

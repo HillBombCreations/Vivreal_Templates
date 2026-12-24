@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import Link from 'next/link';
 import {
   runConsentMount,
@@ -167,11 +167,29 @@ export default function SiteConsent({
     };
   }, [vivrealOwnSite, gate, vendors, ga, opts]);
 
+  // An answer takes the notice away, so the focus goes to "Cookie settings", which took its place. A press with a
+  // pointer leaves the page where it was scrolled.
+  const landing = useRef<HTMLButtonElement>(null);
+  const pressed = useRef<FocusOptions | null>(null);
+  useEffect(() => {
+    if (pressed.current) landing.current?.focus(pressed.current);
+    pressed.current = null;
+  }, [state]);
+
   const onAccept = useCallback(
-    () => setState(grantConsent(gate, vendors, ga, opts)),
+    (event: MouseEvent) => {
+      pressed.current = { preventScroll: event.detail > 0 };
+      setState(grantConsent(gate, vendors, ga, opts));
+    },
     [gate, vendors, ga, opts],
   );
-  const onReject = useCallback(() => setState(denyConsent(gate, opts)), [gate, opts]);
+  const onReject = useCallback(
+    (event: MouseEvent) => {
+      pressed.current = { preventScroll: event.detail > 0 };
+      setState(denyConsent(gate, opts));
+    },
+    [gate, opts],
+  );
   const onWithdraw = useCallback(
     () => setState(withdrawConsent(gate, undefined, opts)),
     [gate, opts],
@@ -203,14 +221,14 @@ export default function SiteConsent({
         >
           <button
             type="button"
-            className="absolute cursor-pointer right-3 top-3 sm:right-4 sm:top-4 text-xl leading-none opacity-70 hover:opacity-100 focus:outline-none focus:ring-2"
+            className="absolute right-0 top-0 grid h-11 w-11 cursor-pointer place-items-center text-xl leading-none opacity-70 hover:opacity-100 sm:right-1 sm:top-1"
             onClick={() => setDismissed(true)}
             aria-label="Close cookie consent"
           >
             &times;
           </button>
           <div className="mb-2 flex min-h-0 flex-1 flex-col">
-            <h2 id="vr-consent-title" className="text-base sm:text-lg font-semibold leading-none tracking-tight mb-1 pr-6 shrink-0">
+            <h2 id="vr-consent-title" className="text-base sm:text-lg font-semibold leading-none tracking-tight mb-1 pr-8 shrink-0">
               We use cookies
             </h2>
             {/*
@@ -245,18 +263,21 @@ export default function SiteConsent({
             <button
               type="button"
               onClick={onReject}
-              className="rounded-md border px-4 py-2 text-sm cursor-pointer"
-              style={{ color: 'var(--primary, inherit)' }}
+              className="relative rounded-md border px-4 py-2 text-sm cursor-pointer after:absolute after:-inset-y-1 after:inset-x-0"
+              style={{
+                color: 'var(--accent-readable, inherit)',
+                borderColor: 'color-mix(in srgb, var(--text-primary, #111111) 85%, transparent)',
+              }}
             >
               Reject
             </button>
             <button
               type="button"
               onClick={onAccept}
-              className="rounded-md px-4 py-2 text-sm cursor-pointer"
+              className="relative rounded-md px-4 py-2 text-sm cursor-pointer after:absolute after:-inset-y-1 after:inset-x-0"
               style={{
                 background: 'var(--primary, #111111)',
-                color: 'var(--text-inverse, #ffffff)',
+                color: 'var(--inverse-readable, var(--text-inverse, #ffffff))',
               }}
             >
               Accept
@@ -275,9 +296,10 @@ export default function SiteConsent({
     return (
       <div className="w-full py-3 text-center text-xs opacity-70">
         <button
+          ref={landing}
           type="button"
           onClick={onWithdraw}
-          className="underline cursor-pointer"
+          className="relative underline cursor-pointer after:absolute after:-inset-x-3 after:-top-4 after:-bottom-3"
           aria-label="Cookie settings. Withdraw or change your consent"
         >
           Cookie settings

@@ -152,6 +152,43 @@ test('[A11Y ACC-2 REFUSE] the check sees white words by class and by style, and 
   assert.equal(seen('<button style={{ background: primary, color: labelInkOnFill(primary) }}>x</button>'), 0);
 });
 
+/** The brand colour as words, straight from the site: `--accent-readable` is the shade of it that reads. */
+const RAW_BRAND_WORDS = /\bcolor: *["'`]var\(--(?:primary|secondary)\b|(?:^|[\s"`])text-\[(?:color:)?var\(--(?:primary|secondary)\b/;
+/** The site's own light words on its brand colour: `--inverse-readable` steps in where the two do not go together. */
+const RAW_INVERSE = /(?<!--inverse-readable, ?)var\(--text-inverse\b/;
+const styled = (t: JsxTag): string => `${t.attrs.className ?? ''} ${t.attrs.style ?? ''}`;
+
+test('[A11Y ACC-2 ALLOW] words in the brand colour, and words on it, go through the tokens that read', () => {
+  assert.ok(TAGS.some((t) => /var\(--inverse-readable/.test(styled(t))), 'control: words on the brand colour were read');
+  assert.deepEqual(TAGS.filter((t) => RAW_BRAND_WORDS.test(t.attrs.style ?? '') || RAW_BRAND_WORDS.test(t.attrs.className ?? '')).map(where), []);
+  assert.deepEqual(TAGS.filter((t) => RAW_INVERSE.test(styled(t))).map(where), []);
+});
+
+test('[A11Y ACC-2 REFUSE] the check sees the raw brand as words and the raw light words on it', () => {
+  assert.match("{ color: 'var(--primary, inherit)' }", RAW_BRAND_WORDS);
+  assert.match('"px-4 text-[var(--primary)]"', RAW_BRAND_WORDS);
+  assert.doesNotMatch("{ background: 'var(--primary, #111111)', borderColor: 'var(--primary)' }", RAW_BRAND_WORDS);
+  assert.match("{ color: 'var(--text-inverse, #ffffff)' }", RAW_INVERSE);
+  assert.doesNotMatch("{ color: 'var(--inverse-readable, var(--text-inverse, #ffffff))' }", RAW_INVERSE);
+});
+
+/** `styleVariant: 'compact'` turns the first screen's sign-up button white and its words the brand colour. */
+const capOnWhite = (css: string): number => {
+  const own = css.lastIndexOf('color: var(--primary, #365b99) !important');
+  const capped = /color: oklch\(from var\(--primary, #365b99\) min\(l, (0\.\d+)\) c h\) !important/.exec(css.slice(own));
+  return own >= 0 && capped ? Number(capped[1]) : 1;
+};
+
+test('[A11Y ACC-2 ALLOW] the brand colour as words on a white button is never lighter than reads on white', () => {
+  assert.ok(capOnWhite(readFileSync('src/styles/globals.css', 'utf8')) <= 0.51);
+});
+
+test('[A11Y ACC-2 REFUSE] the check sees the brand colour with no cap, and a cap that is too light', () => {
+  const rule = 'button { color: var(--primary, #365b99) !important; }';
+  assert.equal(capOnWhite(rule), 1);
+  assert.equal(capOnWhite(`${rule} button { color: oklch(from var(--primary, #365b99) min(l, 0.7) c h) !important; }`), 0.7);
+});
+
 /** An opaque white ground, not one a hover brings. */
 const WHITE_GROUND = /(?:^|[\s"`])bg-white(?![\w/-])/;
 const whiteGround = (t: JsxTag): boolean => WHITE_GROUND.test(t.attrs.className ?? '');
@@ -221,6 +258,52 @@ test('[A11Y ACC-4 REFUSE] the check sees a field whose only words are its hint, 
   assert.equal(nameless('<form><input type="email" placeholder="Enter your email" /></form>'), 1);
   assert.equal(nameless('<form><label htmlFor={otherId}>Email</label><input id={emailId} /></form>'), 1, 'a label tied to something else');
   assert.equal(nameless('<form><label htmlFor={emailId}>Email</label><input id={emailId} /></form>'), 0);
+});
+
+/* A control switched off under the focus drops it, and the next Tab starts at the top of the page (ACC-5).
+   While it works it stays reachable: `aria-disabled`, a handler that does nothing, `readOnly` on a box. */
+
+const CONTROL = /^(?:button|input|select|textarea)$/;
+const switchedOff = (t: JsxTag): boolean => CONTROL.test(t.tag) && 'disabled' in t.attrs;
+
+test('[A11Y ACC-5 ALLOW] no control is switched off while it works', () => {
+  assert.ok(TAGS.filter((t) => 'aria-disabled' in t.attrs).length >= 4, 'control: the controls that say they are busy were read');
+  assert.deepEqual(TAGS.filter(switchedOff).map(where), []);
+});
+
+test('[A11Y ACC-5 REFUSE] the check sees a switched-off button, and lets one that only says so through', () => {
+  const seen = (source: string): number => jsxTags(source).filter(switchedOff).length;
+  assert.equal(seen('<button type="submit" disabled={sending}>Send</button>'), 1);
+  assert.equal(seen('<button type="submit" aria-disabled={sending}>Send</button>'), 0);
+});
+
+/* The cookie notice's buttons: an edge that reads (ACC-2) and a 44px box (ACC-10). */
+
+const NOTICE = 'src/components/SiteConsent/index.tsx';
+const press = (handler: string): JsxTag => TAGS.find((t) => t.file === NOTICE && t.attrs.onClick === handler)!;
+const lightest = (percent: number): number =>
+  Math.min(...Object.values(PALETTES).map((site) => drawnRatio(site['text-primary'] ?? '#111111', site.surface ?? '#ffffff', percent / 100) ?? 0));
+
+test('[A11Y ACC-2 ALLOW] the edge of "Reject" is the site\'s own words at a strength that reads on every ground', () => {
+  const edge = /borderColor: 'color-mix\(in srgb, var\(--text-primary, #111111\) (\d+)%, transparent\)'/.exec(press('{onReject}').attrs.style ?? '');
+  assert.ok(edge, 'it names its own edge');
+  assert.ok(lightest(Number(edge[1])) >= 3, `${lightest(Number(edge[1]))}`);
+});
+
+test('[A11Y ACC-2 REFUSE] the same measure fails the site\'s hairline', () => {
+  assert.ok(lightest(15) < 3, `${lightest(15)}`);
+});
+
+test('[A11Y ACC-10 ALLOW] every button in the cookie notice is 44px to the finger', () => {
+  assert.match(press('{() => setDismissed(true)}').attrs.className, /\bh-11 w-11\b/);
+  for (const handler of ['{onReject}', '{onAccept}']) assert.match(press(handler).attrs.className, /\brelative\b.*\bafter:absolute after:-inset-y-1 after:inset-x-0\b/, handler);
+  // 16px of words: 16 above and 12 below, and nothing past the foot of the page.
+  assert.match(press('{onWithdraw}').attrs.className, /\brelative\b.*\bafter:absolute after:-inset-x-3 after:-top-4 after:-bottom-3(?![.\w])/);
+});
+
+test('[A11Y ACC-5 ALLOW] an answer takes the cookie notice away, and "Cookie settings", which took its place, takes the focus', () => {
+  // "Cookie settings" itself reloads the page (`withdrawConsent`), so nothing here can hold a focus for it.
+  assert.deepEqual(TAGS.filter((t) => t.file === NOTICE && t.attrs.ref === '{landing}').map((t) => t.attrs.onClick), ['{onWithdraw}']);
 });
 
 /* One main area per page (ACC-9). `PageMain` draws it on a page with a header; a screen that stands alone draws its own.

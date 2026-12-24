@@ -134,11 +134,13 @@ export default function FloatingCartDialog({
   }, [open, loadingCheckout, onClose]);
 
   const handleOpenCart = () => {
+    if (disableButtons) return;
     onClose();
     setOpenCartMenu(true);
   };
 
   const onCheckout = async () => {
+    if (disableButtons) return;
     // Owner ideas T13/T15: with a note, a pickup time, a minimum or a choice
     // of pickup and delivery, the shopper decides in the cart, so this quick
     // card opens it instead of skipping straight past those choices.
@@ -231,8 +233,8 @@ export default function FloatingCartDialog({
             <Dialog.Close asChild>
               <button
                 type="button"
-                disabled={loadingCheckout}
-                className="h-11 w-11 shrink-0 cursor-pointer rounded-full grid place-items-center hover:bg-black/5 transition disabled:opacity-60"
+                aria-disabled={loadingCheckout || undefined}
+                className="h-11 w-11 shrink-0 cursor-pointer rounded-full grid place-items-center hover:bg-black/5 transition aria-disabled:opacity-60"
                 aria-label="Close"
               >
                 <X className="h-4 w-4" />
@@ -262,16 +264,16 @@ export default function FloatingCartDialog({
             <button
               type="button"
               onClick={handleOpenCart}
-              disabled={disableButtons}
-              className="h-11 rounded-xl cursor-pointer border border-black/50 bg-white text-sm font-semibold shadow-sm transition disabled:opacity-60"
+              aria-disabled={disableButtons || undefined}
+              className="h-11 rounded-xl cursor-pointer border border-black/50 bg-white text-sm font-semibold shadow-sm transition aria-disabled:opacity-60"
             >
               {viewCartLabel(cartCount)}
             </button>
             <button
               type="button"
               onClick={onCheckout}
-              disabled={disableButtons}
-              className="h-11 rounded-xl text-sm font-semibold shadow-sm transition disabled:opacity-60 inline-flex items-center justify-center gap-2"
+              aria-disabled={disableButtons || undefined}
+              className="h-11 rounded-xl text-sm font-semibold shadow-sm transition aria-disabled:opacity-60 inline-flex items-center justify-center gap-2"
               style={{ background: primary, color: labelInkOnFill(siteData?.primary ?? "#365b99") }}
             >
               {loadingCheckout ? (

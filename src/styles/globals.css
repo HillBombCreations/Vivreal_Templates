@@ -359,3 +359,10 @@
   background: #ffffff !important;
   color: var(--primary, #365b99) !important;
 }
+/* A pale brand does not read on that white (ACC-2): the same hue, capped at the lightest
+   that reads there for every colour there is (0.51, worst case pure green at 4.67). A darker brand is untouched. */
+@supports (color: oklch(from red l c h)) {
+  [data-style-variant="compact"] button[type="submit"].py-2\.5 {
+    color: oklch(from var(--primary, #365b99) min(l, 0.51) c h) !important;
+  }
+}
