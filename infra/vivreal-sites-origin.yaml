@@ -77,6 +77,21 @@ Parameters:
     Description: >-
       The server function's memory in MB. build-idle always passes it from the repository variable
       SITES_SERVER_MEMORY_MB (2,048, M1b) and refuses when that is unset, so this default is never what a build uses.
+  ServerReservedConcurrency:
+    Type: Number
+    Default: 100
+    MinValue: 11
+    Description: >-
+      How many requests the server may answer at once: its share of the account's concurrency limit. Raised by a
+      parameter-only update of the running stack, with no template change and no build; every release keeps the
+      stack's value. build-idle refuses a number that leaves the account under 100 unreserved.
+  ServerConcurrencyAlarmThreshold:
+    Type: Number
+    Default: 80
+    MinValue: 1
+    Description: >-
+      The concurrency that rings the server's concurrency alarm: 80% of ServerReservedConcurrency, moved with it in the
+      same update. build-idle refuses a threshold that is not below ServerReservedConcurrency.
   UnknownHostThreshold:
     Type: Number
     Default: 1000
@@ -234,14 +249,13 @@ Resources:
 
   # The zip from the release commit, run by the AWS Lambda Web Adapter (layer pinned) through run.sh, which starts the
   # handler wrapper (scripts/lambda/serve.cjs) over Next's standalone server. Every setting is a NAME, never a value.
-  # TPL-SIZING: ReservedConcurrentExecutions 400 (site-server-capacity plan S1, T1; was 100). One browser's cold load
-  # of the busiest stored page is about 16 parallel requests (S4: 10 throttled it, 6 answers 429), so 100 held about
-  # six cold loads at once and a crowd throttled the server; past 400 the edge fails over to the busy page. The
-  # account limit must read 2,000 or more before build-idle applies this (plan S2, D-4: at 1,000 the unreserved pool
-  # would fall to 84, under AWS's floor of 100). R-ATLAS-HEADROOM: the server opens no database connection (it reads
-  # through the Client API), so Atlas is not the bound. MemorySize is the variable SITES_SERVER_MEMORY_MB (2,048, M1b),
-  # passed by build-idle. F-TPL-7: only a page query a page may read renders per request; tracking tags alone answer
-  # from the cached page.
+  # TPL-SIZING: ReservedConcurrentExecutions is the parameter ServerReservedConcurrency, 100 unless the stack was raised.
+  # One browser's cold load of the busiest stored page is about 16 parallel requests (S4: 10 throttled it, 6 answers
+  # 429), so 100 holds about six cold loads at once; past it the edge fails over to the busy page. The bound is the
+  # account's limit, of which AWS keeps 100 unreserved: build-idle reads what is free and refuses a number past that.
+  # R-ATLAS-HEADROOM: the server opens no database connection (it reads through the Client API), so Atlas is not the
+  # bound. MemorySize is the variable SITES_SERVER_MEMORY_MB (2,048, M1b), passed by build-idle. F-TPL-7: only a page
+  # query a page may read renders per request; tracking tags alone answer from the cached page.
   ServerFunction:
     Type: AWS::Lambda::Function
     Condition: ServerOn
@@ -258,7 +272,7 @@ Resources:
       Handler: run.sh
       MemorySize: !Ref ServerMemorySize
       Timeout: 30
-      ReservedConcurrentExecutions: 400
+      ReservedConcurrentExecutions: !Ref ServerReservedConcurrency
       Role: !GetAtt ServerRole.Arn
       Layers:
         - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:753240598075:layer:LambdaAdapterLayerArm64:30'
@@ -484,9 +498,9 @@ Resources:
       ActionsEnabled: !If [UnknownHostActionsOn, true, false]
       AlarmActions: [!Ref AlarmTopicArn]
 
-  # Plan 9.3 row 12 (A4): the origin's concurrency at 80% of its reserved 400 (site-server-capacity S12: 320; M7's
-  # p99.9 is 32, so it stays quiet). No data until traffic, and a breach then is a real throttle risk on a live site,
-  # so actions are on at creation.
+  # Plan 9.3 row 12 (A4): the origin's concurrency at 80% of what it reserves (80 of 100; M7's p99.9 is 32, so it stays
+  # quiet), a parameter that moves with the reservation. No data until traffic, and a breach then is a real throttle
+  # risk on a live site, so actions are on at creation.
   ServerConcurrencyAlarm:
     Type: AWS::CloudWatch::Alarm
     Condition: ServerOn
@@ -502,7 +516,7 @@ Resources:
       Period: 60
       EvaluationPeriods: 3
       DatapointsToAlarm: 2
-      Threshold: 320
+      Threshold: !Ref ServerConcurrencyAlarmThreshold
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       ActionsEnabled: true
