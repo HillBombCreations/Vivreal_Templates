@@ -10,9 +10,11 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import * as cartUtils from "./index.ts";
+import { drawnRatio } from "@hillbombcreations/site-renderer/contrast";
 import { buttonTagBefore, classTokens, drawCart, engineSource } from "../../../testSupport/cartWindowRender.ts";
+import { jsxTags, type JsxTag } from "../../../testSupport/jsxSweep.ts";
 
 const CARD = new URL("../../../components/PageTemplates/ProductDetailClient/FloatingCartDialog.tsx", import.meta.url);
 const PANEL = new URL("../../../components/Navigation/CartDialog.tsx", import.meta.url);
@@ -84,4 +86,91 @@ test("T-3 REFUSE: no hand-built section role=dialog and no overlay of its own", 
   const src = code(PANEL);
   assert.doesNotMatch(src, /<section\s+role="dialog"/);
   assert.doesNotMatch(src, HAND_BUILT_OVERLAY);
+});
+
+/* A checkout that did not start says so in the card (ACC-5), and the card waits to be read. */
+
+test("[A11Y ACC-5 ALLOW] a held card never closes itself, whatever the shopper does, and gets its 10 s back when it is let go", () => {
+  const held = [{ type: "open", at: 0 }, { type: "hold", at: 3_000 }] as const;
+  assert.equal(cartUtils.cardCloseAt(held), null);
+  assert.equal(cartUtils.cardCloseAt([...held, { type: "pointerenter", at: 4_000 }, { type: "pointerleave", at: 5_000 }, { type: "focusin", at: 6_000 }, { type: "focusout", at: 7_000 }]), null);
+  assert.equal(cartUtils.cardCloseAt([...held, { type: "release", at: 60_000 }]), 70_000);
+  assert.equal(cartUtils.cardCloseAt([...held, { type: "focusin", at: 4_000 }, { type: "release", at: 60_000 }]), null, "the shopper is still in it");
+});
+
+test("[A11Y ACC-5 REFUSE] letting go of a card nothing held does not start its clock again", () => {
+  assert.equal(cartUtils.cardCloseAt([{ type: "open", at: 0 }, { type: "release", at: 9_000 }]), 10_000);
+});
+
+test("[A11Y ACC-5 ALLOW] a checkout that took longer than those 10 s and did not start leaves the card open", () => {
+  // The walk of a slow failure: pressed at 2 s with the pointer, which left at once; the answer came at 25 s.
+  const slow = [{ type: "open", at: 0 }, { type: "pointerenter", at: 1_000 }, { type: "hold", at: 2_000 }, { type: "pointerleave", at: 2_100 }] as const;
+  assert.equal(cartUtils.cardCloseAt(slow), null);
+  // The same events with nothing holding the card: it would have closed at 12.1 s, before the line was drawn.
+  assert.equal(cartUtils.cardCloseAt(slow.filter((e) => e.type !== "hold")), 12_100);
+});
+
+test("[A11Y ACC-5 ALLOW] the card's line is the approved one, and it names the button that is there", () => {
+  assert.equal(cartUtils.ADDED_CARD_CHECKOUT_FAILED, "We could not start checkout. Everything is still in your cart. Press View cart and check out from there.");
+  assert.ok(cartUtils.viewCartLabel(2).startsWith("View cart"));
+});
+
+test("[A11Y ACC-5 ALLOW] the card is held while a checkout starts and while the line shows, and by nothing else", () => {
+  const src = code(CARD);
+  assert.match(src, /const held = loadingCheckout \|\| checkoutFailed;/);
+  assert.match(src, /record\(held \? "hold" : "release"\);/);
+  assert.match(src, /const checkoutFailed = failedCart === cart;/, "another cart takes the line away");
+  assert.doesNotMatch(src, /\bsetCart\b/, "a failed checkout leaves the cart as it was");
+});
+
+const cardTags = (): JsxTag[] => jsxTags(readFileSync(CARD, "utf8"));
+const saysSo = (tags: JsxTag[]): JsxTag | undefined => tags.find((t) => t.attrs.role === '"alert"');
+
+test("[A11Y ACC-5 ALLOW] the card draws that line under its buttons, spoken as it appears, tied to Checkout, in an ink that reads", () => {
+  const tags = cardTags();
+  const line = saysSo(tags);
+  assert.ok(line, "a line with role=alert");
+  const checkout = tags.findIndex((t) => t.attrs.onClick === "{onCheckout}");
+  assert.ok(checkout >= 0 && tags.indexOf(line) > checkout, "after both buttons");
+  assert.equal(tags[checkout].attrs["aria-describedby"], `{checkoutFailed ? ${line.attrs.id.slice(1, -1)} : undefined}`);
+  const ink = /\btext-\[(#[0-9a-f]{6})\]/.exec(line.attrs.className ?? "")?.[1];
+  assert.ok(ink, "its own ink: a dark shop's is light");
+  // On a computer the card is white at 90%, and a black page under it leaves #e6e6e6.
+  for (const ground of ["#ffffff", "#e6e6e6"]) assert.ok((drawnRatio(ink, ground, 1) ?? 0) >= 4.5, `${ink} on ${ground}`);
+});
+
+test("[A11Y ACC-5 REFUSE] the search for the line sees a card without one", () => {
+  assert.equal(saysSo(jsxTags('<div><button type="button" onClick={onCheckout}>Checkout</button><p className="text-xs">Hint</p></div>')), undefined);
+});
+
+/** The files that start a checkout and what each does with a failure: `true` when it puts words on screen. */
+const DOORS = ["../../../components/Navigation/CartDialog.tsx", "../../../components/PageTemplates/ProductDetailClient/FloatingCartDialog.tsx", "../../cartAdapter.ts"];
+const speaks = (src: string): boolean => {
+  const at = src.indexOf("await handleCheckout(");
+  const handled = src.slice(src.indexOf("catch (", at));
+  return at >= 0 && /setCheckoutError\(checkoutRefusalLine\(|setFailedCart\(cart\)|description: checkoutFailureWords\(/.test(handled);
+};
+
+test("[A11Y ACC-5 ALLOW] every place a checkout starts puts its failure on screen, and there are three", () => {
+  const src = new URL("../../../", import.meta.url);
+  const starts = readdirSync(src, { recursive: true, encoding: "utf8" })
+    .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f))
+    .filter((f) => /\bawait handleCheckout\(|\/api\/checkout"\)/.test(readFileSync(new URL(f.replaceAll("\\", "/"), src), "utf8")));
+  // `cartUtils` holds the one request itself.
+  assert.deepEqual(starts.map((f) => f.replaceAll("\\", "/")).sort(), [
+    "components/Navigation/CartDialog.tsx",
+    "components/PageTemplates/ProductDetailClient/FloatingCartDialog.tsx",
+    "lib/cartAdapter.ts",
+    "lib/utils/cartUtils/index.ts",
+  ]);
+  for (const door of DOORS) assert.ok(speaks(code(new URL(door, import.meta.url))), door);
+});
+
+test("[A11Y ACC-5 REFUSE] a failure that only reaches the console is not on screen", () => {
+  assert.equal(speaks('try { await handleCheckout({ cart }); } catch (error) { console.error("Checkout error:", error); }'), false);
+});
+
+test("[A11Y ACC-5 ALLOW] Checkout on a cart emptied behind the card opens the cart, which says it is empty", () => {
+  // `handleCheckout` sends nothing for an empty cart and returns, which used to close the card with no word.
+  assert.match(code(CARD), /if \(Object\.keys\(cart\)\.length === 0\) \{\s*handleOpenCart\(\);\s*return;/);
 });
