@@ -165,18 +165,18 @@ test('[N1 REFUSE] on a treated page both wrappers mount the band inside the trea
   // treatment or chosen background on its own wrapper, and the Studio draws
   // the band inside it. These wrappers mount the band outside it, so on a
   // Tinted page the title sat on the plain site colour. The band and the body
-  // now share one element carrying composePage's wrapper style
-  // (`pageTreatmentStyle`, held to the renderer in pageTreatment.test.ts).
+  // now share one element carrying composePage's wrapper style, from the
+  // engine's own `pageWrapperStyle` (`titleBandTreatment.test.ts`), never a copy.
   for (const [name, relative] of Object.entries(SOURCES)) {
     const source = code(relative);
     assert.match(
       source,
-      /import\s*\{[^}]*\bresolvePagePalette\b[^}]*\}\s*from\s*["']@hillbombcreations\/site-renderer["']/,
-      `${name} must resolve the treatment with the renderer's own palette resolver`,
+      /import\s*\{[^}]*\bpageWrapperStyle\b[^}]*\}\s*from\s*["']@hillbombcreations\/site-renderer["']/,
+      `${name} must take the treated area's style from the engine, not restate it`,
     );
     assert.match(
       source,
-      /const bandTreatment = showTransitionalTitleBand\s*\?\s*pageTreatmentStyle\(composedPage as unknown as RendererPageConfig, siteData, resolvePagePalette\)\s*:\s*undefined;/,
+      /const bandTreatment = showTransitionalTitleBand\s*\?\s*pageWrapperStyle\(composedPage as unknown as RendererPageConfig, siteData\)\s*:\s*undefined;/,
       `${name} does not compute the band's treatment from the page`,
     );
     assert.match(
@@ -364,9 +364,9 @@ const DARK_HTML =
   'color-mix(in srgb, #0f1729 88%, var(--primary, #111)))">' +
   '<div class="content-grid pt-32 pb-16 text-center">' +
   '<h1 class="text-3xl md:text-5xl font-bold tracking-tight" ' +
-  'style="color:var(--text-inverse, #ffffff);font-family:var(--font-display)">About us</h1>' +
+  'style="color:var(--vr-on-dark, var(--text-inverse, #ffffff));font-family:var(--font-display)">About us</h1>' +
   '<p class="mt-4 text-base md:text-lg max-w-2xl mx-auto leading-relaxed" ' +
-  'style="color:color-mix(in srgb, var(--text-inverse, #fff) 70%, transparent)">Who we are</p>' +
+  'style="color:color-mix(in srgb, var(--vr-on-dark, var(--text-inverse, #fff)) 70%, transparent)">Who we are</p>' +
   '</div></div>';
 
 const bandPage = { labels: { title: 'About us', subtitle: 'Who we are' } };
@@ -377,7 +377,7 @@ test("the renderer's light-chrome band is byte-identical to the one this file us
   assert.equal(html, LIGHT_HTML);
 });
 
-test("the renderer's dark-chrome band is byte-identical too", () => {
+test("the renderer's dark-chrome band is byte-identical too, and takes the site's words for a dark band first (engine 1.111.0)", () => {
   const html = renderToStaticMarkup(TitleBand({ page: bandPage, chrome: 'dark' }));
   assert.ok(html.length > 100, 'TitleBand rendered nothing; the rest of this test would be vacuous');
   assert.equal(html, DARK_HTML);

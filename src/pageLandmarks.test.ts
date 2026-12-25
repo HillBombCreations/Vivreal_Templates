@@ -5,7 +5,7 @@
  * run are replaced (`testSupport/pageRouteLoader.mjs`).
  *
  * The contract is the engine's from 1.111.0: this repo draws the main area (`components/PageMain`), the
- * engine draws none. The installed engine still draws its own on the pages in `WAITS_FOR_ENGINE`.
+ * engine draws none.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { register } from 'node:module';
@@ -130,20 +130,6 @@ const CASES: Record<string, Case> = {
   'an error, whole page': { file: 'global-error.tsx', error: new Error('x'), alone: true },
   'a site past its limit': { file: 'error.tsx', error: { status: 402 }, alone: true },
 };
-
-/**
- * Pages where the INSTALLED engine draws a main area of its own inside this repo's. Empty this list in
- * the change that installs 1.111.0: a page on it that has one main area fails.
- */
-const WAITS_FOR_ENGINE = new Set<string>([
-  'page: static',
-  'page: shows',
-  'page: team',
-  'page: checkout-cancel',
-  'page: schedule',
-  'page: menu',
-  'page: collection-list',
-]);
 
 /* ------------------------------------------------------------------ reading a drawn page */
 
@@ -289,7 +275,6 @@ test('[A11Y-1 control] every page file of the app has a page drawn here', () => 
     .filter((f) => /(^|\/)(page|not-found|error|global-error)\.tsx$/.test(f));
   assert.deepEqual([...new Set(Object.values(CASES).map((c) => c.file))].sort(), files.sort());
   assert.ok(FORMATS.includes('static') && FORMATS.includes('links'), 'the first and the last format were read');
-  assert.deepEqual([...WAITS_FOR_ENGINE].filter((name) => !(name in CASES)), []);
 });
 
 for (const [name, one] of Object.entries(CASES)) {
@@ -303,7 +288,7 @@ for (const [name, one] of Object.entries(CASES)) {
     test(`[A11Y-1 ALLOW] ${name}: one main area, between the header and the footer`, async () => {
       const html = await drawnPage(name);
       assert.ok(html.includes(one.says ?? ''), 'the case draws its own branch of the route');
-      assert.deepEqual(areaFaults(html), WAITS_FOR_ENGINE.has(name) ? ['2 main areas'] : []);
+      assert.deepEqual(areaFaults(html), []);
     });
     test(`[A11Y-2 ALLOW] ${name}: "Skip to content" is the first stop`, async () => {
       assert.deepEqual(skipFaults(await drawnPage(name)), []);

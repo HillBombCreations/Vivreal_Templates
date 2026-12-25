@@ -59,7 +59,10 @@ test('REFUSE: a non-Dark site carries no surfaceAlt key at all, not even an unde
 });
 
 const PRICING = { hero: { variant: 'statement', headline: 'Pricing' } };
-const PHOTO_TOP = { hero: { variant: 'statement', background: { type: 'image' } } };
+/** A photo as the content API hands it over: the stored file, not yet signed. */
+const PHOTO = { currentFile: { source: 'https://media.vivreal.io/fixture/top.webp' } };
+const PHOTO_TOP = { hero: { variant: 'statement', background: { type: 'image', image: PHOTO } } };
+const PHOTO_TOP_WITH_NONE = { hero: { variant: 'statement', background: { type: 'image' } } };
 
 test('ALLOW: on a Dark site the media-less top the renderer now darkens answers dark (vivreal.io pricing)', () => {
   assert.equal(resolveMastheadTone(PRICING, { chrome: 'dark', surfaceAlt: '#eeeff0' }), 'dark');
@@ -70,6 +73,8 @@ test('ALLOW: on a Dark site the media-less top the renderer now darkens answers 
 test("REFUSE: the one-argument call a non-Dark site makes keeps 1.89.1's answers", () => {
   assert.equal(resolveMastheadTone(PRICING), 'light');
   assert.equal(resolveMastheadTone(PHOTO_TOP), 'dark');
+  // Engine 1.111.0: a photo header with no photo stored draws its pale panel, so the bar above it is light.
+  assert.equal(resolveMastheadTone(PHOTO_TOP_WITH_NONE), 'light');
   assert.equal(resolveMastheadTone(null), null);
   // A Dark site with no stored surface-alt cannot decide a ground: today's answer.
   assert.equal(resolveMastheadTone(PRICING, { chrome: 'dark', surfaceAlt: undefined }), 'light');

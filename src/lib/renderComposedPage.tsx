@@ -6,14 +6,13 @@ import Footer from '@/components/Footer';
 import PageMain from '@/components/PageMain';
 import {
   composePage,
+  pageWrapperStyle,
   renderedHeroFor,
-  resolvePagePalette,
   TitleBand,
   shouldRenderTitleBand,
 } from '@hillbombcreations/site-renderer';
 import type { PageConfig as RendererPageConfig } from '@hillbombcreations/site-renderer';
 import type { PageWithBlocks } from '@hillbombcreations/site-renderer/bindings';
-import { pageTreatmentStyle } from '@/lib/pageTreatment';
 import { reportDisplayMismatches } from '@/lib/reportDisplayMismatch';
 import { buildPageContext } from '@/lib/api/composition/buildPageContext';
 import type { PageContextResult } from '@/lib/api/composition/buildPageContext';
@@ -219,10 +218,10 @@ export async function renderComposedPage({
   // its own wrapper, and the Studio draws the band inside that wrapper; this
   // shell mounts the band outside it, so a treated page showed its title on
   // the plain site colour. When the page has a treatment, the band and the
-  // body share one element carrying the same style (see pageTreatment.ts).
+  // body share one element carrying the engine's own style for that wrapper.
   // No treatment: undefined, no element, the same bytes as before.
   const bandTreatment = showTransitionalTitleBand
-    ? pageTreatmentStyle(composedPage as unknown as RendererPageConfig, siteData, resolvePagePalette)
+    ? pageWrapperStyle(composedPage as unknown as RendererPageConfig, siteData)
     : undefined;
 
   const navbar = (

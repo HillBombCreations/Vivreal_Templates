@@ -32,8 +32,7 @@ import RecordPurchaseGoal from "@/components/Checkout/RecordPurchaseGoal";
 import ConfirmedOrderGate from "@/components/Checkout/ConfirmedOrderGate";
 import { shopHrefFrom } from "@/lib/orderConfirmationGate";
 import { renderComposedPage, composedPageIsEmpty } from "@/lib/renderComposedPage";
-import { composePage, renderedHeroFor, resolvePagePalette, TitleBand, shouldRenderTitleBand, findShopPage } from "@hillbombcreations/site-renderer";
-import { pageTreatmentStyle } from "@/lib/pageTreatment";
+import { composePage, pageWrapperStyle, renderedHeroFor, TitleBand, shouldRenderTitleBand, findShopPage } from "@hillbombcreations/site-renderer";
 import RichTextImages from "@/components/RichTextImages";
 import ListLoadFailedNotice from "@/components/ListLoadFailedNotice";
 import { JsonLd } from "@/components/JsonLd";
@@ -640,7 +639,7 @@ export default async function DynamicPage({
     // composePage's wrapper style, so the band sits inside the treated area.
     // Unreachable today for the same reason as the band (see above).
     const bandTreatment = showTransitionalTitleBand
-      ? pageTreatmentStyle(composedPage as unknown as RendererPageConfig, siteData, resolvePagePalette)
+      ? pageWrapperStyle(composedPage as unknown as RendererPageConfig, siteData)
       : undefined;
 
     const navbar = (
