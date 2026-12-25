@@ -20,6 +20,7 @@ const SHOWN_PX = 24;
 function behind(header: Element, control: Element): number {
   const box = control.getBoundingClientRect();
   const edge = header.getBoundingClientRect().bottom;
+  if (box.bottom <= 0) return 0; // still above the window: the browser's own smooth scroll is on its way
   if (box.bottom - edge >= Math.min(box.height / 2, SHOWN_PX)) return 0;
   const x = Math.min(Math.max(box.left + box.width / 2, 0), window.innerWidth - 1);
   const y = Math.max(Math.min(box.bottom, edge) - 1, 0);

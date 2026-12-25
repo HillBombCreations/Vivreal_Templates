@@ -11,7 +11,8 @@ import { keepFocusBelowHeader } from './focusBelowHeader.ts';
 // ── A page as a browser scrolls it. `top` is a place on the page, or in the window for a box that is `fixed`. ──
 
 interface Box { top: number; height: number; fixed?: boolean; stuckAt?: number; inHeader?: boolean; over?: boolean }
-const page = { scroll: 1000, window: 844, moves: [] as number[] };
+/** `smooth`: the browser's own scroll has only just started when the frame comes. */
+const page = { scroll: 1000, window: 844, smooth: false, moves: [] as number[] };
 let header: { height: number; pinned: boolean } | null;
 let control: Box | null;
 
@@ -68,7 +69,7 @@ const before = Object.keys(fakes).map((name) => [name, Object.getOwnPropertyDesc
 let leave: (() => void) | undefined;
 beforeEach(() => {
   for (const name of Object.keys(fakes)) Object.defineProperty(globalThis, name, { value: fakes[name], configurable: true, writable: true });
-  Object.assign(page, { scroll: 1000, window: 844, moves: [] });
+  Object.assign(page, { scroll: 1000, window: 844, smooth: false, moves: [] });
   header = { height: 121, pinned: true };
   control = null;
   heard.clear();
@@ -87,7 +88,7 @@ function press(key: string, to: Box | null, held: { ctrlKey?: boolean; metaKey?:
   page.moves = [];
   for (const then of heard) then({ key, ctrlKey: false, metaKey: false, ...held });
   control = to;
-  if (to && !to.fixed && to.stuckAt === undefined && to.top < page.scroll && to.height < page.window) page.scroll = to.top;
+  if (to && !page.smooth && !to.fixed && to.stuckAt === undefined && to.top < page.scroll && to.height < page.window) page.scroll = to.top;
   const now = frames;
   frames = [];
   for (const then of now) then();
@@ -167,6 +168,18 @@ test('D18 REFUSE: where no scroll brings the control out, the page is put back',
   assert.equal(page.scroll, 1000);
   press('Tab', { top: 200, height: 24, stuckAt: 64 });
   assert.equal(page.scroll, 1000);
+});
+
+test('D18 N1: on a page that scrolls smoothly, a control still above the window is left to the browser', () => {
+  page.smooth = true;
+  for (const top of [-800, -24]) {
+    press('Tab', at(top, 24));
+    assert.deepEqual(page.moves, [], `REFUSE: at ${top}, the browser is on its way to it`);
+  }
+  for (const top of [-23, 108]) {
+    press('Tab', at(top, 24));
+    assert.equal(topOf(control!), 129, `ALLOW: at ${top}, its bottom is inside the window`);
+  }
 });
 
 test('D18: it goes with the link that holds it', () => {
