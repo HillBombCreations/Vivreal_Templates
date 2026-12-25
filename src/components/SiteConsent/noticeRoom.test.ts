@@ -179,7 +179,6 @@ test('D15 ALLOW: the notice measures itself, and the page uses the room under a 
   const wrapper = NOTICE.slice(at, NOTICE.indexOf('className="relative border', at));
   assert.match(wrapper, /ref=\{keepNoticeRoom\}\s+data-cookie-notice(?:=""|\s)/);
   assert.equal(declared(OPEN, 'scroll-padding-bottom'), `min(var(${ROOM}, 0px), 100dvh - var(--vr-header-h, 72px) - 60px)`);
-  assert.equal(declared(OPEN, 'scroll-padding-top', '(height < 36rem)'), 'var(--vr-header-h, 72px)', 'a short window: under the header is behind it too');
   assert.equal(declared('body', 'padding-bottom'), `var(${ROOM}, 0px)`);
 });
 

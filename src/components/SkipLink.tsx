@@ -1,6 +1,7 @@
 'use client';
 
 import type { MouseEvent } from 'react';
+import { keepFocusBelowHeader } from '@/lib/focusBelowHeader';
 import { focusMain } from '@/lib/focusMain';
 
 /**
@@ -9,6 +10,8 @@ import { focusMain } from '@/lib/focusMain';
  *
  * The browser's own jump is held back because it would add a step to the Back button. Before the scripts
  * load, it is what the link does.
+ *
+ * While it is on the page, a control the Tab key lands on is not left behind the header (`keepFocusBelowHeader`).
  */
 export default function SkipLink() {
   const skip = (event: Pick<MouseEvent, 'preventDefault'>) => {
@@ -18,7 +21,7 @@ export default function SkipLink() {
     main.scrollIntoView();
   };
   return (
-    <a href="#main-content" className="skip-link" onClick={skip}>
+    <a ref={keepFocusBelowHeader} href="#main-content" className="skip-link" onClick={skip}>
       Skip to content
     </a>
   );

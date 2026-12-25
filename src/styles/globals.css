@@ -318,14 +318,10 @@
 /* While the cookie notice is open the keyboard focus is never wholly behind it. --cookie-notice-room is the notice's
    measured height (components/SiteConsent/noticeRoom.ts). A control that takes the focus stops above it, and the page
    has as much room at its end, for the last links. In a short window the header and the notice leave little between
-   them: the cap keeps 60 px free there, and the control stops below the header too. */
+   them: the cap keeps 60 px free there. Out from under the header is lib/focusBelowHeader.ts, at every size: a
+   scroll-padding-top would add to the scroll-margin-top the page's own jumps already have. */
 html:has([data-cookie-notice]) {
   scroll-padding-bottom: min(var(--cookie-notice-room, 0px), 100dvh - var(--vr-header-h, 72px) - 60px);
-}
-@media (height < 36rem) {
-  html:has([data-cookie-notice]) {
-    scroll-padding-top: var(--vr-header-h, 72px);
-  }
 }
 body {
   padding-bottom: var(--cookie-notice-room, 0px);
