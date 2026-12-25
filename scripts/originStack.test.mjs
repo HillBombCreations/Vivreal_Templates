@@ -195,6 +195,44 @@ test('env: every name the server reads is set from the stack, matching the code\
   assert.ok(!/VIVREAL_SITE_MODE/.test(fn), 'the shared server runs in its default (shared) mode');
 });
 
+// SITES-CONN-RESET: the web adapter keeps one connection to Next open between requests, and Next closed it after Node's
+// 5 idle seconds, so a request sent as an environment woke could meet a closed connection. Next reads the value with
+// parseInt and skips 0, and Node's timer holds at most 2^31 - 1 ms (a longer one fires at once).
+const HOUR_MS = 3_600_000;
+const NODE_TIMER_MAX_MS = 2 ** 31 - 1;
+
+/** Throws unless the server's environment keeps an idle connection open for longer than an idle environment lives. */
+function assertKeepAlive(text) {
+  const fn = entries(section(text, 'Resources')).get('ServerFunction');
+  const raw = /^\s+KEEP_ALIVE_TIMEOUT: '([^']*)'$/m.exec(fn)?.[1];
+  assert.ok(raw !== undefined, 'SITES-CONN-RESET: KEEP_ALIVE_TIMEOUT is not set');
+  assert.match(raw, /^[1-9][0-9]*$/, `SITES-CONN-RESET: ${raw} is not a whole number of milliseconds above 0`);
+  assert.ok(Number(raw) >= 12 * HOUR_MS, `SITES-CONN-RESET: ${raw} ms can end while an idle environment still lives`);
+  assert.ok(Number(raw) < NODE_TIMER_MAX_MS, `SITES-CONN-RESET: ${raw} ms is over Node's longest timer, which fires at once`);
+}
+
+test('SITES-CONN-RESET ALLOW: Next keeps an idle connection open for a day, and Next still reads the name', () => {
+  assert.doesNotThrow(() => assertKeepAlive(template));
+  const next = (rel) => readFileSync(path.join(ROOT, 'node_modules/next/dist', rel), 'utf8');
+  assert.match(next('build/utils.js'), /parseInt\(process\.env\.KEEP_ALIVE_TIMEOUT, 10\)/, "the built server.js reads the name");
+  assert.match(next('server/lib/start-server.js'), /if \(keepAliveTimeout\) \{\s+server\.keepAliveTimeout = keepAliveTimeout;/);
+});
+
+test('SITES-CONN-RESET REFUSE: unset, 0, Node\'s own 5 seconds, seconds for milliseconds, or over the longest timer', () => {
+  const line = /^\s+KEEP_ALIVE_TIMEOUT: '[^']*'\n/m;
+  assert.match(template, line, 'control: the line is in the template');
+  assert.throws(() => assertKeepAlive(template.replace(line, '')), /is not set/);
+  for (const [value, words] of [
+    ['0', /not a whole number of milliseconds above 0/],
+    ['5000', /can end while an idle environment still lives/],
+    ['86400', /can end while an idle environment still lives/],
+    ['2147483648', /over Node's longest timer/],
+    ['24h', /not a whole number/],
+  ]) {
+    assert.throws(() => assertKeepAlive(template.replace(line, `          KEEP_ALIVE_TIMEOUT: '${value}'\n`)), words, value);
+  }
+});
+
 test('grants ALLOW: each grant on its one resource (secrets, floor objects, the queue, the table, its log group)', () => {
   const role = resources.get('ServerRole');
   assert.match(role, /Action: secretsmanager:GetSecretValue\n\s+Resource:\n\s+- .*secret:\$\{EdgeSecretId\}-\?{6}'\n\s+- .*secret:\$\{FleetCredentialSecretId\}-\?{6}'/);

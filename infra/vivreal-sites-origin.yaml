@@ -287,6 +287,10 @@ Resources:
           AWS_LWA_INVOKE_MODE: response_stream
           AWS_LWA_PORT: '8080'
           AWS_LWA_READINESS_CHECK_PROTOCOL: tcp
+          # SITES-CONN-RESET: Next closes an idle connection after Node's 5 seconds unless this is set, and the adapter
+          # could send a visitor's request on one Next had just closed. A day, in ms: longer than an idle environment
+          # lives. Next skips 0, and Node's timer holds at most 2147483647.
+          KEEP_ALIVE_TIMEOUT: '86400000'
           PORT: '8080'
           VIVREAL_EDGE_SECRET_ID: !Ref EdgeSecretId
           VIVREAL_FLEET_CREDENTIAL_SECRET_ID: !Ref FleetCredentialSecretId
