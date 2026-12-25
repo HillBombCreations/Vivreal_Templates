@@ -11,16 +11,18 @@ import { keepFocusBelowHeader } from './focusBelowHeader.ts';
 // ── A page as a browser scrolls it. `top` is a place on the page, or in the window for a box that is `fixed`. ──
 
 interface Box { top: number; height: number; fixed?: boolean; stuckAt?: number; inHeader?: boolean; over?: boolean }
-/** `smooth`: the browser's own scroll has only just started when the frame comes. */
-const page = { scroll: 1000, window: 844, smooth: false, moves: [] as number[] };
+/** `late`: the browser has not scrolled to the control yet when the first frame comes (WebKit, or a smooth scroll). */
+const page = { scroll: 1000, window: 844, late: false, moves: [] as number[] };
 let header: { height: number; pinned: boolean } | null;
 let control: Box | null;
+let movedOn = false;
 
 const topOf = (b: Box) => (b.fixed ? b.top : Math.max(b.top - page.scroll, b.stuckAt ?? -Infinity));
 const rect = (top: number, height: number) => ({ top, height, bottom: top + height, left: 20, width: 100 });
 const headerBottom = () => (header ? header.height - (header.pinned ? 0 : page.scroll) : 0);
 const body = {};
 const controlEl = { getBoundingClientRect: () => rect(topOf(control!), control!.height) };
+const otherEl = { ...controlEl };
 const headerEl = {
   getBoundingClientRect: () => rect(headerBottom() - header!.height, header!.height),
   contains: (el: unknown) => el === headerEl || (el === controlEl && !!control?.inHeader),
@@ -31,12 +33,14 @@ function move(to: number, options: { behavior?: string }) {
   page.scroll = Math.max(0, to);
 }
 
-const heard = new Set<(e: unknown) => void>();
-let frames: (() => void)[] = [];
+let heard: { type: string; then: (e: unknown) => void; capture: boolean }[] = [];
+const captures = (o: unknown) => (typeof o === 'object' ? !!(o as { capture?: boolean })?.capture : !!o);
+let clock = 0;
+let frames: ((now: number) => void)[] = [];
 const fakes: Record<string, unknown> = {
   document: {
     body,
-    get activeElement() { return control ? controlEl : body; },
+    get activeElement() { return !control ? body : movedOn ? otherEl : controlEl; },
     querySelector: (selector: string) => {
       assert.equal(selector, 'header[data-chrome]');
       return header && headerEl;
@@ -55,13 +59,16 @@ const fakes: Record<string, unknown> = {
     get innerWidth() { return 390; },
     scrollBy: (o: { top: number; behavior?: string }) => move(page.scroll + o.top, o),
     scrollTo: (o: { top: number; behavior?: string }) => move(o.top, o),
-    addEventListener: (type: string, then: (e: unknown) => void, capture: unknown) => {
-      assert.deepEqual([type, capture], ['keydown', true], 'a dialog that keeps Tab to itself still counts');
-      heard.add(then);
+    addEventListener: (type: string, then: (e: unknown) => void, how: unknown) => {
+      assert.ok(captures(how), 'a dialog that keeps Tab to itself still counts');
+      if (type === 'wheel') assert.equal((how as { passive?: boolean }).passive, true, 'no scroll waits for it');
+      heard.push({ type, then, capture: true });
     },
-    removeEventListener: (_: string, then: (e: unknown) => void) => heard.delete(then),
+    removeEventListener: (type: string, then: (e: unknown) => void, how: unknown) => {
+      heard = heard.filter((h) => h.type !== type || h.then !== then || h.capture !== captures(how));
+    },
   },
-  requestAnimationFrame: (then: () => void) => frames.push(then),
+  requestAnimationFrame: (then: (now: number) => void) => frames.push(then),
   cancelAnimationFrame: () => { frames = []; },
 };
 const before = Object.keys(fakes).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
@@ -69,10 +76,11 @@ const before = Object.keys(fakes).map((name) => [name, Object.getOwnPropertyDesc
 let leave: (() => void) | undefined;
 beforeEach(() => {
   for (const name of Object.keys(fakes)) Object.defineProperty(globalThis, name, { value: fakes[name], configurable: true, writable: true });
-  Object.assign(page, { scroll: 1000, window: 844, smooth: false, moves: [] });
+  Object.assign(page, { scroll: 1000, window: 844, late: false, moves: [] });
   header = { height: 121, pinned: true };
   control = null;
-  heard.clear();
+  movedOn = false;
+  heard = [];
   frames = [];
   leave = keepFocusBelowHeader({} as HTMLElement);
 });
@@ -83,15 +91,30 @@ after(() => {
   }
 });
 
+const fire = (type: string, event: object = {}) => heard.filter((h) => h.type === type).forEach((h) => h.then(event));
+function nextFrame() {
+  const now = frames;
+  frames = [];
+  for (const then of now) then(clock);
+}
+/** Time goes by, a frame each 10 ms. `at[90]` is what happens 90 ms from now, before that frame. */
+function pass(ms: number, at: Record<number, () => void> = {}) {
+  for (let t = 10; t <= ms; t += 10) {
+    clock += 10;
+    at[t]?.();
+    nextFrame();
+  }
+}
+/** The browser's own scroll: the control is now `top` px down the window. */
+const arrive = (top: number) => () => { page.scroll = control!.top - top; };
+
 /** A key goes down, the browser puts the focus on `to` and scrolls only if it starts above the window, a frame comes. */
 function press(key: string, to: Box | null, held: { ctrlKey?: boolean; metaKey?: boolean } = {}) {
   page.moves = [];
-  for (const then of heard) then({ key, ctrlKey: false, metaKey: false, ...held });
+  fire('keydown', { key, ctrlKey: false, metaKey: false, ...held });
   control = to;
-  if (to && !page.smooth && !to.fixed && to.stuckAt === undefined && to.top < page.scroll && to.height < page.window) page.scroll = to.top;
-  const now = frames;
-  frames = [];
-  for (const then of now) then();
+  if (to && !page.late && !to.fixed && to.stuckAt === undefined && to.top < page.scroll && to.height < page.window) page.scroll = to.top;
+  nextFrame();
 }
 /** A control on the page, `at` this place in the window. */
 const at = (top: number, height: number): Box => ({ top: page.scroll + top, height });
@@ -171,7 +194,7 @@ test('D18 REFUSE: where no scroll brings the control out, the page is put back',
 });
 
 test('D18 N1: on a page that scrolls smoothly, a control still above the window is left to the browser', () => {
-  page.smooth = true;
+  page.late = true;
   for (const top of [-800, -24]) {
     press('Tab', at(top, 24));
     assert.deepEqual(page.moves, [], `REFUSE: at ${top}, the browser is on its way to it`);
@@ -183,9 +206,100 @@ test('D18 N1: on a page that scrolls smoothly, a control still above the window 
 });
 
 test('D18: it goes with the link that holds it', () => {
-  assert.equal(heard.size, 1, 'one listener');
+  page.late = true;
+  press('Tab', at(-114, 44));
+  assert.deepEqual([heard.length, frames.length], [3, 1], 'control: it listens, and a look is to come');
   leave?.();
-  assert.equal(heard.size, 0);
+  assert.deepEqual([heard, frames], [[], []]);
+});
+
+// ── D19 (the same walk): WebKit moves the focus at once and the page 18 to 93 ms later, in one step. ──
+
+/** The shop's search box, focused going up: 114 px above the window until the browser scrolls. */
+function pressLate(top = -114) {
+  Object.assign(page, { scroll: 1000, late: true });
+  movedOn = false;
+  press('Tab', at(top, 44));
+  assert.deepEqual(page.moves, [], 'nothing before the browser has scrolled');
+}
+
+test('D19: a control the browser scrolls to later is brought out when it has arrived under the header, once', () => {
+  for (const ms of [20, 90, 480]) {
+    pressLate();
+    pass(ms + 10, { [ms]: arrive(-10) });
+    assert.equal(topOf(control!), 129, `ALLOW: after ${ms} ms`);
+    assert.equal(frames.length, 0, 'and no look after that');
+    pass(300, { 50: arrive(-10) });
+    assert.equal(page.moves.length, 1, 'REFUSE: a second time');
+  }
+  pressLate();
+  pass(600, { 90: arrive(400) });
+  assert.deepEqual(page.moves, [], 'REFUSE: it arrived where it shows');
+});
+
+test('D19: going down a short window too, from below it or from behind the cookie notice', () => {
+  page.window = 390;
+  header = { height: 130, pinned: true };
+  for (const top of [900, 250]) {
+    pressLate(top);
+    pass(100, { 90: arrive(73) });
+    assert.equal(topOf(control!), 138, `ALLOW: from ${top}`);
+    pressLate(top);
+    pass(600, { 90: arrive(131) });
+    assert.deepEqual(page.moves, [], `REFUSE: from ${top}, it shows`);
+  }
+});
+
+test('D19: a page that scrolls smoothly finishes its own scroll first', () => {
+  const smooth = (from: number, to: number) =>
+    Object.fromEntries(Array.from({ length: 30 }, (_, i) => [(i + 1) * 10, arrive(from + ((to - from) * (i + 1)) / 30)]));
+  pressLate(-300);
+  pass(300, smooth(-300, 30));
+  assert.deepEqual(page.moves, [], 'REFUSE: on its way, already under the header');
+  pass(10);
+  assert.deepEqual(page.moves, [-99], 'ALLOW: it stands still at 30');
+  pressLate(-300);
+  pass(600, smooth(-300, 400));
+  assert.deepEqual(page.moves, [], 'REFUSE: it only went by');
+});
+
+test('D19 REFUSE: any other input ends it for good, so a visitor who scrolls is never pulled back', () => {
+  const inputs: [string, object][] = [['wheel', {}], ['pointerdown', {}], ['keydown', { key: 'PageUp' }], ['keydown', { key: 'Tab', ctrlKey: true }]];
+  for (const [type, event] of inputs) {
+    pressLate();
+    pass(600, { 50: () => fire(type, event), 90: arrive(-10) });
+    assert.deepEqual(page.moves, [], type);
+  }
+  pressLate();
+  pass(600, { 50: () => fire('pointermove'), 90: arrive(-10) });
+  assert.equal(page.moves.length, 1, 'control: a mouse that only moves');
+  page.moves = [];
+  control = at(20, 24);
+  for (const type of ['wheel', 'pointerdown']) {
+    fire(type);
+    pass(600);
+  }
+  assert.deepEqual([page.moves, frames], [[], []], 'and none of them starts it');
+});
+
+test('D19 REFUSE: the focus moved on, so the page is left where it is', () => {
+  pressLate();
+  pass(600, { 50: () => { movedOn = true; }, 90: arrive(-10) });
+  assert.deepEqual(page.moves, [], 'to another control, in the same place');
+  pressLate();
+  pass(600, { 50: () => { control = null; } });
+  assert.deepEqual([page.moves, frames], [[], []], 'off the page');
+});
+
+test('D19 REFUSE: nothing arrives in half a second, so it gives up', () => {
+  pressLate();
+  pass(500);
+  assert.equal(frames.length, 1, 'control: still looking');
+  pass(10);
+  assert.equal(frames.length, 0);
+  pressLate();
+  pass(700, { 510: arrive(-10) });
+  assert.deepEqual(page.moves, []);
 });
 
 test("D18 REFUSE: the page keeps no room at its top, so a jump lands once, by its target's own scroll-margin-top", () => {
