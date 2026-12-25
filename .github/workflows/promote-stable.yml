@@ -131,9 +131,11 @@ jobs:
       # running stack. This step reads the two numbers the publish below leaves in place (the stack's, or the template's
       # defaults on a stack that has none yet) and refuses, before anything is built, a reservation that leaves the
       # account under the 100 unreserved AWS keeps (the stack update would fail and roll back), and an alarm that could
-      # not ring before the throttle. What is free is read: the account's unreserved pool plus what this server holds
-      # now. A flip changes neither number, so it is not checked there. An error's code is printed, never its message
-      # (it can name the role and the account, and this repository is public).
+      # not ring before the throttle. What is free (the account's unreserved pool plus what this server holds now) is read
+      # only for a number above the one the server holds: an equal or lower one takes nothing new from the account, so a
+      # release that raises nothing needs no lambda:GetAccountSettings. A flip changes neither number, so it is not
+      # checked there. An error's code is printed, never its message (it can name the role and the account, and this
+      # repository is public).
       - name: Refuse a server reservation the account cannot hold
         if: inputs.action == 'build-idle'
         env:
@@ -166,16 +168,20 @@ jobs:
               --query Concurrency.ReservedConcurrentExecutions --output text 2>"$ERR") || refuse "reading the server's reservation failed ($(code))"
           fi
           if [ "$HELD" = None ]; then HELD=0; fi
+          number ServerReservedConcurrency "$RESERVED"; number ServerConcurrencyAlarmThreshold "$ALARM"
+          number "the server's reservation" "$HELD"
+          [ "$ALARM" -lt "$RESERVED" ] || refuse "ServerConcurrencyAlarmThreshold $ALARM is not below ServerReservedConcurrency $RESERVED"
+          if [ "$RESERVED" -le "$HELD" ]; then
+            echo "server reservation: $RESERVED, alarm at $ALARM, no more than the $HELD it holds, so the account's limit is not read"
+            exit 0
+          fi
           ACCOUNT=$(aws lambda get-account-settings \
             --query '[AccountLimit.ConcurrentExecutions,AccountLimit.UnreservedConcurrentExecutions]' \
             --output text 2>"$ERR") || refuse "reading the account's concurrency limit failed ($(code))"
           read -r LIMIT FREE <<< "$ACCOUNT" || true
-          number ServerReservedConcurrency "$RESERVED"; number ServerConcurrencyAlarmThreshold "$ALARM"
-          number "the server's reservation" "$HELD"
           number "the account's concurrency limit" "${LIMIT:-}"; number "the account's unreserved concurrency" "${FREE:-}"
           LEFT=$((FREE + HELD - RESERVED))
           [ "$LEFT" -ge 100 ] || refuse "ServerReservedConcurrency $RESERVED leaves $LEFT of the account's $LIMIT unreserved, under the 100 AWS keeps"
-          [ "$ALARM" -lt "$RESERVED" ] || refuse "ServerConcurrencyAlarmThreshold $ALARM is not below ServerReservedConcurrency $RESERVED"
           echo "server reservation: $RESERVED of $LIMIT, alarm at $ALARM, $LEFT left unreserved"
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0

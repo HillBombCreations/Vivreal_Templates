@@ -771,7 +771,9 @@ test('reservation REFUSE: the same stack refuses a flip that names every paramet
 
 // The release refuses, before it builds, a reservation the account cannot hold (AWS keeps 100 unreserved) and an alarm
 // that could not ring before the throttle. The two numbers are the running stack's, or the template's defaults on a
-// stack that has none yet; what the account has free is read: its unreserved pool plus what this server holds now.
+// stack that has none yet. What the account has free (its unreserved pool plus what this server holds now) is read only
+// when the number asked is above the one held: the release role may not read it, and an equal or lower number takes
+// nothing new from the account.
 const RESERVATION_GATE = 'Refuse a server reservation the account cannot hold';
 function runReservationGate(fakes, { live = 'blue', first = 'false', template = TEMPLATE } = {}) {
   const temp = mkdtempSync(path.join(tmpdir(), 'reservation-gate-'));
@@ -779,7 +781,9 @@ function runReservationGate(fakes, { live = 'blue', first = 'false', template = 
     mkdirSync(path.join(temp, 'infra'));
     writeFileSync(path.join(temp, 'infra', 'vivreal-sites-origin.yaml'), template);
     const env = stepEnv(S.get(RESERVATION_GATE), { live, first }, {});
-    return runStep(RESERVATION_GATE, temp, { FAKE_HELD: '100', FAKE_ACCOUNT: '1000 384', ...fakes, ...env }, { cwd: temp });
+    const r = runStep(RESERVATION_GATE, temp, { FAKE_HELD: '100', FAKE_ACCOUNT: '1000 384', ...fakes, ...env }, { cwd: temp });
+    const calls = existsSync(path.join(temp, 'calls.log')) ? readFileSync(path.join(temp, 'calls.log'), 'utf8').split('\n') : [];
+    return { ...r, accountReads: calls.filter((c) => c.startsWith('aws lambda get-account-settings ')).length };
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
@@ -796,16 +800,45 @@ test('reservation gate ALLOW: it runs on build-idle, after the checkout it reads
 
 test('reservation gate ALLOW: today\'s 100 and 80, a raise the account can hold, and the last number that leaves 100', () => {
   for (const [what, fakes, options, words] of [
-    ['the template\'s defaults, on a stack with neither name yet', {}, {}, /server reservation: 100 of 1000, alarm at 80, 384 left unreserved/],
     ['no stack yet', { FAKE_NO_STACK: '1', FAKE_DENY: 'get-function', FAKE_ACCOUNT: '1000 484' }, { live: 'none', first: 'true' }, /server reservation: 100 of 1000, alarm at 80, 384 left/],
-    ['400 and 320 once the limit is 2,000', { ...stackHolds('400', '320'), FAKE_HELD: '400', FAKE_ACCOUNT: '2000 1084' }, {}, /server reservation: 400 of 2000, alarm at 320, 1084 left/],
+    ['400 and 320 once the limit is 2,000', { ...stackHolds('400', '320'), FAKE_ACCOUNT: '2000 1384' }, {}, /server reservation: 400 of 2000, alarm at 320, 1084 left/],
     ['the last number that leaves 100', { ...stackHolds('384', '300') }, {}, /server reservation: 384 of 1000, alarm at 300, 100 left/],
-    ['an alarm one below the number', { ...stackHolds('100', '99') }, {}, /alarm at 99/],
+    ['one above the number held', { ...stackHolds('101', '99') }, {}, /server reservation: 101 of 1000, alarm at 99, 383 left/],
     ['a server that holds no reservation of its own now', { FAKE_HELD: 'None', FAKE_ACCOUNT: '1000 484' }, {}, /100 of 1000, alarm at 80, 384 left/],
   ]) {
     const r = runReservationGate(fakes, options);
     assert.equal(r.status, 0, `${what}: ${r.out}`);
     assert.match(r.out, words, what);
+    assert.equal(r.accountReads, 1, `${what}: a number above the one held reads the account`);
+  }
+});
+
+test('reservation gate ALLOW: a number the server already holds, or a lower one, never asks for the account\'s limit', () => {
+  for (const [what, fakes, words] of [
+    ['the template\'s 100 and 80, 100 held', {}, /server reservation: 100, alarm at 80, no more than the 100 it holds/],
+    ['the stack\'s 100, an alarm one below it', stackHolds('100', '99'), /server reservation: 100, alarm at 99, no more than the 100/],
+    ['400 kept by the release after the raise', { ...stackHolds('400', '320'), FAKE_HELD: '400' }, /server reservation: 400, alarm at 320, no more than the 400/],
+    ['a lower number', { ...stackHolds('100', '80'), FAKE_HELD: '400' }, /server reservation: 100, alarm at 80, no more than the 400/],
+  ]) {
+    const r = runReservationGate({ ...fakes, FAKE_DENY: 'get-account-settings' });
+    assert.equal(r.status, 0, `${what}: ${r.out}`);
+    assert.match(r.out, words, what);
+    assert.equal(r.accountReads, 0, what);
+  }
+});
+
+test('reservation gate REFUSE: a number above the one held, when the account read is denied', () => {
+  for (const [what, fakes, options] of [
+    ['400 asked, 100 held', stackHolds('400', '320'), {}],
+    ['one above the number held', stackHolds('101', '80'), {}],
+    ['100 asked, none held', { FAKE_HELD: 'None' }, {}],
+    ['100 asked, no server yet', { FAKE_NO_STACK: '1' }, { live: 'none', first: 'true' }],
+  ]) {
+    const r = runReservationGate({ ...fakes, FAKE_DENY: 'get-account-settings' }, options);
+    assert.notEqual(r.status, 0, `${what}: ${r.out}`);
+    assert.match(r.out, /::error::reading the account's concurrency limit failed \(AccessDeniedException\); nothing is built/, what);
+    assert.doesNotMatch(r.out, /arn:aws|server reservation:/);
+    assert.equal(r.accountReads, 1, what);
   }
 });
 
@@ -831,19 +864,19 @@ test('reservation gate REFUSE: an alarm threshold at or above the reserved numbe
 });
 
 test('reservation gate REFUSE: a read that fails or answers no number stops it, and its message is never printed', () => {
-  for (const deny of ['get-account-settings', 'get-function']) {
-    const r = runReservationGate({ FAKE_DENY: deny });
-    assert.notEqual(r.status, 0, `${deny}: ${r.out}`);
-    assert.match(r.out, /::error::reading [^\n]+ failed \(AccessDeniedException\); nothing is built/);
-    assert.doesNotMatch(r.out, /arn:aws|server reservation:/);
-  }
+  const noHeld = runReservationGate({ FAKE_DENY: 'get-function' });
+  assert.notEqual(noHeld.status, 0, noHeld.out);
+  assert.match(noHeld.out, /::error::reading the server's reservation failed \(AccessDeniedException\); nothing is built/);
+  assert.doesNotMatch(noHeld.out, /arn:aws|server reservation:/);
   const noStack = runReservationGate({ FAKE_NO_STACK: '1' });
   assert.notEqual(noStack.status, 0, noStack.out);
   assert.match(noStack.out, /::error::reading ServerReservedConcurrency failed \(ValidationError\)/);
   for (const [what, fakes, options] of [
-    ['an empty account answer', { FAKE_ACCOUNT: '' }, {}],
-    ['half an account answer', { FAKE_ACCOUNT: '1000' }, {}],
+    ['an empty account answer', { ...stackHolds('400', '320'), FAKE_ACCOUNT: '' }, {}],
+    ['half an account answer', { ...stackHolds('400', '320'), FAKE_ACCOUNT: '1000' }, {}],
     ['a word for the held number', { FAKE_HELD: 'lots' }, {}],
+    ['a word for the number asked', stackHolds('lots', '80'), {}],
+    ['a word for the alarm', stackHolds('100', 'lots'), {}],
     ['no default in the template', {}, { template: TEMPLATE.replace('  ServerReservedConcurrency:\n', '  SomethingElse:\n') }],
   ]) {
     const r = runReservationGate(fakes, options);

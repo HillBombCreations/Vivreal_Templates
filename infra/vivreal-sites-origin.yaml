@@ -252,7 +252,8 @@ Resources:
   # TPL-SIZING: ReservedConcurrentExecutions is the parameter ServerReservedConcurrency, 100 unless the stack was raised.
   # One browser's cold load of the busiest stored page is about 16 parallel requests (S4: 10 throttled it, 6 answers
   # 429), so 100 holds about six cold loads at once; past it the edge fails over to the busy page. The bound is the
-  # account's limit, of which AWS keeps 100 unreserved: build-idle reads what is free and refuses a number past that.
+  # account's limit, of which AWS keeps 100 unreserved: build-idle reads what is free when the number rises, and
+  # refuses one past that.
   # R-ATLAS-HEADROOM: the server opens no database connection (it reads through the Client API), so Atlas is not the
   # bound. MemorySize is the variable SITES_SERVER_MEMORY_MB (2,048, M1b), passed by build-idle. F-TPL-7: only a page
   # query a page may read renders per request; tracking tags alone answer from the cached page.
