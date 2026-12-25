@@ -118,6 +118,29 @@ test('D15 REFUSE: closed at the very end, the page does not jump; the room goes 
   assert.equal(page.onScroll.size, 0, 'nothing is left listening');
 });
 
+test('D15 ALLOW: closed at the end of a short window, where the room is more than half of what is seen, all of it goes at once', () => {
+  page.window = 390;
+  Object.assign(box, { height: 234, bottom: '16px' });
+  const close = keepNoticeRoom(notice);
+  scrollTo(Infinity);
+  assert.equal(page.scrollTop, 3000 + 258 - 390, 'control: scrolled into the room, 258 of the 390 on the screen');
+  close?.();
+  assert.equal(page.vars.has(ROOM), false);
+  assert.equal(page.scrollTop, 3000 - 390, 'the page rests at its own end');
+  assert.equal(page.onScroll.size, 0, 'nothing is left listening');
+});
+
+test('D15 REFUSE: up to half the window, what is on the screen still stays, however tall the notice was', () => {
+  page.window = 390;
+  Object.assign(box, { height: 234, bottom: '16px' });
+  const close = keepNoticeRoom(notice);
+  scrollTo(3000 + 195 - 390);
+  const at = page.scrollTop;
+  close?.();
+  assert.equal(room(), 195, 'exactly half');
+  assert.equal(page.scrollTop, at, 'no jump');
+});
+
 test('D15 REFUSE: a page that was not scrolled keeps nothing, though it is shorter than the window', () => {
   page.content = 700;
   const close = keepNoticeRoom(notice);
@@ -155,8 +178,16 @@ test('D15 ALLOW: the notice measures itself, and the page uses the room under a 
   const at = NOTICE.indexOf('if (state.showBanner) {');
   const wrapper = NOTICE.slice(at, NOTICE.indexOf('className="relative border', at));
   assert.match(wrapper, /ref=\{keepNoticeRoom\}\s+data-cookie-notice(?:=""|\s)/);
-  assert.equal(declared(OPEN, 'scroll-padding-bottom'), `min(var(${ROOM}, 0px), 100dvh - 80px)`);
+  assert.equal(declared(OPEN, 'scroll-padding-bottom'), `min(var(${ROOM}, 0px), 100dvh - var(--vr-header-h, 72px) - 60px)`);
+  assert.equal(declared(OPEN, 'scroll-padding-top', '(height < 36rem)'), 'var(--vr-header-h, 72px)', 'a short window: under the header is behind it too');
   assert.equal(declared('body', 'padding-bottom'), `var(${ROOM}, 0px)`);
+});
+
+test('D15: in a short, wide window the card stops 8 px under the strip the page leaves for a control', () => {
+  const strip = /- var\(--vr-header-h, 72px\) - (\d+)px\)$/.exec(declared(OPEN, 'scroll-padding-bottom') ?? '');
+  const card = /sm:max-h-\[max\(11rem,calc\(100dvh-var\(--vr-header-h,72px\)-(\d+)px\)\)\]/.exec(NOTICE);
+  assert.ok(strip && card, 'both take the header and a number off the window');
+  assert.equal(Number(card[1]), Number(strip[1]) + 16 + 8, 'the strip, the 16 px under the card, the 8 px ring');
 });
 
 test('D15 REFUSE: with no notice open nothing here applies: each rule needs the notice, or falls back to 0', () => {
@@ -183,10 +214,21 @@ test('D15 ALLOW: a bar fixed to the bottom steps over the notice while the keybo
   assert.match(engine('chrome/FulfillmentStrip.js'), /className: "fixed bottom-4 left-1\/2 z-40 /);
   assert.match(engine('components/FloatingCta.js'), /'fixed z-40'/);
   assert.match(engine('components/FloatingCta.js'), /'bottom-center': 'left-1\/2 -translate-x-1\/2 bottom-4 /);
+  assert.match(engine('components/FloatingCta.js'), /'bottom-right': 'right-4 sm:right-6 bottom-4 /);
+});
+
+test('D15 ALLOW: the help pages\' "Still looking?" bar, stuck to the bottom of a phone, steps over the notice too', () => {
+  const bar = `${OPEN} [data-vr-block="ask-again"]:has(:focus-visible)`;
+  assert.equal(declared(bar, 'bottom', '(width < 40rem)'), `var(${ROOM}, 0px)`);
+  CSS.walkRules(bar, (rule) => rule.walkDecls('bottom', (d) => assert.equal(d.important, true, 'its own bottom is inline')));
+  assert.match(engine('components/AskAgainBar.js'), /"data-vr-block": "ask-again"/);
+  assert.match(engine('components/AskAgainBar.js'), /position: 'sticky',\s+bottom: 0,/);
 });
 
 test('D15 ALLOW: a window over the whole page comes over the notice while the keyboard is on one of its buttons or links', () => {
   assert.equal(declared(`${OPEN} .fixed.inset-0.z-50:has(:focus-visible:not(input))`, 'z-index'), '60');
   assert.match(engine('chrome/SubscribeDialog.js'), /className: "fixed inset-0 z-50 /);
   assert.match(engine('primitives/FilterSheet.js'), /className: 'fixed inset-0 z-50'/);
+  assert.match(engine('HomeSections/PhotoGallery.js'), /className: "fixed inset-0 z-50 /);
+  assert.match(engine('layouts/GalleryLayout.js'), /className: "fixed inset-0 z-50 /);
 });

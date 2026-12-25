@@ -35,7 +35,8 @@ export function keepNoticeRoom(notice: HTMLElement | null): (() => void) | undef
 /**
  * The notice has closed. A visitor at the page's end (the notice is the last keyboard stop, so most keyboard visitors)
  * is looking at the room itself, and taking it all would slide the page down under them. So the part on the screen
- * stays, and goes as they scroll up. Anywhere else the whole room goes at once.
+ * stays, and goes as they scroll up. Anywhere else the whole room goes at once, and so it does where that part is more
+ * than half the window: they would be left looking at an empty screen.
  */
 function release(root: HTMLElement, room: number) {
   let left = room;
@@ -53,4 +54,5 @@ function release(root: HTMLElement, room: number) {
   }
   window.addEventListener('scroll', trim, { passive: true });
   trim();
+  if (left > root.clientHeight / 2) dropRest();
 }

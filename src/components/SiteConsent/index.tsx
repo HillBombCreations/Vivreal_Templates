@@ -210,7 +210,9 @@ export default function SiteConsent({
     // vivreal.io's Start Free on a first visit (measured 320x568 to 390x664). Below `sm` it docks to the
     // bottom edge, at most 24% of the screen (Start Free ends at 73% at 320x568, the tightest
     // measured), with the title and both buttons always shown and the copy scrolling between them.
-    // From `sm` up it is unchanged. Layout only: every word is as approved.
+    // From `sm` up it floats at its full height; in a short window (a turned phone) its copy scrolls too, so the X
+    // stays on the screen and a focused control fits between the site's header and the notice (the 84 px are the
+    // 60 in globals.css, the 16 under the card and the 8 of GAP_PX). Layout only: every word is as approved.
     return (
       <div
         className="fixed bottom-0 sm:bottom-4 left-0 right-0 z-50 flex justify-center pointer-events-none"
@@ -221,7 +223,7 @@ export default function SiteConsent({
         data-cookie-notice=""
       >
         <div
-          className="relative border shadow-lg rounded-t-xl sm:rounded-xl p-3 sm:p-6 w-full sm:max-w-md sm:mx-4 max-h-[24dvh] sm:max-h-none pointer-events-auto flex flex-col"
+          className="relative border shadow-lg rounded-t-xl sm:rounded-xl p-3 sm:p-6 w-full sm:max-w-md sm:mx-4 max-h-[24dvh] sm:max-h-[max(11rem,calc(100dvh-var(--vr-header-h,72px)-84px))] pointer-events-auto flex flex-col"
           style={{
             background: 'var(--surface, #ffffff)',
             color: 'var(--text-primary, #111111)',
