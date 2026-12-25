@@ -44,7 +44,7 @@ const empty = (): List => ({ items: [], totalCount: 0 });
 /**
  * One collection read end to end, as the server makes it: a live read kept (only when the floor is
  * on, `clientFetchCached`'s `opts?.floor === false ? null : siteFloorFor(...)` and
- * `await floor?.keep(...)`, pinned below), then a later failed read through the seam.
+ * `keepLater(floor, ...)`, pinned below), then a later failed read through the seam.
  */
 async function liveThenDown(path: string, rows: List, read: { floor: boolean }) {
   const h = floorHarness({ siteId: SITE });
@@ -126,7 +126,7 @@ const read = (rel: string) => readFileSync(join(SRC, rel), 'utf8');
 test('clientFetchCached: { floor: false } keeps nothing and never answers from the floor', () => {
   const client = read('lib/api/client.ts');
   assert.match(client, /const floor = opts\?\.floor === false \? null : siteFloorFor\(siteId, version\);/);
-  assert.match(client, /await floor\?\.keep\(floorPath, value\);/);
+  assert.match(client, /keepLater\(floor, floorPath, value\);/);
   assert.match(client, /floorOptOut: opts\?\.floor === false,/);
 });
 

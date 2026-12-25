@@ -25,7 +25,7 @@ export const MAX_BODY_LENGTH = 4096;
 export const IP_LIMIT = 5;
 export const IP_WINDOW_SEC = 60 * 60;
 
-/** Every visitor of one parked domain together, an hour (vivreal-parking `DOMAIN_LIMIT`). */
+/** Every visitor of one held address together, its bare name and its www name, an hour. */
 export const DOMAIN_LIMIT = 60;
 export const DOMAIN_WINDOW_SEC = 60 * 60;
 
@@ -88,6 +88,12 @@ export function ipBucketKey(ip: string, windowStart: number): string {
 
 export function domainBucketKey(domain: string, windowStart: number): string {
   return `rl#parking:domain#${domain}#${windowStart}`;
+}
+
+/** The held address both of its names count against: `www.` dropped, unless that would leave no domain. */
+export function heldAddress(host: string): string {
+  const bare = host.replace(/^www\./, '');
+  return bare.includes('.') ? bare : host;
 }
 
 const accepted = (): ParkedSignupAnswer => ({ status: 202, body: { ok: true }, headers: { 'cache-control': 'no-store' } });
@@ -161,7 +167,7 @@ export async function handleParkedSignup(req: ParkedSignupRequest, deps: ParkedS
   const nowMs = deps.now();
   const caps = [
     { scope: 'ip', key: ipBucketKey, value: ip, limit: IP_LIMIT, windowSec: IP_WINDOW_SEC },
-    { scope: 'domain', key: domainBucketKey, value: domain, limit: DOMAIN_LIMIT, windowSec: DOMAIN_WINDOW_SEC },
+    { scope: 'domain', key: domainBucketKey, value: heldAddress(domain), limit: DOMAIN_LIMIT, windowSec: DOMAIN_WINDOW_SEC },
   ] as const;
   for (const cap of caps) {
     const windowStart = currentWindowStart(nowMs, cap.windowSec);

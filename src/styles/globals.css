@@ -287,6 +287,66 @@
   }
 }
 
+/* "Skip to content" (components/SkipLink). Its own colours, not the site's, so it reads on a light site, a
+   dark one and one with no palette. Without the focus it is clipped away: nothing to see, press or scroll. */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 110; /* over the header and every dialog (z 100) */
+  padding: 10px 16px;
+  border: 2px solid #111827;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #111827;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+.skip-link:not(:focus) {
+  clip-path: inset(100%);
+}
+/* The main area starts below the header that stays on screen, and has no ring of its own: nothing in it is
+   pressed. */
+#main-content {
+  scroll-margin-top: var(--vr-header-h, 72px);
+}
+#main-content:focus {
+  outline: none;
+}
+
+/* While the cookie notice is open the keyboard focus is never wholly behind it. --cookie-notice-room is the notice's
+   measured height (components/SiteConsent/noticeRoom.ts). A control that takes the focus stops above it, and the page
+   has as much room at its end, for the last links. In a short window the header and the notice leave little between
+   them: the cap keeps 60 px free there. Out from under the header is lib/focusBelowHeader.ts, at every size: a
+   scroll-padding-top would add to the scroll-margin-top the page's own jumps already have. */
+html:has([data-cookie-notice]) {
+  scroll-padding-bottom: min(var(--cookie-notice-room, 0px), 100dvh - var(--vr-header-h, 72px) - 60px);
+}
+body {
+  padding-bottom: var(--cookie-notice-room, 0px);
+}
+/* What is fixed to the bottom does not scroll clear, so it steps over the notice while the keyboard is on it: the Call
+   bar, the shop's Buy bar, the dock, the order strip and a centred floating button. A floating button at a side is
+   under the notice on a phone only. Its form has text fields, and a mouse press in one counts as keyboard focus, so
+   from 640 up it stays where it is. The help pages' "Still looking?" bar is stuck to the bottom of its article. */
+html:has([data-cookie-notice]) :is(.vr-contact-buttons, .vr-buy-bar, [data-utility-dock], .fixed.z-40.bottom-4.left-1\/2):has(:focus-visible) {
+  bottom: var(--cookie-notice-room, 0px);
+}
+@media (width < 40rem) {
+  html:has([data-cookie-notice]) .fixed.z-40.bottom-4:has(:focus-visible) {
+    bottom: var(--cookie-notice-room, 0px);
+  }
+  html:has([data-cookie-notice]) [data-vr-block="ask-again"]:has(:focus-visible) {
+    bottom: var(--cookie-notice-room, 0px) !important; /* its own bottom is inline */
+  }
+}
+/* A window over the whole page (the sign-up pop-up, the shop's filters, an opened photo) is on the notice's own layer,
+   behind it. It comes over the notice while the keyboard is on one of its buttons or links. */
+html:has([data-cookie-notice]) .fixed.inset-0.z-50:has(:focus-visible:not(input)) {
+  z-index: 60;
+}
+
 /* ── Per-site visual density — styling-parity "compact" variant ──────────────
    Opt-in ONLY: theme.styleVariant='compact' → Providers stamps
    [data-style-variant="compact"] on the root. Retargets the renderer's default
@@ -330,4 +390,11 @@
 [data-style-variant="compact"] button[type="submit"].py-2\.5 {
   background: #ffffff !important;
   color: var(--primary, #365b99) !important;
+}
+/* A pale brand does not read on that white (ACC-2): the same hue, capped at the lightest
+   that reads there for every colour there is (0.51, worst case pure green at 4.67). A darker brand is untouched. */
+@supports (color: oklch(from red l c h)) {
+  [data-style-variant="compact"] button[type="submit"].py-2\.5 {
+    color: oklch(from var(--primary, #365b99) min(l, 0.51) c h) !important;
+  }
 }

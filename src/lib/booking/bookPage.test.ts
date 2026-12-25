@@ -111,7 +111,6 @@ function fixedTopLevelAddresses(entries: readonly string[]): string[] {
     // `~q` (TPL-F794, A13): the per-request twin the gate rewrites a query-bearing page into, never a page name (no slug holds `~`).
     if (name.startsWith('[') || name.startsWith('(') || name.startsWith('_') || name.startsWith('~')) return [];
     if (APP_FILES.test(name) || /\.test\.ts$/.test(name)) return [];
-    if (name === 'robots.tsx' || name === 'robots.ts') return ['robots.txt'];
     if (/^(icon|apple-icon)\.tsx?$/.test(name)) return [name.replace(/\.tsx?$/, '')];
     return [name];
   });

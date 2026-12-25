@@ -6,6 +6,7 @@ import { startAwakeStopwatch, startAwakeTimeout } from '@/lib/awakeTimeout';
 import {
   createSiteVersionFence,
   readerClassFor,
+  SITE_VERSION_FENCES_SLOT,
   type ReaderClass,
   type ShellReads,
   type ShellResolution,
@@ -15,7 +16,7 @@ import { currentSiteId } from '@/lib/site/currentSite';
 
 
 /** The process-wide slot this instance's fence lives in. */
-const FENCE_SLOT = Symbol.for('vivreal.templates.siteVersionFences');
+const FENCE_SLOT = SITE_VERSION_FENCES_SLOT;
 
 /**
  * This instance's site version fence (F41, RW-4): ONE per server process, on
@@ -95,7 +96,8 @@ export function readShellThroughFence<T>(
   if (shared) return shared as Promise<ShellResolution<T>>; // the one shell read of this request, always this type
   const resolution = (async () => {
     const siteId = await currentSiteId();
-    return fenceFor(siteId).resolve(await readerClass(siteId), reads, path, isLive);
+    // The request key also opens this request's cold reads window, which its render reads draw on (S16).
+    return fenceFor(siteId).resolve(await readerClass(siteId), reads, path, isLive, request);
   })();
   if (request) RESOLUTIONS.set(request, resolution);
   return resolution;

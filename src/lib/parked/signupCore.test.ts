@@ -163,6 +163,43 @@ test('the per-domain cap: over 60 an hour across visitors answers 429 with nothi
   assert.equal((await handleParkedSignup(req(), atLimit.deps)).status, 202);
 });
 
+/** One visitor each, so the per-visitor cap never answers first. */
+const visitor = (n: number) => ({ viewerAddress: `198.51.${Math.floor(n / 250)}.${(n % 250) + 1}:52013` });
+
+test('REFUSE: a held address has one hourly cap, so the bare name and its www name together never pass it', async () => {
+  const h = harness();
+  const statuses: number[] = [];
+  for (let n = 0; n < DOMAIN_LIMIT + 2; n += 1) {
+    const domain = n % 2 === 0 ? HOST : `www.${HOST}`;
+    statuses.push((await handleParkedSignup(req({ domain, origin: `https://${domain}`, ...visitor(n) }), h.deps)).status);
+  }
+  assert.deepEqual(statuses.slice(0, DOMAIN_LIMIT), Array(DOMAIN_LIMIT).fill(202), 'ALLOW: the cap itself, over both names');
+  assert.deepEqual(statuses.slice(DOMAIN_LIMIT), [429, 429], 'the next one is refused on either name');
+  assert.equal(h.messages.length, DOMAIN_LIMIT);
+  const domainKeys = new Set(h.counted.map((c) => c.key).filter((key) => key.startsWith('rl#parking:domain#')));
+  assert.deepEqual([...domainKeys], [domainBucketKey(HOST, currentWindowStart(NOW, DOMAIN_WINDOW_SEC))], 'one counter, the bare name');
+});
+
+test('ALLOW: another held address keeps its own cap, any other subdomain included, and a name that only starts with www', async () => {
+  const h = harness();
+  for (let n = 0; n < DOMAIN_LIMIT; n += 1) await handleParkedSignup(req(visitor(n)), h.deps);
+  assert.equal((await handleParkedSignup(req(visitor(DOMAIN_LIMIT)), h.deps)).status, 429, 'the first address is full');
+  const others = ['other.example.test', `shop.${HOST}`, `www2.${HOST}`, `www${HOST}`, 'www.test'];
+  for (const [i, domain] of others.entries()) {
+    const answer = await handleParkedSignup(req({ domain, origin: `https://${domain}`, ...visitor(100 + i) }), h.deps);
+    assert.equal(answer.status, 202, domain);
+    assert.equal(h.counted.at(-1)?.key, domainBucketKey(domain, currentWindowStart(NOW, DOMAIN_WINDOW_SEC)), domain);
+  }
+});
+
+test('the message and the Origin check keep the name the visitor is on; only the counter drops www', async () => {
+  const h = harness();
+  const www = `www.${HOST}`;
+  assert.equal((await handleParkedSignup(req({ domain: www, origin: `https://${www}` }), h.deps)).status, 202);
+  assert.equal((JSON.parse(h.messages[0]) as { domain: string }).domain, www);
+  assert.equal((await handleParkedSignup(req({ domain: www, origin: `https://${HOST}` }), h.deps)).status, 403);
+});
+
 test('no queue set or a failed send answers 503; no log line carries the address', async () => {
   const noQueue = harness({ missingQueue: true });
   assert.equal((await handleParkedSignup(req(), noQueue.deps)).status, 503);

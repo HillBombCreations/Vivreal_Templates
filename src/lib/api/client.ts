@@ -17,6 +17,18 @@ import { internalTokenFor } from './internalToken';
 import { currentMeterConfig, currentServerToken } from '../hosting/siteUpstream';
 import { viewerHeaders } from '../hosting/viewerToken';
 
+/**
+ * The request's key: Next's work store, the key `siteData/siteVersionFence.ts` keeps one shell resolution per request
+ * on, so a render read finds the reads window its request's shell opened. None outside a request.
+ */
+function currentRequestKey(): object | undefined {
+  try {
+    return workAsyncStorage.getStore();
+  } catch {
+    return undefined;
+  }
+}
+
 /** The visitor token headers for the request in hand (a route handler's write), or none outside a request. */
 async function requestViewerHeaders(): Promise<Record<string, string>> {
   try {
@@ -30,9 +42,12 @@ import { createFailureMemo } from './failureMemo';
 import { createCaptureThrottle } from './captureThrottle';
 import { readCachedWithFloor, watchDataCacheRefresh } from './floor/seam';
 import { createSiteFloor, createWrittenFloorKeys, type SiteFloor } from './floor/siteFloor';
+import { keepLater } from './floor/keepLater';
 import { getFloorStore } from '../hosting/floorStore';
 import { parseSiteCacheTtlSeconds } from '../siteCacheTtl';
 import { siteVersionPath, versionedPath } from '../cacheInvalidation';
+import { readDeadlineFor, withReadDeadline } from './readDeadline';
+import { workAsyncStorage } from 'next/dist/server/app-render/work-async-storage.external';
 import { currentApiKey, currentSite, currentSiteCredentials, currentSiteId } from '../site/currentSite';
 import { contentReadPath, dataCacheKey, siteReadKey } from './siteCacheKey';
 
@@ -85,7 +100,7 @@ function reportFloorAnswer(fields: Record<string, unknown>): void {
   });
 }
 
-/** The floor keys this process has written, shared by every site's floor (B3: one S3 write per key per process). */
+/** When each floor key is next due to be written, shared by every site's floor (B3, TPL-COST-2). */
 const floorKeysWritten = createWrittenFloorKeys();
 
 /**
@@ -351,18 +366,27 @@ export async function clientFetchCached<T>(
   // read (RW-4) is the same render read and mints here too, with the current
   // site's own meter key (TPL-F416-4: an uncached `clientFetch` carries the
   // site's server token as well). The preview path below never mints.
+  // Site-server capacity T7 (review pass 1 B2): a read whose caller passed no signal (a page section's
+  // collections, products, shows, team) gets the shell's per-read deadline by the same warm rule, so a hung
+  // Client API ends at it and the floor or the fallback answers (./readDeadline.ts). Cold, it draws on what is
+  // left of this request's reads window, keyed by the request's work store as the shell's resolution is (S16).
+  const deadlineMs = readDeadlineFor(siteId, init?.signal, currentRequestKey());
+  const cut = deadlineMs === null ? null : new AbortController();
+  const readInit = cut ? { ...init, signal: cut.signal } : init;
   const renderRead = async (readPath: string) =>
-    doClientFetch<T>(api, readPath, null, init, await internalTokenFor(meter));
+    doClientFetch<T>(api, readPath, null, readInit, await internalTokenFor(meter));
   // The floor store (design 6.3): a successful upstream read is kept on this site and version's
   // floor under the read's floor path, inside the data cache's callback, so a data cache hit writes
-  // nothing, and a refill of a key this process already wrote writes nothing either (B3: the version
-  // fixes the content, so one write per key per process, not one per refill). A read that opts out
-  // of the floor is neither kept nor floored.
+  // nothing, and a refill writes only a key whose stored copy is missing or 12 hours old (B3,
+  // TPL-COST-2: the version fixes the content). A read that opts out of the floor is neither kept
+  // nor floored.
   const floor = opts?.floor === false ? null : siteFloorFor(siteId, version);
   const floorPath = opts?.floorPath ?? path;
+  // Site-server capacity T4a: the value returns at once and the floor write runs behind it
+  // (./floor/keepLater.ts), so a cold first page never waits on a store write.
   const readAndKeep = async (readPath: string): Promise<T> => {
     const value = await renderRead(readPath);
-    await floor?.keep(floorPath, value);
+    keepLater(floor, floorPath, value);
     return value;
   };
   const cacheOptions = { revalidate: revalidateSeconds, ...(tags && tags.length ? { tags } : {}) };
@@ -387,6 +411,8 @@ export async function clientFetchCached<T>(
   // D-77: `path` itself, past the data cache (the shell's plain read after a
   // Client refused `v`); it neither reads nor writes the cached entry.
   const uncached = () => readAndKeep(path);
+  const upstream = opts?.fresh ? fresh : opts?.uncached ? uncached : cached;
+  const read = cut && deadlineMs !== null ? () => withReadDeadline(deadlineMs, cut, upstream) : upstream;
 
   // V2: a read whose failures have REPEATED in the last 5 s answers without
   // going upstream again, so an outage costs one call per page request rather
@@ -416,7 +442,7 @@ export async function clientFetchCached<T>(
       floorOptOut: opts?.floor === false,
       // Never cache preview traffic, and never answer it from the floor.
       preview: previewToken ? () => clientFetchSafe<T>(path, fallback, init) : null,
-      read: opts?.fresh ? fresh : opts?.uncached ? uncached : cached,
+      read,
       onFailure: (err) => {
         opts?.onUpstreamError?.(err);
         // Let 402 (quota, NOT freeze) bubble up so pages can show the quota page;

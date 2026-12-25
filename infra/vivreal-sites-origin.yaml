@@ -74,7 +74,24 @@ Parameters:
     Default: 1024
     MinValue: 512
     MaxValue: 3008
-    Description: The server function's memory in MB (S4 measured at 1,024 MB, max memory used 409 MB).
+    Description: >-
+      The server function's memory in MB. build-idle always passes it from the repository variable
+      SITES_SERVER_MEMORY_MB (2,048, M1b) and refuses when that is unset, so this default is never what a build uses.
+  ServerReservedConcurrency:
+    Type: Number
+    Default: 100
+    MinValue: 11
+    Description: >-
+      How many requests the server may answer at once: its share of the account's concurrency limit. Raised by a
+      parameter-only update of the running stack, with no template change and no build; every release keeps the
+      stack's value. build-idle refuses a number that leaves the account under 100 unreserved.
+  ServerConcurrencyAlarmThreshold:
+    Type: Number
+    Default: 80
+    MinValue: 1
+    Description: >-
+      The concurrency that rings the server's concurrency alarm: 80% of ServerReservedConcurrency, moved with it in the
+      same update. build-idle refuses a threshold that is not below ServerReservedConcurrency.
   UnknownHostThreshold:
     Type: Number
     Default: 1000
@@ -151,7 +168,7 @@ Resources:
 
   # The render floor store (F453): <siteId>/<version>/<path>, the last good copy a page answers from when a read fails.
   # TPL-234-NOTES N2: each version writes new keys, so a copy no server has rewritten in 30 days (an old version, a
-  # page nobody reads) expires. Each process rewrites the keys it reads once (siteFloor.ts), so a read site keeps its copy.
+  # page nobody reads) expires. A read of a key rewrites a copy 12 hours old (siteFloor.ts), so a read site keeps its copy.
   FloorBucket:
     Type: AWS::S3::Bucket
     DeletionPolicy: Retain
@@ -232,12 +249,14 @@ Resources:
 
   # The zip from the release commit, run by the AWS Lambda Web Adapter (layer pinned) through run.sh, which starts the
   # handler wrapper (scripts/lambda/serve.cjs) over Next's standalone server. Every setting is a NAME, never a value.
-  # TPL-SIZING: ReservedConcurrentExecutions 100. S4 at 1,024 MB: p50 729 ms, 0.28 GB-s a request; one browser's cold
-  # load of the busiest stored page throttled at 10 (6 answers 429), so a cold load is about 16 parallel requests and
-  # 100 holds about six at once, beside the warm traffic. R-ATLAS-HEADROOM: account limit 1,000, unreserved 491 after
-  # LAMBDA-LIMITS, so 391 after this; the account's 14-day peak was 47. The server opens no database connection (it
-  # reads through the Client API), so Atlas is not the bound. F-TPL-7: only a page query a page may read renders per
-  # request; tracking tags alone answer from the cached page.
+  # TPL-SIZING: ReservedConcurrentExecutions is the parameter ServerReservedConcurrency, 100 unless the stack was raised.
+  # One browser's cold load of the busiest stored page is about 16 parallel requests (S4: 10 throttled it, 6 answers
+  # 429), so 100 holds about six cold loads at once; past it the edge fails over to the busy page. The bound is the
+  # account's limit, of which AWS keeps 100 unreserved: build-idle reads what is free when the number rises, and
+  # refuses one past that.
+  # R-ATLAS-HEADROOM: the server opens no database connection (it reads through the Client API), so Atlas is not the
+  # bound. MemorySize is the variable SITES_SERVER_MEMORY_MB (2,048, M1b), passed by build-idle. F-TPL-7: only a page
+  # query a page may read renders per request; tracking tags alone answer from the cached page.
   ServerFunction:
     Type: AWS::Lambda::Function
     Condition: ServerOn
@@ -254,7 +273,7 @@ Resources:
       Handler: run.sh
       MemorySize: !Ref ServerMemorySize
       Timeout: 30
-      ReservedConcurrentExecutions: 100
+      ReservedConcurrentExecutions: !Ref ServerReservedConcurrency
       Role: !GetAtt ServerRole.Arn
       Layers:
         - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:753240598075:layer:LambdaAdapterLayerArm64:30'
@@ -269,6 +288,10 @@ Resources:
           AWS_LWA_INVOKE_MODE: response_stream
           AWS_LWA_PORT: '8080'
           AWS_LWA_READINESS_CHECK_PROTOCOL: tcp
+          # SITES-CONN-RESET: Next closes an idle connection after Node's 5 seconds unless this is set, and the adapter
+          # could send a visitor's request on one Next had just closed. A day, in ms: longer than an idle environment
+          # lives. Next skips 0, and Node's timer holds at most 2147483647.
+          KEEP_ALIVE_TIMEOUT: '86400000'
           PORT: '8080'
           VIVREAL_EDGE_SECRET_ID: !Ref EdgeSecretId
           VIVREAL_FLEET_CREDENTIAL_SECRET_ID: !Ref FleetCredentialSecretId
@@ -480,8 +503,9 @@ Resources:
       ActionsEnabled: !If [UnknownHostActionsOn, true, false]
       AlarmActions: [!Ref AlarmTopicArn]
 
-  # Plan 9.3 row 12 (A4): the origin's concurrency at 80% of its reserved 100. No data until traffic, and a breach
-  # then is a real throttle risk on a live site, so actions are on at creation.
+  # Plan 9.3 row 12 (A4): the origin's concurrency at 80% of what it reserves (80 of 100; M7's p99.9 is 32, so it stays
+  # quiet), a parameter that moves with the reservation. No data until traffic, and a breach then is a real throttle
+  # risk on a live site, so actions are on at creation.
   ServerConcurrencyAlarm:
     Type: AWS::CloudWatch::Alarm
     Condition: ServerOn
@@ -497,8 +521,66 @@ Resources:
       Period: 60
       EvaluationPeriods: 3
       DatapointsToAlarm: 2
-      Threshold: 80
+      Threshold: !Ref ServerConcurrencyAlarmThreshold
       ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      ActionsEnabled: true
+      AlarmActions: [!Ref AlarmTopicArn]
+      OKActions: [!Ref AlarmTopicArn]
+
+  # Site-server-capacity T2 (S12): any throttle of the server. Past its reserved concurrency a visitor's request is
+  # refused (the edge fails over to the busy page on that 429), so one throttled request in a minute is worth a page.
+  # Missing data is no throttle.
+  ServerThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: ServerOn
+    Properties:
+      AlarmName: vivreal-sites-server-throttles
+      AlarmDescription: The shared site server refused requests past its reserved concurrency; visitors were sent the busy page.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ServerFunction
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      ActionsEnabled: true
+      AlarmActions: [!Ref AlarmTopicArn]
+      OKActions: [!Ref AlarmTopicArn]
+
+  # Site-server-capacity T5 (S24): a process's first request, from the server's own `server.request` line
+  # (src/lib/serverTiming.ts), as milliseconds of wall time. Only ordinal 1 counts, so a busy warm process adds
+  # nothing to the average.
+  FirstRequestMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref ServerLogGroup
+      FilterPattern: '{ $.event = "server.request" && $.ordinal = 1 }'
+      MetricTransformations:
+        - MetricNamespace: Vivreal/Sites
+          MetricName: FirstRequestMs
+          MetricValue: $.wallMs
+
+  # S12: the first request averages over 6 s for three hours running. Missing data (no new process in an hour) is not
+  # a breach.
+  FirstRequestSlowAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: vivreal-sites-first-request-slow
+      AlarmDescription: A new site server process's first request averaged over 6 seconds for 3 hours running.
+      Namespace: Vivreal/Sites
+      MetricName: FirstRequestMs
+      Statistic: Average
+      Period: 3600
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 3
+      Threshold: 6000
+      ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
       ActionsEnabled: true
       AlarmActions: [!Ref AlarmTopicArn]

@@ -809,7 +809,7 @@ export interface SiteData {
      * indexable site. Stored flat inside `siteDetails.values` (same precedent as
      * `favicon`/`fontFamily`/`chrome`), so it round-trips through `getSiteData`'s
      * `...siteDetails.values` spread with no VR_Client_API change. Read by
-     * `robots.tsx`, `sitemap.tsx`, and the root-layout metadata (see
+     * `robots.txt`, `sitemap.xml`, and the root-layout metadata (see
      * `src/lib/seo/demoSafety.ts`). Cutover flips it to `'live'` (or clears it)
      * and revalidates — no rebuild. **Absent ⇒ indexable**, so every existing
      * site is byte-identically unaffected.

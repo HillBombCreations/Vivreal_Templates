@@ -208,6 +208,12 @@ export const ADDED_CARD_HINT = "You can change your cart before checkout.";
 export function viewCartLabel(count: number): string {
   return `View cart (${count})`;
 }
+/**
+ * A Checkout pressed in the card that did not start, whatever the reason: the
+ * cart can put it right (an item sold out, orders paused) and says which it is.
+ */
+export const ADDED_CARD_CHECKOUT_FAILED =
+  "We could not start checkout. Everything is still in your cart. Press View cart and check out from there.";
 
 /**
  * F769: the card's quantity line. The price is the stored DISPLAY text ("$1,440.00",
@@ -226,25 +232,30 @@ export function addedCardLine(quantity: number, rawPrice: unknown, unit?: string
 export const ADDED_CARD_CLOSE_MS = 10_000;
 
 /** One thing that happened to the card, at `at` ms. */
-export type AddedCardEvent = { type: "open" | "focusin" | "focusout" | "pointerenter" | "pointerleave"; at: number };
+export type AddedCardEvent = { type: "open" | "focusin" | "focusout" | "pointerenter" | "pointerleave" | "hold" | "release"; at: number };
 
 /**
  * F771 A2, the card's one close rule (design-f771-resale-product-page.md 5,
  * 13 (2.2.1)): it closes itself 10 s after it opens unless the shopper has moved
  * focus inside it (Tab or a press) or the pointer is over it, and then 10 s after
- * they leave it. Returns the instant it closes, or `null` while it is held. A
- * screen reader's virtual cursor fires no focus, so it never holds the card; the
- * card's own focus move to its heading on open is not reported as `focusin`.
+ * they leave it. The card itself holds it ("hold", "release") while a checkout
+ * starts, and while a line says one did not: a tap leaves the card at once, and
+ * the words must wait to be read. Returns the instant it closes, or `null` while
+ * it is held. A screen reader's virtual cursor fires no focus, so it never holds
+ * the card; the card's own focus move to its heading on open is not reported as
+ * `focusin`.
  */
 export function cardCloseAt(events: readonly AddedCardEvent[]): number | null {
   let focusInside = false;
   let pointerInside = false;
+  let onHold = false;
   let releasedAt: number | null = null;
   for (const e of events) {
-    const wasHeld = focusInside || pointerInside;
+    const wasHeld = focusInside || pointerInside || onHold;
     if (e.type === "open") {
       focusInside = false;
       pointerInside = false;
+      onHold = false;
       releasedAt = e.at;
       continue;
     }
@@ -252,9 +263,11 @@ export function cardCloseAt(events: readonly AddedCardEvent[]): number | null {
     if (e.type === "focusout") focusInside = false;
     if (e.type === "pointerenter") pointerInside = true;
     if (e.type === "pointerleave") pointerInside = false;
-    if (wasHeld && !(focusInside || pointerInside)) releasedAt = e.at;
+    if (e.type === "hold") onHold = true;
+    if (e.type === "release") onHold = false;
+    if (wasHeld && !(focusInside || pointerInside || onHold)) releasedAt = e.at;
   }
-  if (releasedAt === null || focusInside || pointerInside) return null;
+  if (releasedAt === null || focusInside || pointerInside || onHold) return null;
   return releasedAt + ADDED_CARD_CLOSE_MS;
 }
 

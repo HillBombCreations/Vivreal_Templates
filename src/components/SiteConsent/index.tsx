@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import Link from 'next/link';
 import {
   runConsentMount,
@@ -21,7 +21,9 @@ import {
   type GoogleTagConfig,
 } from '@/lib/adsTag';
 import { consentBannerSentences } from '@hillbombcreations/site-renderer';
+import { focusMain } from '@/lib/focusMain';
 import { bannerPolicySentence } from './bannerPolicy';
+import { keepNoticeRoom } from './noticeRoom';
 
 /**
  * The vivreal.io cookie-consent surface (G13 / C2) — banner + persistent
@@ -167,11 +169,34 @@ export default function SiteConsent({
     };
   }, [vivrealOwnSite, gate, vendors, ga, opts]);
 
+  // An answer takes the notice away, so the focus goes to "Cookie settings", which took its place. A press with a
+  // pointer leaves the page where it was scrolled.
+  const landing = useRef<HTMLButtonElement>(null);
+  const pressed = useRef<FocusOptions | null>(null);
+  useEffect(() => {
+    if (pressed.current) landing.current?.focus(pressed.current);
+    pressed.current = null;
+  }, [state]);
+
   const onAccept = useCallback(
-    () => setState(grantConsent(gate, vendors, ga, opts)),
+    (event: MouseEvent) => {
+      pressed.current = { preventScroll: event.detail > 0 };
+      setState(grantConsent(gate, vendors, ga, opts));
+    },
     [gate, vendors, ga, opts],
   );
-  const onReject = useCallback(() => setState(denyConsent(gate, opts)), [gate, opts]);
+  const onReject = useCallback(
+    (event: MouseEvent) => {
+      pressed.current = { preventScroll: event.detail > 0 };
+      setState(denyConsent(gate, opts));
+    },
+    [gate, opts],
+  );
+  // The X answers nothing, so no "Cookie settings" takes the notice's place: the page itself has the focus.
+  const onClose = useCallback(() => {
+    focusMain();
+    setDismissed(true);
+  }, []);
   const onWithdraw = useCallback(
     () => setState(withdrawConsent(gate, undefined, opts)),
     [gate, opts],
@@ -185,16 +210,20 @@ export default function SiteConsent({
     // vivreal.io's Start Free on a first visit (measured 320x568 to 390x664). Below `sm` it docks to the
     // bottom edge, at most 24% of the screen (Start Free ends at 73% at 320x568, the tightest
     // measured), with the title and both buttons always shown and the copy scrolling between them.
-    // From `sm` up it is unchanged. Layout only: every word is as approved.
+    // From `sm` up it floats at its full height; in a short window (a turned phone) its copy scrolls too, so the X
+    // stays on the screen and a focused control fits between the site's header and the notice (the 84 px are the
+    // 60 in globals.css, the 16 under the card and the 8 of GAP_PX). Layout only: every word is as approved.
     return (
       <div
         className="fixed bottom-0 sm:bottom-4 left-0 right-0 z-50 flex justify-center pointer-events-none"
         style={{ maxWidth: '100vw' }}
         role="region"
         aria-label="Cookie consent notification"
+        ref={keepNoticeRoom}
+        data-cookie-notice=""
       >
         <div
-          className="relative border shadow-lg rounded-t-xl sm:rounded-xl p-3 sm:p-6 w-full sm:max-w-md sm:mx-4 max-h-[24dvh] sm:max-h-none pointer-events-auto flex flex-col"
+          className="relative border shadow-lg rounded-t-xl sm:rounded-xl p-3 sm:p-6 w-full sm:max-w-md sm:mx-4 max-h-[24dvh] sm:max-h-[max(11rem,calc(100dvh-var(--vr-header-h,72px)-84px))] pointer-events-auto flex flex-col"
           style={{
             background: 'var(--surface, #ffffff)',
             color: 'var(--text-primary, #111111)',
@@ -203,29 +232,30 @@ export default function SiteConsent({
         >
           <button
             type="button"
-            className="absolute cursor-pointer right-3 top-3 sm:right-4 sm:top-4 text-xl leading-none opacity-70 hover:opacity-100 focus:outline-none focus:ring-2"
-            onClick={() => setDismissed(true)}
+            className="absolute right-0 top-0 grid h-11 w-11 cursor-pointer place-items-center text-xl leading-none opacity-70 hover:opacity-100 sm:right-1 sm:top-1"
+            onClick={onClose}
             aria-label="Close cookie consent"
           >
             &times;
           </button>
           <div className="mb-2 flex min-h-0 flex-1 flex-col">
-            <h2 className="text-base sm:text-lg font-semibold leading-none tracking-tight mb-1 pr-6 shrink-0">
+            <h2 id="vr-consent-title" className="text-base sm:text-lg font-semibold leading-none tracking-tight mb-1 pr-8 shrink-0">
               We use cookies
             </h2>
             {/*
               Rev 2 requirement 3: the copy must match what Accept actually
               turns on (lib/consent.ts, lib/vendorTags.ts). Owner-approved
               wording, pinned by consentCopy.test.ts: change it only together
-              with what the controller loads.
+              with what the controller loads. On a phone the copy scrolls inside
+              its box, so it is a named keyboard stop.
             */}
             {customerTags && !vivrealOwnSite ? (
-              <p data-consent-copy="renderer" className="text-sm min-h-0 overflow-y-auto" style={{ color: 'var(--text-primary, #111111)' }}>
+              <p data-consent-copy="renderer" className="text-sm min-h-0 overflow-y-auto" role="group" aria-labelledby="vr-consent-title" tabIndex={0} style={{ color: 'var(--text-primary, #111111)' }}>
                 {consentBannerSentences(customerTags).join(' ')}
                 {bannerPolicySentence(privacyHref, Link)}
               </p>
             ) : (
-            <p className="text-sm min-h-0 overflow-y-auto" style={{ color: 'var(--text-primary, #111111)' }}>
+            <p className="text-sm min-h-0 overflow-y-auto" role="group" aria-labelledby="vr-consent-title" tabIndex={0} style={{ color: 'var(--text-primary, #111111)' }}>
               We use cookies to see how people use this site and to make it better. If you
               accept, we turn on Google Analytics, which counts visits, and Microsoft Clarity,
               which shows us how people move around a page, with anything you type hidden.
@@ -244,18 +274,21 @@ export default function SiteConsent({
             <button
               type="button"
               onClick={onReject}
-              className="rounded-md border px-4 py-2 text-sm cursor-pointer"
-              style={{ color: 'var(--primary, inherit)' }}
+              className="relative rounded-md border px-4 py-2 text-sm cursor-pointer after:absolute after:-inset-y-1 after:inset-x-0"
+              style={{
+                color: 'var(--accent-readable, inherit)',
+                borderColor: 'color-mix(in srgb, var(--text-primary, #111111) 85%, transparent)',
+              }}
             >
               Reject
             </button>
             <button
               type="button"
               onClick={onAccept}
-              className="rounded-md px-4 py-2 text-sm cursor-pointer"
+              className="relative rounded-md px-4 py-2 text-sm cursor-pointer after:absolute after:-inset-y-1 after:inset-x-0"
               style={{
                 background: 'var(--primary, #111111)',
-                color: 'var(--text-inverse, #ffffff)',
+                color: 'var(--inverse-readable, var(--text-inverse, #ffffff))',
               }}
             >
               Accept
@@ -274,9 +307,10 @@ export default function SiteConsent({
     return (
       <div className="w-full py-3 text-center text-xs opacity-70">
         <button
+          ref={landing}
           type="button"
           onClick={onWithdraw}
-          className="underline cursor-pointer"
+          className="relative underline cursor-pointer after:absolute after:-inset-x-3 after:-top-4 after:-bottom-3"
           aria-label="Cookie settings. Withdraw or change your consent"
         >
           Cookie settings

@@ -26,8 +26,8 @@ type RobotsSiteData = Pick<
 /**
  * Compose the site-wide robots policy from an already-fetched `siteData`.
  *
- * Lives here rather than inline in `src/app/robots.tsx` for one reason: a
- * `.tsx` route module cannot be imported by the plain-Node test runner, and
+ * Lives here rather than inline in `src/app/robots.txt/route.ts` for one
+ * reason: that route's site read cannot load in the plain-Node test runner, and
  * mutation testing proved the demo gate below could be deleted with the whole
  * suite still green (review-templates-106.md B2). The gate is single-sourced
  * in this function so `demoSafety.test.ts` can call the real thing instead of

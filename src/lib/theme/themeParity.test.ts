@@ -530,17 +530,45 @@ test('G-T step 6: old writers against the renderer builder, over every fetched s
   // the engine's own helpers give (checkSite judges every row). The count per property and a digest of the sorted
   // rows (the full list is the diagnostic above) are pinned: a new or changed row is a colour the engine's approved
   // sample diff did not show, so STOP and show it.
+  //
+  // Engine 1.111.0 (the accessibility batch) adds four more on every site, the muted words on a pale tint of the
+  // site's own colours. They are counted apart, and the four older rows it moved are named (`MOVED_1111`) and read back
+  // as they were, so the 1.106.0 digest still holds for every other row.
+  const isTint = (row: string) => TINT_1111_PROPERTIES.includes(row.split(' ')[1]);
+  const tints = groupVI.filter(isTint);
+  assert.deepEqual(Object.keys(MOVED_1111).filter((row) => !groupVI.includes(row)), [], 'a named row is not drawn');
+  const rows1106 = groupVI.filter((row) => !isTint(row)).map((row) => MOVED_1111[row] ?? row);
+  assert.equal(tints.length, TINT_1111_PROPERTIES.length * fixture.sites.length, 'every site gains each of the four');
+  const tintDigest = createHash('sha256').update([...tints].sort().join('\n')).digest('hex');
+  t.diagnostic(`engine 1.111.0 muted words on a tint, digest: ${tintDigest}`);
+  assert.equal(tintDigest, TINT_1111_DIGEST);
   const perProperty: Record<string, number> = {};
-  for (const row of groupVI) {
+  for (const row of rows1106) {
     const property = row.split(' ')[1];
     perProperty[property] = (perProperty[property] ?? 0) + 1;
   }
   t.diagnostic(`group (vi) per property: ${JSON.stringify(perProperty)}`);
-  const digest = createHash('sha256').update([...groupVI].sort().join('\n')).digest('hex');
+  const digest = createHash('sha256').update([...rows1106].sort().join('\n')).digest('hex');
   t.diagnostic(`group (vi) digest: ${digest}`);
   assert.deepEqual(perProperty, GROUP_VI_PER_PROPERTY);
   assert.equal(digest, GROUP_VI_DIGEST);
 });
+
+/** Engine 1.111.0's four new root colours: the muted words where their ground is a pale tint of a site colour. */
+const TINT_1111_PROPERTIES = ['--vr-muted-tint-surface', '--vr-muted-tint-alt', '--vr-muted-tint', '--vr-muted-wash'];
+const TINT_1111_DIGEST = '6e7d80bb6ce0043dee6d8f4fd00f7c0bc03fa230369fc5d09c8ce1522d521ad6';
+
+/**
+ * The 1.106.0 rows engine 1.111.0 moved, now -> before: words on the second surface of three sites. Meridian
+ * Aesthetics, a demo; Urbanapparel and Visa and Migration Ltd, which store no second surface, so theirs is the pale
+ * tint the engine paints in its place.
+ */
+const MOVED_1111: Record<string, string> = {
+  '6abbcba13caf19fbc13f5609: --vr-ink-alt #9ba09f': '6abbcba13caf19fbc13f5609: --vr-ink-alt #898f8e',
+  '6abbcba13caf19fbc13f5609: --vr-muted-alt #888f8d': '6abbcba13caf19fbc13f5609: --vr-muted-alt #898f8e',
+  '6ad905fbadc0e8de121991a2: --vr-muted-alt #636363': '6ad905fbadc0e8de121991a2: --vr-muted-alt #707070',
+  '6ad9d07b27baf29bffdf80d4: --vr-muted-alt #636363': '6ad9d07b27baf29bffdf80d4: --vr-muted-alt #707070',
+};
 
 /** Group (vi) on the fixture at engine 1.106.0: rows per property. */
 const GROUP_VI_PER_PROPERTY: Record<string, number> = {

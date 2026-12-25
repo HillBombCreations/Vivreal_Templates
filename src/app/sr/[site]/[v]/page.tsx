@@ -13,6 +13,7 @@ import type { PageConfig as RendererPageConfig } from "@hillbombcreations/site-r
 import Navbar from "@/components/Navigation/Navbar";
 import { darkRenderedHero } from "@/components/Navigation/darkRenderedHero";
 import Footer from "@/components/Footer";
+import PageMain from "@/components/PageMain";
 import { enterSiteRoute, type SiteRouteParams } from "@/lib/site/siteRoute";
 import { homeSearchText, siteSearchFacts } from "@/lib/seo/searchText";
 import type { PageWithBlocks } from "@hillbombcreations/site-renderer/bindings";
@@ -38,12 +39,14 @@ async function Resolved() {
     return (
       <>
         <Navbar />
-        <div className="content-grid py-20 text-center">
-          <h1 className="text-3xl font-bold">Welcome</h1>
-          <p className="mt-4 text-lg text-black/50">
-            {siteData.businessInfo?.description || "Discover our latest content, events, and more."}
-          </p>
-        </div>
+        <PageMain>
+          <div className="content-grid py-20 text-center">
+            <h1 className="text-3xl font-bold">Welcome</h1>
+            <p className="mt-4 text-lg text-[var(--text-secondary)]">
+              {siteData.businessInfo?.description || "Discover our latest content, events, and more."}
+            </p>
+          </div>
+        </PageMain>
         <Footer />
       </>
     );
@@ -86,12 +89,14 @@ async function Resolved() {
         page={homePageConfig as unknown as RendererPageConfig}
         {...(renderedHero ? { renderedHero } : {})}
       />
-      {/* RW4-6: a failed list read must not be page-cached. See the component. */}
-      {listReadFailed && <ListLoadFailedNotice />}
-      {/* H177: the resolver wraps the COMPOSED BODY only. Navbar and Footer are
-          Templates chrome and carry no CMS rich text, so widening the boundary
-          would buy nothing and put a client component above the whole page. */}
-      <RichTextImages map={richTextImageUrls}>{composePage(composeInput)}</RichTextImages>
+      <PageMain>
+        {/* RW4-6: a failed list read must not be page-cached. See the component. */}
+        {listReadFailed && <ListLoadFailedNotice />}
+        {/* H177: the resolver wraps the COMPOSED BODY only. Navbar and Footer are
+            Templates chrome and carry no CMS rich text, so widening the boundary
+            would buy nothing and put a client component above the whole page. */}
+        <RichTextImages map={richTextImageUrls}>{composePage(composeInput)}</RichTextImages>
+      </PageMain>
       <Footer />
       {/* F33: Event markup for the dated rows this body draws, from the same input. LAST, so no sibling above moves and every useId the page draws stays the same. */}
       <JsonLd schema={pageListingEventsJsonLd(siteData, composeInput, "/")} />

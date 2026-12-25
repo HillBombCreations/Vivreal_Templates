@@ -21,10 +21,9 @@ import { doClientFetch } from '../api/clientFetchCore.ts';
 import { readSiteVersion, siteVersionPath } from '../cacheInvalidation.ts';
 import { fleetAuthorization, fleetCredentialFrom } from './fleetCredential.ts';
 import { meterConfigFor, serverCallToken } from '../api/internalTokenCore.ts';
-import { createSiteResolver, type FleetRead, type SiteCredentials, type SiteResolver } from './resolverCore.ts';
+import { createSiteResolver, FLEET_READ_COLD_MS, type FleetRead, type SiteCredentials, type SiteResolver } from './resolverCore.ts';
 
 export const FLEET_CREDENTIAL_SECRET_ENV = 'VIVREAL_FLEET_CREDENTIAL_SECRET_ID';
-const FLEET_READ_TIMEOUT_MS = 3_000;
 const MAX_ANSWER_BYTES = 64 * 1024;
 
 const clientApiUrl = (): string => process.env.NEXT_PUBLIC_CLIENT_API || 'https://client.vivreal.io';
@@ -63,13 +62,17 @@ export function loadFleetCredential(): Promise<string> {
   return pending;
 }
 
-/** One `GET /fleet/site` over https: 200 found, 404 unknown, anything else throws (no value quoted). */
-async function readFleetSite(host: string): Promise<FleetRead> {
+/**
+ * One `GET /fleet/site` over https: 200 found, 404 unknown, anything else throws (no value quoted).
+ * The deadline is the core's (T7: `FLEET_READ_HELD_MS` or `FLEET_READ_COLD_MS`, raced and aborting
+ * `signal`); the socket's own idle timeout is the cold one, a backstop only.
+ */
+async function readFleetSite(host: string, signal?: AbortSignal): Promise<FleetRead> {
   const credential = await loadFleetCredential();
   const url = new URL('/fleet/site', clientApiUrl());
   url.searchParams.set('host', host);
   const { status, body } = await new Promise<{ status: number; body: string }>((resolve, reject) => {
-    const req = https.get(url, { headers: { authorization: fleetAuthorization(credential), accept: 'application/json' }, timeout: FLEET_READ_TIMEOUT_MS }, (res) => {
+    const req = https.get(url, { headers: { authorization: fleetAuthorization(credential), accept: 'application/json' }, timeout: FLEET_READ_COLD_MS, signal }, (res) => {
       let size = 0;
       const chunks: Buffer[] = [];
       res.on('data', (chunk: Buffer) => {
@@ -96,9 +99,10 @@ async function readFleetSite(host: string): Promise<FleetRead> {
 }
 
 /** The site's version from the Client API's version route, read with the site's own keys (TPL-F416-4: the server token too). */
-async function readVersion(siteId: string, credentials: SiteCredentials): Promise<string | null> {
+async function readVersion(siteId: string, credentials: SiteCredentials, signal?: AbortSignal): Promise<string | null> {
   const token = await serverCallToken(meterConfigFor(credentials), Date.now());
-  const data = await doClientFetch<unknown>({ baseUrl: clientApiUrl(), apiKey: credentials.apiKey }, siteVersionPath(siteId), null, undefined, token);
+  // T7: the core's SITE_VERSION_READ_MS aborts `signal`; before it this read had no deadline at all.
+  const data = await doClientFetch<unknown>({ baseUrl: clientApiUrl(), apiKey: credentials.apiKey }, siteVersionPath(siteId), null, signal ? { signal } : undefined, token);
   return readSiteVersion(data, siteId);
 }
 

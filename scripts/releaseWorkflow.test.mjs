@@ -41,8 +41,11 @@ test('LiveSlot ALLOW: the flip sets it from the idle slot, on the current templa
   const template = readFileSync(path.join(ROOT, 'infra', 'vivreal-sites-origin.yaml'), 'utf8');
   const params = [...template.split('\nParameters:\n')[1].split('\nRules:\n')[0].matchAll(/^ {2}([A-Za-z0-9]+):$/gm)].map((m) => m[1]);
   for (const p of params.filter((p) => p !== 'LiveSlot')) assert.match(flip, new RegExp(`\\b${p}\\b`), `${p} is kept by the flip`);
-  // PR-E-21: a flip of the live slot never resets the unknown-host alarm's threshold or turns its actions back off.
-  for (const p of ['UnknownHostThreshold', 'UnknownHostActions']) assert.ok(params.includes(p), `${p} is a template parameter`);
+  // PR-E-21: a flip of the live slot never resets the unknown-host alarm's threshold or turns its actions back off, nor
+  // the server's reservation and its alarm (raised on the stack, below).
+  for (const p of ['UnknownHostThreshold', 'UnknownHostActions', 'ServerReservedConcurrency', 'ServerConcurrencyAlarmThreshold']) {
+    assert.ok(params.includes(p), `${p} is a template parameter`);
+  }
 });
 
 test('LiveSlot REFUSE: no build step can move it; the only other write is the first create (blue), and a build that moved it fails', () => {
@@ -266,7 +269,10 @@ test('F-TPL-1 REFUSE: no secret path, account id, app id or the retired fan-out 
 // STOP-B6: the slot read, the publish and the flip, run as the workflow runs them (the steps' own `run:` text under
 // bash, each step's env from its own `env:` block and the slot step's outputs), with `aws` a shell function answering
 // from the case. A stack's parameter reads `None` when absent; a deploy marks the stack made; update-stack records
-// the LiveSlot it sets. Nothing here reaches AWS.
+// the LiveSlot it sets. As CloudFormation does, update-stack refuses a parameter the running template does not have
+// (FAKE_KEYS, this template's own names unless a case says otherwise). Nothing here reaches AWS.
+const TEMPLATE = readFileSync(path.join(ROOT, 'infra', 'vivreal-sites-origin.yaml'), 'utf8');
+const TEMPLATE_KEYS = [...TEMPLATE.split('\nParameters:\n')[1].split('\nRules:\n')[0].matchAll(/^ {2}([A-Za-z0-9]+):$/gm)].map((m) => m[1]);
 const COMMIT = 'c'.repeat(40);
 const H = (c) => `${c.repeat(43)}=`;
 const READ_SLOT = "Read the stack's live slot";
@@ -280,8 +286,9 @@ aws() {
       if [ -n "\${FAKE_NO_STACK:-}" ] && [ ! -f "$RUNNER_TEMP/made" ]; then
         echo "An error occurred (ValidationError) when calling the DescribeStacks operation: Stack does not exist" >&2; return 254
       fi
+      if [ "$6" = 'Stacks[0].Parameters[].ParameterKey' ]; then printf '%s\\n' "$FAKE_KEYS" | tr ' ' '\\t'; return 0; fi
       local k var
-      for k in LiveSlot BlueCodeSha256 GreenCodeSha256 ArtifactBucket; do
+      for k in LiveSlot BlueCodeSha256 GreenCodeSha256 ArtifactBucket ServerReservedConcurrency ServerConcurrencyAlarmThreshold; do
         case "$6" in *"'$k'"*)
           if [ -f "$RUNNER_TEMP/$k" ]; then cat "$RUNNER_TEMP/$k"; return 0; fi
           var="FAKE_$k"
@@ -292,13 +299,26 @@ aws() {
       echo "unexpected query $6" >&2; return 99 ;;
     "cloudformation deploy") touch "$RUNNER_TEMP/made" ;;
     "cloudformation update-stack")
-      local a
+      local a name
+      for a in "$@"; do
+        case "$a" in ParameterKey=*)
+          name="\${a#ParameterKey=}"; name="\${name%%,*}"
+          case " $FAKE_KEYS " in *" $name "*) ;; *)
+            echo "An error occurred (ValidationError) when calling the UpdateStack operation: Parameters: [$name] do not exist in the template" >&2; return 254 ;;
+          esac ;;
+        esac
+      done
       for a in "$@"; do
         case "$a" in ParameterKey=LiveSlot,ParameterValue=*) echo "\${a#ParameterKey=LiveSlot,ParameterValue=}" > "$RUNNER_TEMP/LiveSlot" ;; esac
       done ;;
     "cloudformation wait") ;;
     "ssm get-parameter") echo "arn:aws:sns:us-east-1:000000000000:invented-topic" ;;
     "s3 cp") ;;
+    "lambda get-function"|"lambda get-account-settings")
+      if [ "\${FAKE_DENY:-}" = "$2" ]; then
+        echo "An error occurred (AccessDeniedException) when calling the operation: User: arn:aws:sts::invented-account:assumed-role/invented is not authorized" >&2; return 254
+      fi
+      if [ "$2" = get-function ]; then echo "$FAKE_HELD"; else printf '%s\\n' "$FAKE_ACCOUNT" | tr ' ' '\\t'; fi ;;
     *) echo "unexpected aws $*" >&2; return 99 ;;
   esac
 }
@@ -314,14 +334,15 @@ function stepEnv(body, outputs, inputs) {
   return env;
 }
 
-function runStep(name, temp, env) {
-  const lines = S.get(name).split('run: |\n')[1].split('\n');
+function runStep(name, temp, env, { text = WORKFLOW, cwd = ROOT } = {}) {
+  const lines = steps(text).get(name).split('run: |\n')[1].split('\n');
   const end = lines.findIndex((l) => l.trim() !== '' && !l.startsWith(' '.repeat(10)));
   const run = lines.slice(0, end < 0 ? undefined : end).map((l) => l.slice(10)).join('\n');
   const r = spawnSync('bash', ['-c', FAKE_CFN + run], {
     encoding: 'utf8',
+    cwd,
     env: {
-      PATH: process.env.PATH, RUNNER_TEMP: temp, GITHUB_SHA: COMMIT, STACK: 'invented-stack',
+      PATH: process.env.PATH, RUNNER_TEMP: temp, GITHUB_SHA: COMMIT, STACK: 'invented-stack', FAKE_KEYS: TEMPLATE_KEYS.join(' '),
       GITHUB_OUTPUT: path.join(temp, 'output'), GITHUB_STEP_SUMMARY: path.join(temp, 'summary'), ...env,
     },
   });
@@ -329,7 +350,7 @@ function runStep(name, temp, env) {
 }
 
 /** The slot read, then the publish (build-idle) or the flip, on one invented stack. */
-function release({ action, fakes, code = '', diff = '', idleCode = '' }) {
+function release({ action, fakes, code = '', diff = '', idleCode = '', text = WORKFLOW }) {
   const temp = mkdtempSync(path.join(tmpdir(), 'release-slots-'));
   try {
     mkdirSync(path.join(temp, 'origin'));
@@ -340,7 +361,8 @@ function release({ action, fakes, code = '', diff = '', idleCode = '' }) {
       .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
     rmSync(path.join(temp, 'calls.log'), { force: true });
     const name = action === 'build-idle' ? PUBLISH : FLIP;
-    const r = runStep(name, temp, { ...fakes, ...stepEnv(S.get(name), outputs, { action, diff_sha256: diff, idle_code_sha256: idleCode }) });
+    const env = stepEnv(steps(text).get(name), outputs, { action, diff_sha256: diff, idle_code_sha256: idleCode });
+    const r = runStep(name, temp, { ...fakes, ...env }, { text });
     const log = path.join(temp, 'calls.log');
     const calls = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
     return {
@@ -597,5 +619,268 @@ test('N5 REFUSE: a flip with the live slot\'s code, another build\'s, none, or a
     assert.notEqual(r.status, 0, r.out);
     assert.match(r.out, words);
     assert.deepEqual(r.writes, [], 'no update-stack');
+  }
+});
+
+// Site-server-capacity T3 (S3, L-E-56): the server's memory is the repository variable SITES_SERVER_MEMORY_MB,
+// refused before the build when unset or outside 1,769 to 3,008, and passed to every build-idle deploy explicitly.
+// No fallback value anywhere: a default would keep the old 1,024 MB silently.
+const MEMORY_GATE = 'Refuse unless the server memory variable is set';
+const MEMORY_ENV = /\n {10}SITES_SERVER_MEMORY_MB: \$\{\{ vars\.SITES_SERVER_MEMORY_MB \}\}\n/;
+
+/** Throws unless the workflow text gates build-idle on the memory variable and passes it with no fallback. */
+function assertMemoryGate(text) {
+  const s = steps(text);
+  const names = [...s.keys()];
+  const gate = s.get(MEMORY_GATE);
+  if (!gate) throw new Error('T3: build-idle has no memory refusal step');
+  if (!/\n {8}if: inputs\.action == 'build-idle'\n/.test(gate)) throw new Error('T3: the refusal does not run on build-idle');
+  if (!gate.includes('echo "::error::SITES_SERVER_MEMORY_MB must be set (1769 to 3008)"; exit 1')) throw new Error('T3: the refusal does not stop');
+  if (!MEMORY_ENV.test(gate)) throw new Error('T3: the refusal does not read the repository variable');
+  const build = names.indexOf('Build the shared server at the commit');
+  if (build < 0 || names.indexOf(MEMORY_GATE) > build) throw new Error('T3: the refusal comes after the build');
+  const publish = s.get('Publish the package into the idle slot');
+  if (!publish || !MEMORY_ENV.test(publish)) throw new Error('T3: the publish does not read the repository variable');
+  if (!/\n {17}ServerMemorySize="\$SITES_SERVER_MEMORY_MB"\)\n/.test(publish)) throw new Error('T3: the publish does not pass ServerMemorySize');
+  if (/\$\{SITES_SERVER_MEMORY_MB:?[-=+][^}]/.test(text)) throw new Error('T3: a fallback value for SITES_SERVER_MEMORY_MB');
+  if (/ServerMemorySize=(?!"\$SITES_SERVER_MEMORY_MB")/.test(text)) throw new Error('T3: ServerMemorySize set from anything else');
+}
+
+test('T3 ALLOW: build-idle refuses before the build on the variable, and passes ServerMemorySize from it explicitly', () => {
+  assert.doesNotThrow(() => assertMemoryGate(WORKFLOW));
+  // Every build-idle deploy carries it: the first create and the slot publish alike.
+  for (const fakes of [
+    { FAKE_NO_STACK: '1', FAKE_LiveSlot: 'blue', FAKE_ArtifactBucket: 'invented-bucket' },
+    { FAKE_LiveSlot: 'blue', FAKE_BlueCodeSha256: H('a'), FAKE_GreenCodeSha256: H('b'), FAKE_ArtifactBucket: 'invented-bucket' },
+  ]) {
+    const r = release({ action: 'build-idle', code: H('c'), fakes });
+    assert.equal(r.status, 0, r.out);
+    assert.ok(r.writes.length >= 1);
+    for (const w of r.writes) assert.ok(w.includes(' ServerMemorySize=invented-sites_server_memory_mb'), w);
+  }
+});
+
+test('T3 REFUSE: a copy with no refusal step, one that refuses after the build, or one with a fallback value fails', () => {
+  const noGate = WORKFLOW.replace(/\n {6}- name: Refuse unless the server memory variable is set\n[\s\S]*?\n(?= {6}# PROMOTE-STABLE-CHECKOUT-TOKEN)/, '\n');
+  assert.notEqual(noGate, WORKFLOW, 'control: the step was removed');
+  assert.throws(() => assertMemoryGate(noGate), /no memory refusal step/);
+  const gateBlock = WORKFLOW.slice(WORKFLOW.indexOf(`      - name: ${MEMORY_GATE}`), WORKFLOW.indexOf('      # PROMOTE-STABLE-CHECKOUT-TOKEN'));
+  const late = noGate.replace('      - name: Pack and prove the package', `${gateBlock}      - name: Pack and prove the package`);
+  assert.ok(late.includes(MEMORY_GATE) && late.indexOf(MEMORY_GATE) > late.indexOf('Build the shared server at the commit'), 'control: moved after the build');
+  assert.throws(() => assertMemoryGate(late), /comes after the build/);
+  const fallback = WORKFLOW.replace('ServerMemorySize="$SITES_SERVER_MEMORY_MB"', 'ServerMemorySize="${SITES_SERVER_MEMORY_MB:-1024}"');
+  assert.notEqual(fallback, WORKFLOW);
+  assert.throws(() => assertMemoryGate(fallback), /T3: /);
+  const fallbackGate = WORKFLOW.replace('MB="${SITES_SERVER_MEMORY_MB-}"', 'MB="${SITES_SERVER_MEMORY_MB:-1024}"');
+  assert.notEqual(fallbackGate, WORKFLOW);
+  assert.throws(() => assertMemoryGate(fallbackGate), /a fallback value/);
+  const notPassed = WORKFLOW.replace('\n                 ServerMemorySize="$SITES_SERVER_MEMORY_MB")', ')');
+  assert.notEqual(notPassed, WORKFLOW);
+  assert.throws(() => assertMemoryGate(notPassed), /does not pass ServerMemorySize/);
+});
+
+test('T3 run: the refusal step passes 1769, 2048 and 3008, and stops on unset, empty, out of range or not a whole number', () => {
+  const temp = mkdtempSync(path.join(tmpdir(), 'memory-gate-'));
+  try {
+    for (const mb of ['1769', '2048', '3008']) {
+      const r = runStep(MEMORY_GATE, temp, { SITES_SERVER_MEMORY_MB: mb });
+      assert.equal(r.status, 0, r.out);
+      assert.match(r.out, new RegExp(`server memory: ${mb} MB`));
+    }
+    for (const mb of [undefined, '', '1024', '1768', '3009', '10240', '02048', '2048MB', 'abc', ' 2048', '2048.0']) {
+      const r = runStep(MEMORY_GATE, temp, mb === undefined ? {} : { SITES_SERVER_MEMORY_MB: mb });
+      assert.notEqual(r.status, 0, `${JSON.stringify(mb)}: ${r.out}`);
+      assert.match(r.out, /::error::SITES_SERVER_MEMORY_MB must be set \(1769 to 3008\)/, JSON.stringify(mb));
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+// The server's reservation and its alarm's threshold are stack parameters: the rise (100 and 80 to 400 and 320, once the
+// account limit is raised) is one parameter update on the running stack. A later release never puts them back.
+const CAPACITY = ['ServerReservedConcurrency', 'ServerConcurrencyAlarmThreshold'];
+const DEFAULTS = { ServerReservedConcurrency: '100', ServerConcurrencyAlarmThreshold: '80' };
+const RAISED = { ServerReservedConcurrency: '400', ServerConcurrencyAlarmThreshold: '320' };
+const TWO_SLOTS = { FAKE_LiveSlot: 'blue', FAKE_BlueCodeSha256: H('a'), FAKE_GreenCodeSha256: H('b'), FAKE_ArtifactBucket: 'invented-bucket' };
+
+/**
+ * The two numbers a stack holds after the writes, as CloudFormation applies them: `deploy` keeps a parameter it is not
+ * given; `update-stack` puts one it is not given back to its default, and keeps one named with UsePreviousValue.
+ */
+function capacityAfter(held, writes) {
+  const values = { ...held };
+  for (const w of writes) {
+    for (const p of CAPACITY) {
+      if (w.startsWith('aws cloudformation deploy ')) {
+        const given = new RegExp(` ${p}=(\\S+)`).exec(w);
+        if (given) values[p] = given[1];
+      } else if (!w.includes(`ParameterKey=${p},UsePreviousValue=true`)) {
+        values[p] = new RegExp(`ParameterKey=${p},ParameterValue=(\\S+)`).exec(w)?.[1] ?? DEFAULTS[p];
+      }
+    }
+  }
+  return values;
+}
+
+/** Throws unless a raised stack still reads 400 and 320 after a build-idle, a flip and a flip-back of this workflow. */
+function assertKeepsRaised(text) {
+  for (const [action, more] of [['build-idle', { code: H('c') }], ['flip', { diff: 'f'.repeat(64), idleCode: H('b') }], ['flip-back', {}]]) {
+    const r = release({ action, fakes: TWO_SLOTS, text, ...more });
+    assert.equal(r.status, 0, `${action}: ${r.out}`);
+    assert.equal(r.writes.length, 1, `${action} writes the stack once`);
+    const after = capacityAfter(RAISED, r.writes);
+    for (const p of CAPACITY) if (after[p] !== RAISED[p]) throw new Error(`${action} moves ${p} from ${RAISED[p]} to ${after[p]}`);
+  }
+}
+
+test('reservation ALLOW: a raised stack (400 and 320) keeps both numbers through build-idle, flip and flip-back', () => {
+  assert.doesNotThrow(() => assertKeepsRaised(WORKFLOW));
+});
+
+test('reservation REFUSE: a flip whose list drops either number, or a build that passes one, puts it back and fails', () => {
+  for (const p of CAPACITY) {
+    const dropped = WORKFLOW.replace(new RegExp(`(\\n {10}for P in [\\s\\S]*?) ${p}\\b`), '$1');
+    assert.notEqual(dropped, WORKFLOW, `control: ${p} is in the flip's list`);
+    assert.throws(() => assertKeepsRaised(dropped), new RegExp(`flip moves ${p} from ${RAISED[p]} to ${DEFAULTS[p]}`));
+    const passed = WORKFLOW.replace('NAMES=(EdgeSecretId=', `NAMES=(${p}=${DEFAULTS[p]} EdgeSecretId=`);
+    assert.notEqual(passed, WORKFLOW, 'control: the publish has its list');
+    assert.throws(() => assertKeepsRaised(passed), new RegExp(`build-idle moves ${p} from ${RAISED[p]} to ${DEFAULTS[p]}`));
+  }
+});
+
+// Between the merge that adds a parameter and the first build-idle, the running template does not have its name yet, and
+// update-stack refuses a name it does not have. A flip-back must still work then: it is the way back for live sites.
+test('reservation ALLOW: a flip-back on a stack whose template has neither name yet still moves LiveSlot, keeping the rest', () => {
+  const keys = TEMPLATE_KEYS.filter((k) => !CAPACITY.includes(k));
+  const r = release({ action: 'flip-back', fakes: { ...TWO_SLOTS, FAKE_KEYS: keys.join(' ') } });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.writes[0], /ParameterKey=LiveSlot,ParameterValue=green /);
+  for (const k of keys.filter((k) => k !== 'LiveSlot')) assert.ok(r.writes[0].includes(`ParameterKey=${k},UsePreviousValue=true`), k);
+  for (const k of CAPACITY) assert.ok(!r.writes[0].includes(k), k);
+});
+
+test('reservation REFUSE: the same stack refuses a flip that names every parameter without reading what it has', () => {
+  const keys = TEMPLATE_KEYS.filter((k) => !CAPACITY.includes(k));
+  const blind = WORKFLOW.replace('case "$HAS" in *" $P "*)', 'case "$HAS" in *)');
+  assert.notEqual(blind, WORKFLOW, 'control: the flip reads the names the stack has');
+  const r = release({ action: 'flip-back', fakes: { ...TWO_SLOTS, FAKE_KEYS: keys.join(' ') }, text: blind });
+  assert.notEqual(r.status, 0, r.out);
+  assert.match(r.out, /\(ValidationError\).*do not exist in the template/);
+});
+
+// The release refuses, before it builds, a reservation the account cannot hold (AWS keeps 100 unreserved) and an alarm
+// that could not ring before the throttle. The two numbers are the running stack's, or the template's defaults on a
+// stack that has none yet. What the account has free (its unreserved pool plus what this server holds now) is read only
+// when the number asked is above the one held: the release role may not read it, and an equal or lower number takes
+// nothing new from the account.
+const RESERVATION_GATE = 'Refuse a server reservation the account cannot hold';
+function runReservationGate(fakes, { live = 'blue', first = 'false', template = TEMPLATE } = {}) {
+  const temp = mkdtempSync(path.join(tmpdir(), 'reservation-gate-'));
+  try {
+    mkdirSync(path.join(temp, 'infra'));
+    writeFileSync(path.join(temp, 'infra', 'vivreal-sites-origin.yaml'), template);
+    const env = stepEnv(S.get(RESERVATION_GATE), { live, first }, {});
+    const r = runStep(RESERVATION_GATE, temp, { FAKE_HELD: '100', FAKE_ACCOUNT: '1000 384', ...fakes, ...env }, { cwd: temp });
+    const calls = existsSync(path.join(temp, 'calls.log')) ? readFileSync(path.join(temp, 'calls.log'), 'utf8').split('\n') : [];
+    return { ...r, accountReads: calls.filter((c) => c.startsWith('aws lambda get-account-settings ')).length };
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+const stackHolds = (reserved, alarm) => ({ FAKE_ServerReservedConcurrency: reserved, FAKE_ServerConcurrencyAlarmThreshold: alarm });
+
+test('reservation gate ALLOW: it runs on build-idle, after the checkout it reads the defaults from and before anything is built', () => {
+  const names = [...S.keys()];
+  const at = names.indexOf(RESERVATION_GATE);
+  assert.ok(at > names.indexOf('Checkout the release commit'), 'after the checkout');
+  assert.ok(at < names.indexOf('Install') && at < names.indexOf('Build the shared server at the commit'), 'before the build');
+  assert.match(S.get(RESERVATION_GATE), /\n {8}if: inputs\.action == 'build-idle'\n/);
+});
+
+test('reservation gate ALLOW: today\'s 100 and 80, a raise the account can hold, and the last number that leaves 100', () => {
+  for (const [what, fakes, options, words] of [
+    ['no stack yet', { FAKE_NO_STACK: '1', FAKE_DENY: 'get-function', FAKE_ACCOUNT: '1000 484' }, { live: 'none', first: 'true' }, /server reservation: 100 of 1000, alarm at 80, 384 left/],
+    ['400 and 320 once the limit is 2,000', { ...stackHolds('400', '320'), FAKE_ACCOUNT: '2000 1384' }, {}, /server reservation: 400 of 2000, alarm at 320, 1084 left/],
+    ['the last number that leaves 100', { ...stackHolds('384', '300') }, {}, /server reservation: 384 of 1000, alarm at 300, 100 left/],
+    ['one above the number held', { ...stackHolds('101', '99') }, {}, /server reservation: 101 of 1000, alarm at 99, 383 left/],
+    ['a server that holds no reservation of its own now', { FAKE_HELD: 'None', FAKE_ACCOUNT: '1000 484' }, {}, /100 of 1000, alarm at 80, 384 left/],
+  ]) {
+    const r = runReservationGate(fakes, options);
+    assert.equal(r.status, 0, `${what}: ${r.out}`);
+    assert.match(r.out, words, what);
+    assert.equal(r.accountReads, 1, `${what}: a number above the one held reads the account`);
+  }
+});
+
+test('reservation gate ALLOW: a number the server already holds, or a lower one, never asks for the account\'s limit', () => {
+  for (const [what, fakes, words] of [
+    ['the template\'s 100 and 80, 100 held', {}, /server reservation: 100, alarm at 80, no more than the 100 it holds/],
+    ['the stack\'s 100, an alarm one below it', stackHolds('100', '99'), /server reservation: 100, alarm at 99, no more than the 100/],
+    ['400 kept by the release after the raise', { ...stackHolds('400', '320'), FAKE_HELD: '400' }, /server reservation: 400, alarm at 320, no more than the 400/],
+    ['a lower number', { ...stackHolds('100', '80'), FAKE_HELD: '400' }, /server reservation: 100, alarm at 80, no more than the 400/],
+  ]) {
+    const r = runReservationGate({ ...fakes, FAKE_DENY: 'get-account-settings' });
+    assert.equal(r.status, 0, `${what}: ${r.out}`);
+    assert.match(r.out, words, what);
+    assert.equal(r.accountReads, 0, what);
+  }
+});
+
+test('reservation gate REFUSE: a number above the one held, when the account read is denied', () => {
+  for (const [what, fakes, options] of [
+    ['400 asked, 100 held', stackHolds('400', '320'), {}],
+    ['one above the number held', stackHolds('101', '80'), {}],
+    ['100 asked, none held', { FAKE_HELD: 'None' }, {}],
+    ['100 asked, no server yet', { FAKE_NO_STACK: '1' }, { live: 'none', first: 'true' }],
+  ]) {
+    const r = runReservationGate({ ...fakes, FAKE_DENY: 'get-account-settings' }, options);
+    assert.notEqual(r.status, 0, `${what}: ${r.out}`);
+    assert.match(r.out, /::error::reading the account's concurrency limit failed \(AccessDeniedException\); nothing is built/, what);
+    assert.doesNotMatch(r.out, /arn:aws|server reservation:/);
+    assert.equal(r.accountReads, 1, what);
+  }
+});
+
+test('reservation gate REFUSE: a template that says 400 while the limit is 1,000, and any number that leaves under 100', () => {
+  const says400 = TEMPLATE.replace('  ServerReservedConcurrency:\n    Type: Number\n    Default: 100\n', '  ServerReservedConcurrency:\n    Type: Number\n    Default: 400\n');
+  assert.notEqual(says400, TEMPLATE, 'control: the default is 400 in the copy');
+  const byTemplate = runReservationGate({}, { template: says400 });
+  assert.notEqual(byTemplate.status, 0, byTemplate.out);
+  assert.match(byTemplate.out, /::error::ServerReservedConcurrency 400 leaves 84 of the account's 1000 unreserved, under the 100 AWS keeps; nothing is built/);
+  for (const [reserved, account, left] of [['400', '1000 384', 84], ['385', '1000 384', 99], ['900', '1500 884', 84], ['2000', '2000 1384', -516]]) {
+    const r = runReservationGate({ ...stackHolds(reserved, '80'), FAKE_ACCOUNT: account });
+    assert.notEqual(r.status, 0, `${reserved}: ${r.out}`);
+    assert.ok(r.out.includes(`::error::ServerReservedConcurrency ${reserved} leaves ${left} of the account's ${account.split(' ')[0]} unreserved`), r.out);
+  }
+});
+
+test('reservation gate REFUSE: an alarm threshold at or above the reserved number', () => {
+  for (const [reserved, alarm] of [['100', '100'], ['100', '320'], ['300', '300']]) {
+    const r = runReservationGate(stackHolds(reserved, alarm));
+    assert.notEqual(r.status, 0, r.out);
+    assert.match(r.out, new RegExp(`::error::ServerConcurrencyAlarmThreshold ${alarm} is not below ServerReservedConcurrency ${reserved}`));
+  }
+});
+
+test('reservation gate REFUSE: a read that fails or answers no number stops it, and its message is never printed', () => {
+  const noHeld = runReservationGate({ FAKE_DENY: 'get-function' });
+  assert.notEqual(noHeld.status, 0, noHeld.out);
+  assert.match(noHeld.out, /::error::reading the server's reservation failed \(AccessDeniedException\); nothing is built/);
+  assert.doesNotMatch(noHeld.out, /arn:aws|server reservation:/);
+  const noStack = runReservationGate({ FAKE_NO_STACK: '1' });
+  assert.notEqual(noStack.status, 0, noStack.out);
+  assert.match(noStack.out, /::error::reading ServerReservedConcurrency failed \(ValidationError\)/);
+  for (const [what, fakes, options] of [
+    ['an empty account answer', { ...stackHolds('400', '320'), FAKE_ACCOUNT: '' }, {}],
+    ['half an account answer', { ...stackHolds('400', '320'), FAKE_ACCOUNT: '1000' }, {}],
+    ['a word for the held number', { FAKE_HELD: 'lots' }, {}],
+    ['a word for the number asked', stackHolds('lots', '80'), {}],
+    ['a word for the alarm', stackHolds('100', 'lots'), {}],
+    ['no default in the template', {}, { template: TEMPLATE.replace('  ServerReservedConcurrency:\n', '  SomethingElse:\n') }],
+  ]) {
+    const r = runReservationGate(fakes, options);
+    assert.notEqual(r.status, 0, `${what}: ${r.out}`);
+    assert.match(r.out, /::error::[^\n]+ is not a whole number; nothing is built/, what);
   }
 });

@@ -34,8 +34,8 @@ function appSources(dir = APP_DIR, out: string[] = []): string[] {
  * Next's name for the render a `src/app` file is (`workStore.page`), the
  * same names `FULL_READERS` holds: `[slug]/page.tsx` is `/[slug]/page`,
  * `og/[slug]/route.tsx` is `/og/[slug]/route`, the metadata files are routes
- * (`icon.tsx` is `/icon/route`, `robots.tsx` is `/robots.txt/route`). The
- * root `not-found.tsx` is `/_not-found/page` when an unknown address is asked
+ * (`icon.tsx` is `/icon/route`). The root `not-found.tsx` is
+ * `/_not-found/page` when an unknown address is asked
  * for directly. A layout, a nested not-found and any helper module render
  * inside another file's request and share its one resolution: `same-request`.
  */
@@ -47,7 +47,6 @@ function readerNameFor(relative: string): string | 'same-request' {
   if (base === 'route') return `${dir}/route`;
   if (base === 'not-found') return dir === '' ? '/_not-found/page' : 'same-request';
   if (base === 'icon' || base === 'apple-icon') return `${dir}/${base}/route`;
-  if (base === 'robots') return `${dir}/robots.txt/route`;
   if (base === 'sitemap') return `${dir}/sitemap.xml/route`;
   return 'same-request';
 }
@@ -57,7 +56,7 @@ test('control: the name derivation matches the names the fence uses, and the rea
   assert.equal(readerNameFor('og/[slug]/[itemId]/route.tsx'), '/og/[slug]/[itemId]/route');
   assert.equal(readerNameFor('page.tsx'), '/page');
   assert.equal(readerNameFor('icon.tsx'), '/icon/route');
-  assert.equal(readerNameFor('robots.tsx'), '/robots.txt/route');
+  assert.equal(readerNameFor('robots.txt/route.ts'), '/robots.txt/route');
   assert.equal(readerNameFor('not-found.tsx'), '/_not-found/page');
   assert.equal(readerNameFor('layout.tsx'), 'same-request');
   assert.equal(readerNameFor('[slug]/not-found.tsx'), 'same-request');

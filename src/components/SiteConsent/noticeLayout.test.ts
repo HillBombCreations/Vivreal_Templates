@@ -25,7 +25,7 @@ test('COOKIE-START-FREE-E ALLOW: below sm the notice docks to the bottom edge at
   const region = classOf('return (\n      <div');
   assert.ok(region.includes('bottom-0') && region.includes('sm:bottom-4'), region.join(' '));
   const card = classOf('<div\n          className="relative');
-  for (const c of ['max-h-[24dvh]', 'sm:max-h-none', 'p-3', 'sm:p-6', 'flex', 'flex-col']) assert.ok(card.includes(c), c);
+  for (const c of ['max-h-[24dvh]', 'sm:max-h-[max(11rem,calc(100dvh-var(--vr-header-h,72px)-84px))]', 'p-3', 'sm:p-6', 'flex', 'flex-col']) assert.ok(card.includes(c), c);
   const copy = classOf('<div className="mb-2');
   for (const c of ['min-h-0', 'flex-1', 'flex-col']) assert.ok(copy.includes(c), c);
   assert.ok(classOf('<h2').includes('shrink-0'));

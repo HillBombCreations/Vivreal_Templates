@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import { notFound } from "next/navigation";
 import Navbar from "@/components/Navigation/Navbar";
 import Footer from "@/components/Footer";
+import PageMain from "@/components/PageMain";
 import BookingClient from "@/components/Booking/BookingClient";
 import SlugPage, { generateMetadata as slugMetadata } from "../[slug]/page";
 import { enterSiteRoute, type SiteRouteParams } from "@/lib/site/siteRoute";
@@ -92,21 +93,23 @@ export default async function BookPage({ params, searchParams }: Props) {
   return (
     <>
       <Navbar />
-      <main className="mx-auto w-full max-w-xl px-4 py-10 sm:py-14">
-        <BookingClient
-          mode={mode}
-          shopName={shopName}
-          shopPhone={shopPhone}
-          timeZone={timeZone}
-          services={services}
-          staff={staff}
-          days={bookingDays(new Date(), timeZone, siteData.booking?.closedWeekdays)}
-          initialServiceId={initialServiceId(query.service, services)}
-          hideNote={extras.hideNote}
-          availability={extras.availability}
-          availabilitySite={extras.availabilitySite}
-        />
-      </main>
+      <PageMain>
+        <div className="mx-auto w-full max-w-xl px-4 py-10 sm:py-14">
+          <BookingClient
+            mode={mode}
+            shopName={shopName}
+            shopPhone={shopPhone}
+            timeZone={timeZone}
+            services={services}
+            staff={staff}
+            days={bookingDays(new Date(), timeZone, siteData.booking?.closedWeekdays)}
+            initialServiceId={initialServiceId(query.service, services)}
+            hideNote={extras.hideNote}
+            availability={extras.availability}
+            availabilitySite={extras.availabilitySite}
+          />
+        </div>
+      </PageMain>
       <Footer />
     </>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { CheckCircle2, X, Loader2 } from "lucide-react";
 import { useCartContext } from "@/contexts/CartContext";
@@ -8,6 +8,7 @@ import { useSiteData } from "@/contexts/SiteDataContext";
 import { getSafeFieldValue, resolveVariantableString } from "@/lib/utils/variantUtils";
 import {
   ADDED_CARD_HEADING,
+  ADDED_CARD_CHECKOUT_FAILED,
   ADDED_CARD_HINT,
   addedCardLine,
   cardCloseAt,
@@ -21,6 +22,7 @@ import { quoteAsksQuestion } from "@/lib/cart/cartAsks";
 import type { FloatingCartDialogProps } from "@/types/Cart";
 import { shipsOrders } from "@/lib/shipping";
 import { deliveryConfigOf } from "@hillbombcreations/site-renderer";
+import { labelInkOnFill } from "@hillbombcreations/site-renderer/contrast";
 import { cartNeedsChoices, readCartSettings } from "@/lib/cart/cartSettings";
 
 /** Computers get a card beside the page (non-modal); phones a modal sheet. */
@@ -51,7 +53,7 @@ export default function FloatingCartDialog({
   variant,
 }: FloatingCartDialogProps) {
   const siteData = useSiteData();
-  const { cart, setOpenCartMenu } = useCartContext();
+  const { cart, openCartMenu, setOpenCartMenu } = useCartContext();
 
   const primary = siteData?.primary ?? "var(--primary,#365b99)";
   const siteLogo = siteData?.logo?.currentFile?.source || "/logo.png";
@@ -59,11 +61,18 @@ export default function FloatingCartDialog({
 
   const [loadingCheckout, setLoadingCheckout] = useState(false);
   const [disableButtons, setDisableButtons] = useState(false);
+  // The cart whose Checkout did not start: the card says so until the cart changes or Checkout is pressed again.
+  const [failedCart, setFailedCart] = useState<typeof cart | null>(null);
+  const checkoutFailed = failedCart === cart;
+  const failedLineId = useId();
+  const held = loadingCheckout || checkoutFailed;
   const modal = !useSyncExternalStore(subscribeComputer, readComputer, readComputerOnServer);
 
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   // The button the shopper pressed to add the item; every close returns here.
   const openerRef = useRef<HTMLElement | null>(null);
+  // This close is on the way to the cart.
+  const toCartRef = useRef(false);
   const eventsRef = useRef<AddedCardEvent[]>([]);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -96,12 +105,11 @@ export default function FloatingCartDialog({
     (type: AddedCardEvent["type"]) => {
       eventsRef.current = [...eventsRef.current, { type, at: Date.now() }];
       clearTimer();
-      if (loadingCheckout) return;
       const at = cardCloseAt(eventsRef.current);
       if (at === null) return;
       timerRef.current = setTimeout(() => onClose(), Math.max(0, at - Date.now()));
     },
-    [loadingCheckout, onClose],
+    [onClose],
   );
 
   useEffect(() => {
@@ -116,28 +124,38 @@ export default function FloatingCartDialog({
     eventsRef.current = [];
     record("open");
     return clearTimer;
-    // Opening is the only event this effect records; `record` changes with loadingCheckout.
+    // Opening is the only event this effect records; `record` changes with onClose.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  // While checkout starts the card never closes itself; afterwards the rule resumes.
+  // The card never closes itself while checkout starts or while it says one did not; afterwards the rule resumes.
   useEffect(() => {
     if (!open) return;
-    if (loadingCheckout) {
-      clearTimer();
-      return;
-    }
-    const at = cardCloseAt(eventsRef.current);
-    if (at !== null) timerRef.current = setTimeout(() => onClose(), Math.max(0, at - Date.now()));
+    record(held ? "hold" : "release");
     return clearTimer;
-  }, [open, loadingCheckout, onClose]);
+  }, [open, held, record]);
+
+  // The cart opened from the page's header takes over from the card, which would sit over its buttons. Not while a
+  // checkout starts: its failure would go unsaid.
+  useEffect(() => {
+    if (open && openCartMenu && !loadingCheckout) onClose();
+    // Only the cart opening does this: a checkout that fails under an open cart still says so.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openCartMenu]);
 
   const handleOpenCart = () => {
+    if (disableButtons) return;
+    toCartRef.current = true;
     onClose();
-    setOpenCartMenu(true);
   };
 
   const onCheckout = async () => {
+    if (disableButtons) return;
+    // Emptied behind this card, the cart has nothing to check out: it opens, and says it is empty.
+    if (Object.keys(cart).length === 0) {
+      handleOpenCart();
+      return;
+    }
     // Owner ideas T13/T15: with a note, a pickup time, a minimum or a choice
     // of pickup and delivery, the shopper decides in the cart, so this quick
     // card opens it instead of skipping straight past those choices.
@@ -150,6 +168,7 @@ export default function FloatingCartDialog({
       handleOpenCart();
       return;
     }
+    setFailedCart(null);
     setLoadingCheckout(true);
     setDisableButtons(true);
     if (siteData?.paymentsProvider === "square") {
@@ -180,7 +199,7 @@ export default function FloatingCartDialog({
         handleOpenCart();
         return;
       }
-      console.error("Checkout error:", error);
+      setFailedCart(cart);
     }
   };
 
@@ -200,7 +219,12 @@ export default function FloatingCartDialog({
           }}
           onCloseAutoFocus={(e) => {
             e.preventDefault();
+            const toCart = toCartRef.current;
+            toCartRef.current = false;
+            if (openCartMenu) return;
             openerRef.current?.focus();
+            // Last, so the cart takes the focus from there and gives it back there when it closes.
+            if (toCart) setOpenCartMenu(true);
           }}
           // A computer's card sits beside the page: clicking the page never dismisses it.
           onInteractOutside={(e) => {
@@ -215,11 +239,12 @@ export default function FloatingCartDialog({
           }}
           onPointerEnter={() => record("pointerenter")}
           onPointerLeave={() => record("pointerleave")}
-          className="fixed z-[81] inset-x-0 bottom-0 rounded-t-3xl bg-white p-4 shadow-2xl outline-none md:inset-x-auto md:bottom-auto md:top-4 md:right-4 md:w-[360px] md:rounded-2xl md:border md:border-black/10 md:bg-white/90 md:backdrop-blur md:shadow-lg"
+          // The card's ground is white on every shop, so its words are its own too: a dark shop's are light.
+          className="fixed z-[81] inset-x-0 bottom-0 rounded-t-3xl bg-white p-4 text-[#111111] shadow-2xl outline-none md:inset-x-auto md:bottom-auto md:top-4 md:right-4 md:w-[360px] md:rounded-2xl md:border md:border-black/10 md:bg-white/90 md:backdrop-blur md:shadow-lg"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2">
-              <CheckCircle2 className="h-5 w-5 shrink-0 text-green-500" aria-hidden />
+              <CheckCircle2 className="h-5 w-5 shrink-0 text-green-700" aria-hidden />
               <Dialog.Title asChild>
                 <h2 ref={headingRef} tabIndex={-1} className="text-sm font-semibold outline-none">
                   {ADDED_CARD_HEADING}
@@ -229,8 +254,8 @@ export default function FloatingCartDialog({
             <Dialog.Close asChild>
               <button
                 type="button"
-                disabled={loadingCheckout}
-                className="h-11 w-11 shrink-0 cursor-pointer rounded-full grid place-items-center hover:bg-black/5 transition disabled:opacity-60"
+                aria-disabled={loadingCheckout || undefined}
+                className="h-11 w-11 shrink-0 cursor-pointer rounded-full grid place-items-center hover:bg-black/5 transition aria-disabled:opacity-60"
                 aria-label="Close"
               >
                 <X className="h-4 w-4" />
@@ -260,17 +285,18 @@ export default function FloatingCartDialog({
             <button
               type="button"
               onClick={handleOpenCart}
-              disabled={disableButtons}
-              className="h-11 rounded-xl cursor-pointer border border-black/10 bg-white text-sm font-semibold shadow-sm transition disabled:opacity-60"
+              aria-disabled={disableButtons || undefined}
+              className="h-11 rounded-xl cursor-pointer border border-black/50 bg-white text-sm font-semibold shadow-sm transition aria-disabled:opacity-60"
             >
               {viewCartLabel(cartCount)}
             </button>
             <button
               type="button"
               onClick={onCheckout}
-              disabled={disableButtons}
-              className="h-11 rounded-xl text-sm font-semibold shadow-sm transition disabled:opacity-60 inline-flex items-center justify-center gap-2"
-              style={{ background: primary, color: "white" }}
+              aria-disabled={disableButtons || undefined}
+              aria-describedby={checkoutFailed ? failedLineId : undefined}
+              className="h-11 rounded-xl text-sm font-semibold shadow-sm transition aria-disabled:opacity-60 inline-flex items-center justify-center gap-2"
+              style={{ background: primary, color: labelInkOnFill(siteData?.primary ?? "#365b99") }}
             >
               {loadingCheckout ? (
                 <>
@@ -282,6 +308,12 @@ export default function FloatingCartDialog({
               )}
             </button>
           </div>
+
+          {checkoutFailed ? (
+            <p id={failedLineId} role="alert" className="mt-3 text-sm font-medium text-[#b42318]">
+              {ADDED_CARD_CHECKOUT_FAILED}
+            </p>
+          ) : null}
 
           <div className="mt-2 text-xs text-black/60 md:hidden">{ADDED_CARD_HINT}</div>
         </Dialog.Content>

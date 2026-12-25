@@ -22,17 +22,26 @@ async function readEdgeSecret(): Promise<string> {
   return value;
 }
 
+/**
+ * The edge secret, read once per process; a failed read is not kept, so the next call reads again.
+ * `src/instrumentation.ts` starts it at the server's start beside the fleet credential (site-server
+ * capacity T4b), so the first request finds it read or in flight. A failure there is not fatal: the
+ * first checked request reads again and answers 503 until a read succeeds, as before.
+ */
+export function loadEdgeSecret(): Promise<string> {
+  const held = slots[SLOT];
+  if (held) return held;
+  const pending = readEdgeSecret();
+  slots[SLOT] = pending;
+  pending.catch(() => {
+    if (slots[SLOT] === pending) slots[SLOT] = undefined;
+  });
+  return pending;
+}
+
 /** Whether `presented` is the edge secret; `unavailable` when the secret cannot be read. */
 export async function checkEdgeSecret(presented: string | null): Promise<EdgeCheck> {
-  let held = slots[SLOT];
-  if (!held) {
-    const pending = readEdgeSecret();
-    slots[SLOT] = pending;
-    pending.catch(() => {
-      if (slots[SLOT] === pending) slots[SLOT] = undefined;
-    });
-    held = pending;
-  }
+  const held = loadEdgeSecret();
   let expected: string;
   try {
     expected = await held;

@@ -1,19 +1,20 @@
 /*
- * The holding page's whole stylesheet (release E PARK-TPL-2, R-PARK 3.3), unchanged from
+ * The holding page's whole stylesheet (release E PARK-TPL-2, R-PARK 3.3), from
  * vivreal-parking src/app/globals.css at 53ca803e. No CSS framework: one page, for a visitor on a phone.
  *
  * --accent comes from the owner's brand, validated to a hex colour (src/lib/hosting/fleetAnswer.ts)
- * before it reaches this file.
+ * before it reaches this file; --accent-words and --on-accent are picked for it (src/lib/parked/accent.ts).
  */
 
 :root {
   --accent: #111827;
+  --accent-words: #111827;
+  --on-accent: #ffffff;
   --ink: #111827;
   --ink-soft: #4b5563;
-  --ink-faint: #9ca3af;
   --page: #fbfaf8;
   --card: #ffffff;
-  --line: #e5e7eb;
+  --line: #6b7280;
 }
 
 *,
@@ -60,7 +61,7 @@ body {
   font-size: clamp(1.75rem, 6vw, 2.5rem);
   font-weight: 650;
   letter-spacing: -0.015em;
-  color: var(--accent);
+  color: var(--accent-words);
   overflow-wrap: anywhere;
 }
 
@@ -106,10 +107,15 @@ body {
   font: inherit;
 }
 
+.field::placeholder {
+  color: var(--ink-soft);
+  opacity: 1;
+}
+
 .field:focus-visible,
 .submit:focus-visible,
 .mark a:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
 
@@ -119,15 +125,13 @@ body {
   border: 1px solid var(--accent);
   border-radius: 0.5rem;
   background: var(--accent);
-  color: #ffffff;
+  color: var(--on-accent);
   font: inherit;
   font-weight: 550;
   cursor: pointer;
 }
 
-.submit:disabled,
-.field:disabled {
-  opacity: 0.6;
+.submit[aria-disabled='true'] {
   cursor: default;
 }
 
@@ -145,6 +149,7 @@ body {
 .status-done {
   margin-top: 1.75rem;
   color: var(--ink);
+  outline: none;
 }
 
 .status-error {
@@ -162,10 +167,14 @@ body {
 
 .mark {
   font-size: 0.8125rem;
-  color: var(--ink-faint);
+  color: var(--ink-soft);
 }
 
+/* 44px to the finger, with its look unchanged. */
 .mark a {
+  display: inline-block;
+  margin: -0.875rem;
+  padding: 0.875rem;
   color: inherit;
   text-decoration: none;
 }

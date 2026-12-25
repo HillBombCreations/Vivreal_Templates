@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -227,7 +228,6 @@ function appRouteUrl(file: string): string | null {
   const base = `/${segments.join('/')}`.replace(/\/$/, '') || '/';
   const join = (leaf: string) => (base === '/' ? `/${leaf}` : `${base}/${leaf}`);
   if (/^(page|route)\.tsx?$/.test(name)) return base;
-  if (name === 'robots.tsx') return join('robots.txt');
   if (name === 'icon.tsx') return join('icon');
   if (name === 'apple-icon.tsx') return join('apple-icon');
   return null;
@@ -309,4 +309,74 @@ test('TPL-2: the page is WF-W15 word for word, its home link escaped, with no sc
   const headers = mod.UNREADABLE_ADDRESS_HEADERS as Record<string, string>;
   assert.equal(headers['Content-Type'], 'text/html; charset=utf-8');
   assert.equal(headers['Cache-Control'], NEVER_A_PAGE_HEADERS['Cache-Control'], 'the same no-store answer as the probe 404');
+});
+
+// Site-server capacity T6 (shared value S6): the edge's probe fixture, byte equal to
+// Vivreal_EventHandler's test/fixtures/edge-probe-paths.json at 65155bb. The edge answers the
+// probe and undecodable rows itself and 308s the slash rows; the origin must classify every row
+// the same way, so a scan that reaches it directly (or a fixture row the edge stops answering)
+// gets the same answer here.
+const S6_FIXTURE = fileURLToPath(new URL('./edge-probe-paths.json', import.meta.url));
+const S6_SHA256 = '6fa65e5c3e707ab40934045c62db98293a872b03720020dc9a06f239072f434f';
+type S6Row = { path: string; class: string };
+const sha256 = (bytes: Buffer) => crypto.createHash('sha256').update(bytes).digest('hex');
+/** The committed (LF) bytes, so a CRLF checkout cannot fake a mismatch. */
+const committed = (bytes: Buffer) => Buffer.from(bytes.toString('utf8').replace(/\r\n/g, '\n'), 'utf8');
+const S6_ROWS = JSON.parse(fs.readFileSync(S6_FIXTURE, 'utf8')) as S6Row[];
+
+/** Every way the origin's answer to one S6 row differs from the row's class, or [] when it matches. */
+async function s6Problems(row: S6Row): Promise<string[]> {
+  const [pathname] = row.path.split('?');
+  const reason = await reasonOf(pathname);
+  const problems: string[] = [];
+  if (row.class === 'probe' || row.class === 'undecodable') {
+    if (reason !== row.class) problems.push(`${row.path}: ${String(reason)}, not ${row.class}`);
+  } else if (row.class === 'slash') {
+    // The edge's repeated-slash 308 answers it; collapsed or not, it is a page address, never refused here.
+    const collapsed = pathname.replace(/\/{2,}/g, '/');
+    for (const p of [pathname, collapsed]) if ((await reasonOf(p)) !== null) problems.push(`${row.path}: ${p} refused`);
+  } else if (row.class === 'pass') {
+    if (reason !== null) problems.push(`${row.path}: refused as ${String(reason)}`);
+  } else {
+    problems.push(`${row.path}: unknown class ${row.class}`);
+  }
+  return problems;
+}
+
+test('S6 ALLOW: the fixture sha256 equals the pin, on LF bytes and on a CRLF checkout alike', () => {
+  const bytes = committed(fs.readFileSync(S6_FIXTURE));
+  assert.equal(sha256(bytes), S6_SHA256);
+  assert.equal(sha256(committed(Buffer.from(bytes.toString('utf8').replace(/\n/g, '\r\n')))), S6_SHA256);
+});
+
+test('S6 REFUSE: one byte changed in the fixture fails the pin', () => {
+  const bytes = committed(fs.readFileSync(S6_FIXTURE));
+  const mutated = Buffer.from(bytes);
+  mutated[bytes.indexOf('probe')] = 'q'.charCodeAt(0);
+  assert.notEqual(sha256(mutated), S6_SHA256);
+});
+
+test('S6: the fixture holds every class (38 rows: 14 probe, 2 slash, 1 undecodable, 21 pass)', () => {
+  const count = (c: string) => S6_ROWS.filter((r) => r.class === c).length;
+  assert.equal(S6_ROWS.length, 38);
+  assert.deepEqual([count('probe'), count('slash'), count('undecodable'), count('pass')], [14, 2, 1, 21]);
+});
+
+for (const row of [...S6_ROWS]) {
+  test(`T6 ${row.class === 'pass' ? 'ALLOW' : 'REFUSE'} ${row.path} -> ${row.class}`, async () => {
+    assert.deepEqual(await s6Problems(row), []);
+  });
+}
+
+test('T6 REFUSE: a fixture row with its class flipped fails the classifier (probe as pass, pass as probe, undecodable as probe)', async () => {
+  assert.notDeepEqual(await s6Problems({ path: '/.env', class: 'pass' }), []);
+  assert.notDeepEqual(await s6Problems({ path: '/about', class: 'probe' }), []);
+  assert.notDeepEqual(await s6Problems({ path: '/%c0', class: 'probe' }), []);
+  assert.notDeepEqual(await s6Problems({ path: '/.env', class: 'slash' }), []);
+});
+
+test('T6: the .php pass rows are data-dependent at the origin (an authored redirect is read first; middleware.test.ts plants one)', () => {
+  const php = S6_ROWS.filter((r) => r.class === 'pass' && r.path.endsWith('.php'));
+  assert.deepEqual(php.map((r) => r.path), ['/about.php', '/config.php']);
+  for (const row of php) assert.equal(hasProbeExtension(row.path), true, row.path);
 });

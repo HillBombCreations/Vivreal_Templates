@@ -54,7 +54,7 @@ const MACHINE: Readonly<Record<string, string>> = Object.freeze({
   "~q": "the per-request twin of /[slug] and /[slug]/[itemId] for a query (A13, TPL-F794), same public addresses",
 });
 const MACHINE_FILES = new Set(["icon.tsx", "apple-icon.tsx", "error.tsx", "global-error.tsx", "not-found.tsx", "layout.tsx", "loading.tsx"]);
-const ROUTE_FILE = /^(page\.tsx|route\.tsx?|robots\.tsx)$/;
+const ROUTE_FILE = /^(page\.tsx|route\.tsx?)$/;
 const PAGE_ROUTES = new Set(["/", "/[slug]", "/[slug]/[itemId]", "/[...segments]"]);
 
 /** Every served address under `dir`, as `/a/b`, from the route files Templates holds. */
@@ -65,8 +65,7 @@ function servedAddresses(dir: string, prefix = ""): string[] {
       if (prefix === "" && (Object.hasOwn(MACHINE, entry.name) || entry.name === "sr")) continue;
       out.push(...servedAddresses(path.join(dir, entry.name), `${prefix}/${entry.name}`));
     } else if (!MACHINE_FILES.has(entry.name) && ROUTE_FILE.test(entry.name)) {
-      if (entry.name === "robots.tsx") out.push(`${prefix}/robots.txt`);
-      else out.push(prefix || "/");
+      out.push(prefix || "/");
     }
   }
   return out;

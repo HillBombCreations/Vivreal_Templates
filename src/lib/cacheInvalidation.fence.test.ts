@@ -7,6 +7,7 @@ import { readCachedWithFloor, type FloorSeamDeps } from './api/floor/seam.ts';
 import { createFailureMemo } from './api/failureMemo.ts';
 import { createAwakeStopwatchFactory, startAwakeTimeout } from './awakeTimeout.ts';
 import { floorHarness } from './api/floor/testSupport.ts';
+import { RenderReadDeadlineError, withReadDeadline } from './api/readDeadline.ts';
 import { isFloorValue, markFloorValue } from './api/floor/floorValue.ts';
 import { DegradedUpstreamError, isDegradedSiteData, refuseNegativeClaimFromFloor } from './api/siteData/degraded.ts';
 
@@ -45,7 +46,7 @@ type Reads = {
   floor(): Answer;
 };
 type Fence = {
-  resolve(reader: Reader, reads: Reads, path: string, isLive: (value: Answer) => boolean): Promise<Resolution>;
+  resolve(reader: Reader, reads: Reads, path: string, isLive: (value: Answer) => boolean, request?: object): Promise<Resolution>;
   markProbeDue(): unknown;
 };
 type Line = { reader: string; probe: string; target: string; answeredBy: string; stale: boolean; ms: number };
@@ -155,7 +156,7 @@ async function drive<T>(clock: Clock, promise: Promise<T>, limitMs = 120_000): P
   return { value: value as T, ms: clock.now - start }; // settled above, so value is set
 }
 
-type Behaviour = 'ok' | 'fail' | 'refuse' | 'hang' | { delayMs: number };
+type Behaviour = 'ok' | 'fail' | 'refuse' | 'hang' | { delayMs: number } | { failAfterMs: number };
 const FAILED = Symbol('5xx or network');
 const REFUSED = Symbol('4xx');
 
@@ -188,6 +189,9 @@ function fakeClient(clock: Clock) {
       if (how === 'ok') return Promise.resolve(this.body(path));
       if (how === 'fail') return Promise.resolve(FAILED);
       if (how === 'refuse') return Promise.resolve(REFUSED);
+      if (typeof how === 'object' && 'failAfterMs' in how) {
+        return new Promise((resolve) => clock.startTimeout(how.failAfterMs, () => resolve(FAILED)));
+      }
       return new Promise((resolve) => {
         const onAbort = () => resolve(FAILED);
         signal.addEventListener('abort', onAbort);
@@ -274,8 +278,8 @@ function instance(client: Client, clock: Clock, opts: { probe?: (signal: AbortSi
     lines,
     /** The webhook's purge, which only the instance that receives it gets. */
     purge: () => cache.clear(),
-    async shell(reader: Reader = 'full'): Promise<Resolution & { ms: number }> {
-      const { value, ms } = await drive(clock, fence.resolve(reader, reads, SHELL, isLive));
+    async shell(reader: Reader = 'full', request?: object): Promise<Resolution & { ms: number }> {
+      const { value, ms } = await drive(clock, fence.resolve(reader, reads, SHELL, isLive, request));
       return { ...value, ms };
     },
   };
@@ -564,7 +568,7 @@ test('ALLOW (T17, T17\', I2, G5): a site webhook marks the probe due, never wait
   await drive(clock, pending);
 });
 
-test('REFUSE (I3): every read hangs: the answer comes within 4.7 s with L and within 7.2 s without', async () => {
+test('REFUSE (I3): every read hangs: the answer comes within 4.7 s with L and within 7.8 s without (site-server capacity T7: 7.2 before the cold 6.1 s)', async () => {
   // With L, and K above L so F runs too: probe 1.5 s, then V, F and a plain miss share 3.0 s.
   const { clock, client, a } = await servedOnce({ floor: true });
   clock.advance(1_000);
@@ -584,14 +588,14 @@ test('REFUSE (I3): every read hangs: the answer comes within 4.7 s with L and wi
   const withL = await a.shell();
   assert.ok(withL.ms <= 4_700, `with L: ${withL.ms} ms`);
   assert.ok(!isFloorValue(withL.value), 'L answers');
-  // S0: probe 1.5 s, then F 5.5 s, then the plain read is cache-only.
+  // S0: probe 1.5 s, then F 6.1 s (T7), then the plain read is cache-only.
   const clock2 = fakeClock();
   const client2 = fakeClient(clock2);
   client2.mode.probe = 'slow';
   client2.mode.F = 'hang';
   client2.mode.Pl = 'hang';
   const cold = await instance(client2, clock2, { floor: true }).shell();
-  assert.ok(cold.ms <= 7_200, `without L: ${cold.ms} ms`);
+  assert.ok(cold.ms <= 7_800, `without L: ${cold.ms} ms`);
 });
 
 test('REFUSE (I3, review pass 7 B1): on the real awake timer, every read hanging answers no sooner than its budget and no later than its ceiling', async () => {
@@ -599,15 +603,15 @@ test('REFUSE (I3, review pass 7 B1): on the real awake timer, every read hanging
     assert.ok(ms >= figure && ms <= ceiling, `${what}: ${ms} ms, outside ${figure} to ${ceiling} ms`);
   for (const lateMs of [0, 3]) {
     const ticks = `ticks ${lateMs} ms late`;
-    // S0, FULL: the probe waits 1.5 s, the fresh read 5.5 s, then the plain read is cache-only.
+    // S0, FULL: the probe waits 1.5 s, the fresh read 6.1 s (T7), then the plain read is cache-only.
     const clock = awakeClock(lateMs);
     const cold = fakeClient(clock);
     cold.mode.probe = 'slow';
     cold.mode.F = 'hang';
     cold.mode.Pl = 'hang';
-    within((await instance(cold, clock, { floor: true }).shell()).ms, 7_000, 7_200, `FULL without L, ${ticks}`);
-    // S0, KNOWN: one plain read, 5.5 s.
-    within((await instance(cold, clock, { floor: true }).shell('known')).ms, 5_500, 5_600, `KNOWN without L, ${ticks}`);
+    within((await instance(cold, clock, { floor: true }).shell()).ms, 7_600, 7_800, `FULL without L, ${ticks}`);
+    // S0, KNOWN: one plain read, 6.1 s (T7).
+    within((await instance(cold, clock, { floor: true }).shell('known')).ms, 6_100, 6_200, `KNOWN without L, ${ticks}`);
     // L, and K above L so F runs: probe 1.5 s, then V, F and the plain read share 3.0 s.
     const warm = fakeClient(clock);
     const a = instance(warm, clock, { floor: true });
@@ -788,10 +792,10 @@ test('the probe wait, the budgets and the deadlines are the design\'s (I3)', () 
   const n = invalidation as unknown as Record<string, number>; // numeric constants, each compared below
   assert.equal(n.SITE_VERSION_TIMEOUT_MS, 1_500);
   assert.equal(n.SHELL_READS_BUDGET_MS, 3_000);
-  assert.equal(n.SHELL_READS_BUDGET_COLD_MS, 5_500);
+  assert.equal(n.SHELL_READS_BUDGET_COLD_MS, 6_100); // site-server capacity T7 (S15 cold): was 5,500
   assert.equal(n.SHELL_READ_DEADLINE_MS, 2_500); // SW-C28 (release C): was 1,500
-  assert.equal(n.SHELL_READ_DEADLINE_COLD_MS, 5_500);
-  assert.ok(n.SITE_VERSION_TIMEOUT_MS + n.SHELL_READS_BUDGET_COLD_MS <= 7_000, 'FULL at S0 at most 7.0 s');
+  assert.equal(n.SHELL_READ_DEADLINE_COLD_MS, 6_100); // site-server capacity T7: was 5,500
+  assert.ok(n.SITE_VERSION_TIMEOUT_MS + n.SHELL_READS_BUDGET_COLD_MS <= 7_600, 'FULL at S0 at most 7.6 s (T7; the whole chain is deadlineChain.test.ts)');
   assert.ok(n.SITE_VERSION_TIMEOUT_MS + n.SHELL_READS_BUDGET_MS <= 4_500, 'FULL with L at most 4.5 s');
 });
 
@@ -997,4 +1001,121 @@ test('TPL-10 REFUSE: the same stale L still renders an existing page (200), mark
   const built: { pageConfigs: string[]; degraded?: true } = markFloorValue({ pageConfigs: pagesOf(r) });
   assert.equal(isFloorValue(built), true);
   assert.equal(isDegradedSiteData(built), false, 'the floor mark is not the degraded mark (assertUpstreamHealthy stays quiet)');
+});
+
+/**
+ * Site-server capacity T7, review pass 1 B2: a render-term read takes the shell's per-read deadline by the
+ * shell's own warm rule (`readDeadlineMs`), so the two never disagree about whether this instance is warm.
+ * The plan delta after it (S16): cold, a render read gets what is left of its request's one reads window, which
+ * the shell's reads began, min(6,100, 6,100 minus the awake time since), never a fresh 6,100.
+ */
+type DeadlineFence = Fence & { readDeadlineMs(request?: object): number };
+
+test('B2 ALLOW: an instance that served a live shell gives a render-term read the warm deadline (2,500 ms)', async () => {
+  const { a } = await servedOnce();
+  assert.equal((a.fence as DeadlineFence).readDeadlineMs(), invalidation.SHELL_READ_DEADLINE_MS);
+  assert.equal(invalidation.SHELL_READ_DEADLINE_MS, 2_500);
+  const request = {};
+  await a.shell('full', request);
+  assert.equal((a.fence as DeadlineFence).readDeadlineMs(request), 2_500, 'warm keeps 2,500 whatever the window holds');
+});
+
+/** A new (cold) instance whose shell reads fail after `readsMs`, so it answers from the floor and stays cold. */
+async function coldShell(readsMs: number, clock: Clock = fakeClock()) {
+  const client = fakeClient(clock);
+  const a = instance(client, clock, { floor: true });
+  client.mode.V = readsMs > 0 ? { failAfterMs: readsMs } : 'fail';
+  client.mode.F = 'fail';
+  client.mode.Pl = 'fail';
+  const request = {};
+  const r = await a.shell('full', request);
+  assert.equal(r.stale, true, 'precondition: no live answer, so the instance stays cold');
+  assert.equal(r.ms, readsMs, `precondition: the shell's reads took ${readsMs} ms`);
+  return { clock, a, fence: a.fence as DeadlineFence, request };
+}
+
+test('S16 ALLOW: cold, the shell\'s reads took 1,000 ms of the request\'s window, so a render read of that request gets 5,100', async () => {
+  const { clock, fence, request } = await coldShell(1_000);
+  assert.equal(fence.readDeadlineMs(request), 5_100);
+  clock.advance(3_000); // render work: awake time counts against the window too
+  assert.equal(fence.readDeadlineMs(request), 2_100);
+});
+
+test('S16 ALLOW: cold, a request that made no shell resolution keeps the full 6,100, and one request\'s window is never another\'s', async () => {
+  const { clock, fence, request } = await coldShell(1_000);
+  clock.advance(4_000);
+  assert.equal(fence.readDeadlineMs(request), 1_100, 'control: this request has spent 5,000');
+  assert.equal(fence.readDeadlineMs(), invalidation.SHELL_READ_DEADLINE_COLD_MS, 'no request key');
+  assert.equal(fence.readDeadlineMs({}), invalidation.SHELL_READ_DEADLINE_COLD_MS, 'another request, no shell resolution');
+  const target = { [invalidation.SITE_VERSION_FENCES_SLOT]: new Map([[SITE, fence]]) };
+  assert.equal(invalidation.renderReadDeadlineMs(SITE, request, target), 1_100, 'the process slot passes the request through');
+  assert.equal(invalidation.renderReadDeadlineMs(SITE, undefined, target), 6_100);
+});
+
+test('S16 REFUSE: cold, with the window spent (6,100 ms since the shell\'s reads began) a render read gets 0, so it is never made and the floor copy answers', async () => {
+  const { clock, fence, request } = await coldShell(0);
+  clock.advance(6_000);
+  assert.equal(fence.readDeadlineMs(request), 100, 'control: 100 ms left at 6,000');
+  clock.advance(100);
+  assert.equal(fence.readDeadlineMs(request), 0);
+  clock.advance(60_000);
+  assert.equal(fence.readDeadlineMs(request), 0, 'a spent window stays spent');
+  const h = floorHarness({ siteId: SITE, kept: { [SHELL]: { pages: ['from-the-floor'] } } });
+  const cut = new AbortController();
+  let reads = 0;
+  const out = await readCachedWithFloor<{ pages: string[] } | null>({ memo: createFailureMemo(), floor: h.floor, now: Date.now }, {
+    path: SHELL,
+    fallback: null,
+    floorOptOut: false,
+    preview: null,
+    read: () => withReadDeadline(fence.readDeadlineMs(request), cut, async () => {
+      reads += 1;
+      return { pages: ['live'] };
+    }, (ms, fn) => clock.startTimeout(ms, fn)),
+    onFailure: (err) => assert.ok(err instanceof RenderReadDeadlineError),
+    onFallback: () => {},
+  });
+  assert.deepEqual(out, { pages: ['from-the-floor'] });
+  assert.equal(reads, 0, 'the read is never started');
+  assert.equal(cut.signal.aborted, true);
+});
+
+test('S16 REFUSE: a hung render read started 5,000 ms into a cold window ends 6,100 ms from the window\'s start, never 6,100 after its own start', async () => {
+  const clock = awakeClock(0);
+  const { fence, request } = await coldShell(0, clock);
+  const windowStart = clock.now;
+  clock.advance(5_000);
+  const ms = fence.readDeadlineMs(request);
+  assert.equal(ms, 1_100);
+  const cut = new AbortController();
+  const settled = drive(clock, withReadDeadline(ms, cut, () => new Promise<never>(() => {}), clock.startTimeout).then(
+    () => assert.fail('a hung read never answers'),
+    (err: unknown) => err,
+  ));
+  const { value: err } = await settled;
+  assert.ok(err instanceof RenderReadDeadlineError);
+  assert.equal(cut.signal.aborted, true);
+  const endedAt = clock.now - windowStart;
+  assert.ok(endedAt >= 6_100 && endedAt < 6_200, `ended ${endedAt} ms into the window, on the awake timer's first tick at or after 6,100`);
+  assert.equal(clock.nextDue(), undefined, 'the window\'s clock and timer are stopped: nothing keeps ticking after it');
+});
+
+test('B2 REFUSE: a new instance, and one quiet past the spell, give the cold deadline (6,100 ms, S15)', async () => {
+  const clock = fakeClock();
+  const fresh = instance(fakeClient(clock), clock);
+  assert.equal((fresh.fence as DeadlineFence).readDeadlineMs(), invalidation.SHELL_READ_DEADLINE_COLD_MS);
+  assert.equal(invalidation.SHELL_READ_DEADLINE_COLD_MS, 6_100);
+  const served = await servedOnce();
+  served.clock.advance(invalidation.QUIET_SPELL_MS);
+  assert.equal((served.a.fence as DeadlineFence).readDeadlineMs(), invalidation.SHELL_READ_DEADLINE_COLD_MS);
+});
+
+test('B2: renderReadDeadlineMs reads the site\'s own fence from the process slot, and is cold with none held', async () => {
+  const { a } = await servedOnce();
+  const target = { [invalidation.SITE_VERSION_FENCES_SLOT]: new Map([[SITE, a.fence]]) };
+  assert.equal(invalidation.renderReadDeadlineMs(SITE, undefined, target), 2_500);
+  assert.equal(invalidation.renderReadDeadlineMs('b2'.repeat(12), undefined, target), 6_100, 'another site\'s warm fence is not this one\'s');
+  assert.equal(invalidation.renderReadDeadlineMs(SITE, undefined, {}), 6_100);
+  const glue = fs.readFileSync(new URL('./api/siteData/siteVersionFence.ts', import.meta.url), 'utf8');
+  assert.match(glue, /const FENCE_SLOT = SITE_VERSION_FENCES_SLOT;/, 'the glue fills the slot this reads');
 });

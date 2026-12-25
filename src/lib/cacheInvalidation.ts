@@ -86,8 +86,13 @@ export const SITE_VERSION_TIMEOUT_MS = 1_500;
 /** The reads budget after the probe step, awake time, while this instance has served a shell (`L`). */
 export const SHELL_READS_BUDGET_MS = 3_000;
 
-/** The reads budget before any shell was served: one cold Client (Init max 4.13 s plus 0.88 s, 5.01 s) and 0.5 s over it. */
-export const SHELL_READS_BUDGET_COLD_MS = 5_500;
+/**
+ * The reads budget before any shell was served: one cold Client (Init max 4.13 s plus 0.88 s, 5.01 s)
+ * and 0.5 s over it was 5,500; site-server capacity T7 (S15 cold) moves it to 6,100, the cold
+ * Client API figure the resolver's cold host read shares, inside the S16 chain
+ * (`deadlineChain.test.ts`).
+ */
+export const SHELL_READS_BUDGET_COLD_MS = 6_100;
 
 /**
  * One read's deadline while `L` exists. SW-C28 (release C, decisions.md:1163;
@@ -101,10 +106,11 @@ export const SHELL_READ_DEADLINE_MS = 2_500;
 
 /**
  * One read's deadline before any shell was served: a cold Client still answers.
- * 0.5 s over its measured 5.01 s worst case; a deadline is never cut below the
- * callee's worst case to make a budget figure true (design step 3, review pass 7 B1).
+ * It was 0.5 s over its measured 5.01 s worst case (5,500); site-server capacity T7 (S15 cold)
+ * moves it to 6,100 with the budget above. A deadline is never cut below the callee's worst case
+ * to make a budget figure true (design step 3, review pass 7 B1).
  */
-export const SHELL_READ_DEADLINE_COLD_MS = 5_500;
+export const SHELL_READ_DEADLINE_COLD_MS = 6_100;
 
 /**
  * T-268 (F268): after this much WALL-CLOCK time with no live shell answer,
@@ -320,10 +326,40 @@ export interface SiteVersionFenceDeps {
 }
 
 export interface SiteVersionFence {
-  /** One shell resolution for a reader of class `reader` (design section 3). */
-  resolve<T>(reader: ReaderClass, reads: ShellReads<T>, path: string, isLive: (value: T) => boolean): Promise<ShellResolution<T>>;
+  /**
+   * One shell resolution for a reader of class `reader` (design section 3). `request` is the request's key (Next's
+   * work store, the key `siteData/siteVersionFence.ts` already keeps one resolution per request on): with it, the
+   * fence records when this request's reads window began, for `readDeadlineMs(request)`.
+   */
+  resolve<T>(reader: ReaderClass, reads: ShellReads<T>, path: string, isLive: (value: T) => boolean, request?: object): Promise<ShellResolution<T>>;
   /** A `site.*` webhook: the next FULL render probes first. Never waits (G5). */
   markProbeDue(): void;
+  /**
+   * The deadline one render-term read gets now (site-server capacity T7, review pass 1 B2, and the plan delta after
+   * it). Warm, the shell's warm per-read deadline, `SHELL_READ_DEADLINE_MS`. Cold, the shell's own `bounded()` rule
+   * on the request's one reads window: min(`SHELL_READ_DEADLINE_COLD_MS`, `SHELL_READS_BUDGET_COLD_MS` minus the
+   * awake time since this request's shell reads began), so the request's reads, shell and render, all end within
+   * one cold window (S16). A request that made no shell resolution has an unspent window: the full cold deadline.
+   * 0 means the window is spent: the read is not made.
+   */
+  readDeadlineMs(request?: object): number;
+}
+
+/**
+ * The process-global slot holding one fence per site id (`./api/siteData/siteVersionFence.ts` fills it). Read here
+ * too, so a render-term read takes its deadline from its site's fence without importing that module, which
+ * imports `./api/client.ts`.
+ */
+export const SITE_VERSION_FENCES_SLOT = Symbol.for('vivreal.templates.siteVersionFences');
+
+/**
+ * The deadline a render-term read of `siteId` in `request` gets (site-server capacity T7, review pass 1 B2, and the
+ * plan delta after it): its fence's `readDeadlineMs(request)`, or `SHELL_READ_DEADLINE_COLD_MS` when this process
+ * holds no fence for the site (nothing served yet, so cold, and no shell reads spent any of the window).
+ */
+export function renderReadDeadlineMs(siteId: string, request?: object, target: object = globalThis): number {
+  const fences = (target as Record<symbol, Map<string, SiteVersionFence> | undefined>)[SITE_VERSION_FENCES_SLOT];
+  return fences?.get(siteId)?.readDeadlineMs(request) ?? SHELL_READ_DEADLINE_COLD_MS;
 }
 
 const TIMED_OUT: unique symbol = Symbol('shell read timed out');
@@ -340,6 +376,11 @@ export function createSiteVersionFence(deps: SiteVersionFenceDeps): SiteVersionF
   let inFlight: Promise<ProbeOutcome> | null = null;
   /** Wall-clock instant of this instance's last live shell answer (T-268). */
   let lastLiveAt = Number.NEGATIVE_INFINITY;
+  // Warm limits only while `L` exists AND a live answer came within the
+  // quiet spell; after one, the first reads get the cold limits (T-268).
+  const isWarm = (): boolean => newest !== null && deps.now() - lastLiveAt < QUIET_SPELL_MS;
+  /** Each request's cold reads window: the cold budget it has left (plan delta after review pass 1 B2). */
+  const windows = new WeakMap<object, () => number>();
 
   const moveKnown = (u: string): void => {
     if (known === null || isLater(u, known)) known = u;
@@ -424,22 +465,40 @@ export function createSiteVersionFence(deps: SiteVersionFenceDeps): SiteVersionF
       probedAt = Number.NEGATIVE_INFINITY;
     },
 
-    async resolve<T>(reader: ReaderClass, reads: ShellReads<T>, path: string, isLive: (value: T) => boolean): Promise<ShellResolution<T>> {
+    readDeadlineMs(request?: object): number {
+      if (isWarm()) return SHELL_READ_DEADLINE_MS;
+      const left = request ? windows.get(request) : undefined;
+      return left ? Math.max(0, Math.min(SHELL_READ_DEADLINE_COLD_MS, left())) : SHELL_READ_DEADLINE_COLD_MS;
+    },
+
+    async resolve<T>(reader: ReaderClass, reads: ShellReads<T>, path: string, isLive: (value: T) => boolean, request?: object): Promise<ShellResolution<T>> {
       if (reader === 'plain' || !deps.siteId) {
         // The build, a preview, no site id: today's read; nothing learned (T21, T22).
         return { value: await reads.cached(path, NEVER_ABORTED), stale: false };
       }
       const clock = deps.startStopwatch();
+      // Set when this request's window is recorded: the window's timer then stops the clock, not the finally below.
+      let windowOwnsClock = false;
       try {
         const probe = reader === 'full' ? await probeStep() : 'skipped';
         const planKnown = known;
         const planNoVersion = noVersion;
-        // Warm limits only while `L` exists AND a live answer came within the
-        // quiet spell; after one, the first reads get the cold limits (T-268).
-        const warm = newest !== null && deps.now() - lastLiveAt < QUIET_SPELL_MS;
+        const warm = isWarm();
         const budget = warm ? SHELL_READS_BUDGET_MS : SHELL_READS_BUDGET_COLD_MS;
         const deadline = warm ? SHELL_READ_DEADLINE_MS : SHELL_READ_DEADLINE_COLD_MS;
         const readsFrom = clock.awakeMs();
+        if (request && !windows.has(request)) {
+          // The request's one cold reads window starts with its shell reads (plan S16, the delta after review pass 1
+          // B2): a cold render read gets what is left of it. The clock keeps running past this resolution, and an
+          // awake timer at the window's end stops it, so it never runs longer than the window.
+          let spent = false;
+          deps.startTimeout(SHELL_READS_BUDGET_COLD_MS, () => {
+            spent = true;
+            clock.stop();
+          });
+          windows.set(request, () => (spent ? 0 : SHELL_READS_BUDGET_COLD_MS - (clock.awakeMs() - readsFrom)));
+          windowOwnsClock = true;
+        }
 
         /** One read, aborted at min(deadline, budget left); with nothing left it is cache-only. */
         const bounded = async <R>(run: (signal: AbortSignal) => Promise<R>): Promise<R | typeof TIMED_OUT> => {
@@ -552,7 +611,7 @@ export function createSiteVersionFence(deps: SiteVersionFenceDeps): SiteVersionF
         }
         return { value, stale };
       } finally {
-        clock.stop();
+        if (!windowOwnsClock) clock.stop();
       }
     },
   };

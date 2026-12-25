@@ -10,7 +10,8 @@
  * a tree that installs 1.109.0, which reads none of the new words.
  * REFUSE: a site that sets none of the new fields composes byte for byte what 1.109.0 composed. The three pins
  * below were captured from this file's own fixtures rendered on the 1.109.0 install (Templates `e05f912`), and they
- * hold on both trees.
+ * hold on both trees. Engine 1.111.0 changed one thing in them: the switch's "Save 20%" badge became `role="img"`, so
+ * its label is read out. `as1109` takes that one attribute back out, so the pins still prove nothing else moved.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -60,6 +61,9 @@ function composeInput(page: PageConfig, rows: Record<string, unknown>[]) {
 const rendered = (page: PageConfig, rows: Record<string, unknown>[]): string =>
   renderToStaticMarkup(createElement(SiteRendererProvider, { children: composition.composePage(composeInput(page, rows)) } as never)); // JS leaf import: its props type is not resolved by path.
 
+/** The page without engine 1.111.0's one change to it: the role on the saving badge. */
+const as1109 = (html: string): string => html.replaceAll('<span role="img" aria-label="Save ', '<span aria-label="Save ');
+
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
 /** Plan rows as the content editor stores them (PRICING_FIELDS), with none of the 1.110.0 fields. */
@@ -85,11 +89,12 @@ const PINNED_1109: Record<keyof typeof UNCHANGED, string> = {
 const OFFER = { introPrice: '$1 or free', introPeriod: 'today', introNote: 'Then $19 a month. Stop any time.', introCtaNote: 'You add a card after you sign up.' };
 
 for (const name of Object.keys(UNCHANGED) as (keyof typeof UNCHANGED)[]) {
-  test(`REFUSE (T-1): a ${name} pricing section with none of the new fields composes exactly what 1.109.0 composed`, () => {
+  test(`REFUSE (T-1): a ${name} pricing section with none of the new fields composes exactly what 1.109.0 composed, but for the badge's role`, () => {
     const html = rendered(blankPage('pricing', [pricingSection()]), UNCHANGED[name]());
     assert.ok(html.includes('Start Basic') && html.includes('$59'), 'control: the section drew its plans');
     assert.ok(!html.includes('<s ') && !html.includes('<s>') && !html.includes('Usually'), 'control: nothing is struck and no "Usually" is drawn');
-    assert.equal(sha256(html), PINNED_1109[name], 'the composed page is byte-equal to the 1.109.0 build');
+    assert.equal(sha256(as1109(html)), PINNED_1109[name], 'the composed page is byte-equal to the 1.109.0 build');
+    assert.equal(html.includes('role="img" aria-label="Save '), html.includes('aria-label="Save '), 'a drawn badge has the role');
   });
 }
 

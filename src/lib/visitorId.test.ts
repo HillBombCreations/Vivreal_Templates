@@ -144,9 +144,17 @@ for (const { build, siteId, path } of BUILDS) {
   });
 }
 
+// The X's whole handler: the focus goes to the page and the banner hides for this page. Anything more would be an answer.
+const X_ONLY_HIDES = /const onClose = useCallback\(\(\) => \{\s*focusMain\(\);\s*setDismissed\(true\);\s*\}, \[\]\);/;
+
 test('TPL-VID-1: the X calls nothing in the controller (it only hides the banner for this page)', () => {
   const source = fs.readFileSync(new URL('../components/SiteConsent/index.tsx', import.meta.url), 'utf8');
-  assert.match(source, /onClick=\{\(\) => setDismissed\(true\)\}\s*aria-label="Close cookie consent"/);
+  assert.match(source, /onClick=\{onClose\}\s*aria-label="Close cookie consent"/);
+  assert.match(source, X_ONLY_HIDES);
+});
+
+test('TPL-VID-1 REFUSE: an X that also answers for the visitor is caught', () => {
+  assert.doesNotMatch('const onClose = useCallback(() => { focusMain(); setDismissed(true); setState(denyConsent(gate)); }, []);', X_ONLY_HIDES);
 });
 
 test("TPL-VID-1 ALLOW: help's vr_vid is kept by a marketing page's mount, and the reverse", () => {

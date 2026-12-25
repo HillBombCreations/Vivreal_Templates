@@ -39,14 +39,14 @@ test('ALLOW page caching under /sr/ and /pk/; REFUSE revalidate or force-static 
     valid: [
       { code: 'export const revalidate = 300;', filename: at('src/app/sr/[site]/[v]/page.tsx') },
       { code: 'export const revalidate = 300;', filename: at('src/app/pk/[host]/page.tsx') },
-      { code: "export const dynamic = 'force-dynamic';", filename: at('src/app/robots.tsx') },
+      { code: "export const dynamic = 'force-dynamic';", filename: at('src/app/robots.txt/route.ts') },
       { code: 'const revalidate = 300;', filename: at('src/app/icon.tsx') },
       { code: 'export const revalidate = 300;', filename: at('src/lib/renderMode.ts') },
     ],
     invalid: [
       { code: 'export const revalidate = 300;', filename: at('src/app/icon.tsx'), errors: [{ messageId: 'pathCache' }] },
       { code: 'export const revalidate = 3600;', filename: at('src/app/feeds/schedule.ics/route.ts'), errors: [{ messageId: 'pathCache' }] },
-      { code: "export const dynamic = 'force-static';", filename: at('src/app/robots.tsx'), errors: [{ messageId: 'pathCache' }] },
+      { code: "export const dynamic = 'force-static';", filename: at('src/app/robots.txt/route.ts'), errors: [{ messageId: 'pathCache' }] },
       { code: 'export const revalidate = 300;', filename: at('src/app/srx/page.tsx'), errors: [{ messageId: 'pathCache' }] },
     ],
   });

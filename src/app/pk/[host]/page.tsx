@@ -27,6 +27,7 @@ import {
   pageDescription,
   pageTitle,
 } from '@/lib/parked/copy';
+import { parkedAccent } from '@/lib/parked/accent';
 import { getSiteResolver } from '@/lib/hosting/resolver';
 
 export const revalidate = 30;
@@ -60,7 +61,7 @@ export default async function ParkedPage({ params }: ParkedParams) {
   // CSSProperties has no index signature for custom properties, so one is set through a cast. The
   // value is a hex colour, validated by the resolver answer's parser; absent, the stylesheet's own
   // default accent stands.
-  const accentStyle = (parked.accent ? { '--accent': parked.accent } : {}) as CSSProperties;
+  const accentStyle = parkedAccent(parked.accent) as CSSProperties;
 
   return (
     // PARK-HQ-1's probe contract (hq health watcher `parkedProbe.js`): the holding page, and no other

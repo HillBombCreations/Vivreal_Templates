@@ -81,7 +81,7 @@ test('REFUSE (release E): the SITE_LIFECYCLE env is never read; the doc flag alo
 // proved all THREE gates that make a demo site safe could be deleted
 // individually with the whole suite still green:
 //
-//   - the robots demo gate        (was src/app/robots.tsx:30)
+//   - the robots demo gate        (was src/app/robots.tsx:30, since replaced by robots.txt/route.ts)
 //   - the sitemap demo gate       (was src/lib/api/siteData/index.tsx:355)
 //   - the layout noindex          (was src/app/sr/[site]/[v]/layout.tsx:58)
 //

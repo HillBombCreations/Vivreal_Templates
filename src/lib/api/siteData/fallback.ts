@@ -18,7 +18,7 @@ export const FALLBACK_SITE_DATA: SiteData = {
   //
   // ISR migration Phase 3 changed the blast radius of this constant on an ISR
   // site (every site's `/sr/` pages since release E), and the change is worth stating
-  // rather than discovering. `robots.tsx` used to be `force-dynamic`, so this
+  // rather than discovering. The robots route used to be `force-dynamic`, so this
   // was re-evaluated on EVERY request and an outage's effect ended the moment
   // the outage did. Under ISR a render built from this fallback used to be
   // cached like any other.

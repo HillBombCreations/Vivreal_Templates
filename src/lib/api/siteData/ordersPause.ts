@@ -8,7 +8,7 @@
  * message. So no blank or raw message ever reaches the bar, the popup, the cart or a product's buy button.
  *
  * The engine's reader is passed in, not imported: the package's main entry pulls `next/link`, which plain Node cannot
- * load (the `pageTreatment.ts` precedent). Returned as a spread so an absent pause adds no key at all.
+ * load (the `darkRenderedHero.ts` precedent). Returned as a spread so an absent pause adds no key at all.
  *
  * NO `server-only` import, so this runs under `node --experimental-strip-types --test`.
  */

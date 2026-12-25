@@ -11,9 +11,10 @@ import type { MetadataRoute } from 'next';
  * read and checked in `next.config.ts` beside `SITE_BASE_PATH` and inlined as
  * `VIVREAL_SITE_PATH_SITES`; `robotsPolicy` reads only the inlined value.
  *
- * The policy is serialised by Next's own robots writer (`resolveRobots`, the
- * function the `robots.tsx` route's output goes through), so each assertion is
- * on the `robots.txt` text a crawler reads. The env write on the vivreal app
+ * The policy is serialised by Next's own robots writer (`resolveRobots`; the
+ * `robots.txt` route's writer answers the same bytes, pinned in
+ * `src/app/robots.txt/route.test.ts`), so each assertion is on the
+ * `robots.txt` text a crawler reads. The env write on the vivreal app
  * is a separate step under its own GO at D13 (no Amplify change here).
  */
 

@@ -247,5 +247,9 @@ test('B1 wiring: the shell read asks for the watched read, and clientFetchCached
   // (c) it answers through settle, bounded by the read's own signal.
   assert.ok(block.includes('return watch.settle(answer, init?.signal);'), block);
   // And `cached` is the read the seam runs for a read that is neither fresh nor plain.
-  assert.ok(client.includes('read: opts?.fresh ? fresh : opts?.uncached ? uncached : cached,'), 'the seam runs `cached`');
+  // Site-server capacity T7 (review pass 1 B2): the choice is named `upstream` and the seam runs it, inside the
+  // render-read deadline when one applies (./readDeadline.ts), so `cached` is still the read it runs.
+  assert.ok(client.includes('const upstream = opts?.fresh ? fresh : opts?.uncached ? uncached : cached;'), 'the seam runs `cached`');
+  assert.ok(client.includes('() => withReadDeadline(deadlineMs, cut, upstream) : upstream;'), 'with or without the deadline');
+  assert.match(client, /\n\s+read,\n/, 'the seam is handed that read');
 });

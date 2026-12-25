@@ -468,3 +468,24 @@ test('TPL-VID-6 ALLOW: the middleware and the gate it runs never name the visito
   // Control: the same search finds it where it does live.
   assert.match(readFileSync(new URL('./lib/visitorId.ts', import.meta.url), 'utf8'), /vr_vid/);
 });
+
+// Site-server capacity T8 (kept last: the fixed reader holds the version it read for 5 s, so a
+// test after this one would see it). The middleware hands the edge map the version it serves, so
+// the map's site-document read is the render's own versioned read.
+test("T8 ALLOW: the edge map reads the served version's path; REFUSE control: version 0 reads bare (the tests above)", async () => {
+  const siteId = process.env.SITE_ID ?? '';
+  const updatedAt = '2026-12-21T10:00:00.000Z';
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.includes('/tenant/siteVersion?')) {
+      return new Response(JSON.stringify({ success: true, data: { siteId, updatedAt }, error: null }), { status: 200 });
+    }
+    fetchCalls.push(url);
+    return new Response(JSON.stringify({ success: true, data: { pages: [{ slug: 'about' }] }, error: null }), { status: 200 });
+  }) as typeof fetch; // the mock implements only the call shape middleware uses
+  const response = await run('/about');
+  assert.ok(reachesRoute(response), response.kind);
+  const reads = fetchCalls.filter((url) => url.includes('/tenant/siteDetails'));
+  assert.equal(reads.length, 1, `one site-document read: ${reads.join(', ')}`);
+  assert.equal(new URL(reads[0]).searchParams.get('v'), updatedAt);
+});

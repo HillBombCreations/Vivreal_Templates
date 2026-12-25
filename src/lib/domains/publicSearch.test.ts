@@ -471,7 +471,8 @@ test('copy is owner-visible language, with none of the words the brand guide ban
 
 test('the copy says address, which is the word the rename settled on', () => {
   assert.match(DOMAIN_SEARCH_COPY.heading, /web address/);
-  assert.match(DOMAIN_SEARCH_COPY.inputLabel, /address/);
+  // Said alone by a screen reader, "address" could be a street's.
+  assert.equal(DOMAIN_SEARCH_COPY.inputLabel, 'What web address do you want?');
   assert.match(DOMAIN_SEARCH_COPY.choose, /address/);
 });
 

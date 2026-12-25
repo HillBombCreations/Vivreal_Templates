@@ -52,14 +52,20 @@ const field = (body, key) => {
   return m ? m[1].trim() : null;
 };
 
-/** The reserved concurrency the function declares. */
-function reservedConcurrency(text) {
-  const fn = entries(section(text, 'Resources')).get('ServerFunction');
-  assert.ok(fn, 'the template has ServerFunction');
-  const m = /ReservedConcurrentExecutions: (\d+)/.exec(fn);
-  assert.ok(m, 'ServerFunction declares ReservedConcurrentExecutions');
-  return Number(m[1]);
+/** The default of the Number parameter a resource takes a property from. A literal there throws: it would need a release. */
+function parameterDefault(text, resource, key, parameter) {
+  const body = entries(section(text, 'Resources')).get(resource);
+  if (!body) throw new Error(`${resource} is missing`);
+  if (field(body, key) !== `!Ref ${parameter}`) throw new Error(`${resource}: ${key} reads ${field(body, key)}, not the parameter ${parameter}`);
+  const declared = entries(section(text, 'Parameters')).get(parameter);
+  if (!declared) throw new Error(`${parameter} is not a parameter`);
+  if (field(declared, 'Type') !== 'Number') throw new Error(`${parameter} is not a Number`);
+  return Number(field(declared, 'Default'));
 }
+
+/** The reserved concurrency the function takes on a stack that has set none, and its alarm's threshold. */
+const reservedConcurrency = (text) => parameterDefault(text, 'ServerFunction', 'ReservedConcurrentExecutions', 'ServerReservedConcurrency');
+const concurrencyAlarm = (text) => parameterDefault(text, 'ServerConcurrencyAlarm', 'Threshold', 'ServerConcurrencyAlarmThreshold');
 
 /** TPL-SIZING's bound: above 10, the value S4 measured throttling one browser's cold load (6 answers 429). */
 function assertSized(text) {
@@ -89,20 +95,36 @@ test('TPL-ORIGIN-AUTH REFUSE: no origin access control, no AWS_IAM URL, no Cloud
   }
 });
 
-test('TPL-SIZING ALLOW: the server reserves 100, and alarm 12 (A4) watches at 80% of it', () => {
+// The reservation and alarm 12's threshold are stack parameters, so the rise to 400 and 320 (once the account limit is
+// raised) is one parameter update on the running stack, with no template change, no build and no release.
+const RESERVED_PARAMETER = '  ServerReservedConcurrency:\n    Type: Number\n    Default: 100\n    MinValue: 11\n';
+const THRESHOLD_PARAMETER = '  ServerConcurrencyAlarmThreshold:\n    Type: Number\n    Default: 80\n    MinValue: 1\n';
+
+test('TPL-SIZING ALLOW: the server reserves 100 and alarm 12 (A4) watches at 80% of it, 80, both stack parameters', () => {
+  assert.ok(template.includes(RESERVED_PARAMETER), 'ServerReservedConcurrency: a Number, 100, never 10 or less');
+  assert.ok(template.includes(THRESHOLD_PARAMETER), 'ServerConcurrencyAlarmThreshold: a Number, 80');
   const reserved = assertSized(template);
   assert.equal(reserved, 100);
+  assert.equal(concurrencyAlarm(template), 80);
+  assert.equal(concurrencyAlarm(template), reserved * 0.8);
   const alarm = resources.get('ServerConcurrencyAlarm');
   assert.equal(field(alarm, 'MetricName'), 'ConcurrentExecutions');
   assert.equal(field(alarm, 'Statistic'), 'Maximum');
-  assert.equal(Number(field(alarm, 'Threshold')), reserved * 0.8);
 });
 
-test('TPL-SIZING REFUSE: a reserved concurrency of 10 or less fails the pin (S4: 10 throttled one browser)', () => {
+test('TPL-SIZING REFUSE: a reserved concurrency of 10 or less fails the pin (S4: 10 throttled one browser); a literal fails too', () => {
   for (const low of [10, 5, 1]) {
-    const mutated = template.replace('ReservedConcurrentExecutions: 100', `ReservedConcurrentExecutions: ${low}`);
+    const mutated = template.replace(RESERVED_PARAMETER, RESERVED_PARAMETER.replace('Default: 100', `Default: ${low}`));
+    assert.notEqual(mutated, template);
     assert.throws(() => assertSized(mutated), /TPL-SIZING: reserved concurrency \d+ is 10 or less/);
   }
+  // Written into the resource, either number would need a build and a release to change.
+  const literal = template.replace('ReservedConcurrentExecutions: !Ref ServerReservedConcurrency', 'ReservedConcurrentExecutions: 100');
+  assert.notEqual(literal, template);
+  assert.throws(() => reservedConcurrency(literal), /ReservedConcurrentExecutions reads 100, not the parameter ServerReservedConcurrency/);
+  const alarm = template.replace('Threshold: !Ref ServerConcurrencyAlarmThreshold', 'Threshold: 80');
+  assert.notEqual(alarm, template);
+  assert.throws(() => concurrencyAlarm(alarm), /Threshold reads 80, not the parameter ServerConcurrencyAlarmThreshold/);
 });
 
 test('LiveSlot: blue or green, no default (every deploy passes UsePreviousValue), and the live alias follows it', () => {
@@ -171,6 +193,44 @@ test('env: every name the server reads is set from the stack, matching the code\
   ];
   for (const name of names) assert.match(fn, new RegExp(`^\\s+${name}: `, 'm'), name);
   assert.ok(!/VIVREAL_SITE_MODE/.test(fn), 'the shared server runs in its default (shared) mode');
+});
+
+// SITES-CONN-RESET: the web adapter keeps one connection to Next open between requests, and Next closed it after Node's
+// 5 idle seconds, so a request sent as an environment woke could meet a closed connection. Next reads the value with
+// parseInt and skips 0, and Node's timer holds at most 2^31 - 1 ms (a longer one fires at once).
+const HOUR_MS = 3_600_000;
+const NODE_TIMER_MAX_MS = 2 ** 31 - 1;
+
+/** Throws unless the server's environment keeps an idle connection open for longer than an idle environment lives. */
+function assertKeepAlive(text) {
+  const fn = entries(section(text, 'Resources')).get('ServerFunction');
+  const raw = /^\s+KEEP_ALIVE_TIMEOUT: '([^']*)'$/m.exec(fn)?.[1];
+  assert.ok(raw !== undefined, 'SITES-CONN-RESET: KEEP_ALIVE_TIMEOUT is not set');
+  assert.match(raw, /^[1-9][0-9]*$/, `SITES-CONN-RESET: ${raw} is not a whole number of milliseconds above 0`);
+  assert.ok(Number(raw) >= 12 * HOUR_MS, `SITES-CONN-RESET: ${raw} ms can end while an idle environment still lives`);
+  assert.ok(Number(raw) < NODE_TIMER_MAX_MS, `SITES-CONN-RESET: ${raw} ms is over Node's longest timer, which fires at once`);
+}
+
+test('SITES-CONN-RESET ALLOW: Next keeps an idle connection open for a day, and Next still reads the name', () => {
+  assert.doesNotThrow(() => assertKeepAlive(template));
+  const next = (rel) => readFileSync(path.join(ROOT, 'node_modules/next/dist', rel), 'utf8');
+  assert.match(next('build/utils.js'), /parseInt\(process\.env\.KEEP_ALIVE_TIMEOUT, 10\)/, "the built server.js reads the name");
+  assert.match(next('server/lib/start-server.js'), /if \(keepAliveTimeout\) \{\s+server\.keepAliveTimeout = keepAliveTimeout;/);
+});
+
+test('SITES-CONN-RESET REFUSE: unset, 0, Node\'s own 5 seconds, seconds for milliseconds, or over the longest timer', () => {
+  const line = /^\s+KEEP_ALIVE_TIMEOUT: '[^']*'\n/m;
+  assert.match(template, line, 'control: the line is in the template');
+  assert.throws(() => assertKeepAlive(template.replace(line, '')), /is not set/);
+  for (const [value, words] of [
+    ['0', /not a whole number of milliseconds above 0/],
+    ['5000', /can end while an idle environment still lives/],
+    ['86400', /can end while an idle environment still lives/],
+    ['2147483648', /over Node's longest timer/],
+    ['24h', /not a whole number/],
+  ]) {
+    assert.throws(() => assertKeepAlive(template.replace(line, `          KEEP_ALIVE_TIMEOUT: '${value}'\n`)), words, value);
+  }
 });
 
 test('grants ALLOW: each grant on its one resource (secrets, floor objects, the queue, the table, its log group)', () => {
@@ -257,4 +317,75 @@ test('alarm row 12 (A4): actions on, missing data notBreaching, so it cannot pag
   assert.equal(field(alarm, 'ActionsEnabled'), 'true');
   assert.equal(field(alarm, 'TreatMissingData'), 'notBreaching');
   assert.equal(field(alarm, 'AlarmActions'), '[!Ref AlarmTopicArn]');
+});
+
+// Site-server-capacity T1, T2 and S24 (plan S1, S12, S24): the reservation, the two concurrency alarms and the
+// first-request metric, checked together on any template text so each REFUSE below is the same check on a copy.
+/** Throws with the row's name unless the template carries the plan's values. */
+function assertCapacity(text) {
+  const res = entries(section(text, 'Resources'));
+  const need = (name) => {
+    const body = res.get(name);
+    if (!body) throw new Error(`${name} is missing`);
+    return body;
+  };
+  const expect = (row, body, key, value) => {
+    // A key may sit behind a list dash (`- MetricNamespace:`, `- Name:`), which `field` does not read.
+    const got = new RegExp(`^\\s+(?:- )?${key}: (.+)$`, 'm').exec(body)?.[1].trim() ?? null;
+    if (got !== value) throw new Error(`${row}: ${key} reads ${got}, not ${value}`);
+  };
+  if (reservedConcurrency(text) !== 100) throw new Error('T1: reserved concurrency is not 100');
+  if (concurrencyAlarm(text) !== 80) throw new Error('T2 concurrency-high: the threshold is not 80');
+  const throttles = need('ServerThrottlesAlarm');
+  for (const [k, v] of [['Condition', 'ServerOn'], ['AlarmName', 'vivreal-sites-server-throttles'], ['Namespace', 'AWS/Lambda'],
+    ['MetricName', 'Throttles'], ['Value', '!Ref ServerFunction'], ['Statistic', 'Sum'], ['Period', '60'], ['EvaluationPeriods', '1'],
+    ['DatapointsToAlarm', '1'], ['Threshold', '1'], ['ComparisonOperator', 'GreaterThanOrEqualToThreshold'],
+    ['TreatMissingData', 'notBreaching'], ['ActionsEnabled', 'true'], ['AlarmActions', '[!Ref AlarmTopicArn]']]) {
+    expect('T2 throttles', throttles, k, v);
+  }
+  const filter = need('FirstRequestMetricFilter');
+  for (const [k, v] of [['LogGroupName', '!Ref ServerLogGroup'], ['FilterPattern', `'{ $.event = "server.request" && $.ordinal = 1 }'`],
+    ['MetricNamespace', 'Vivreal/Sites'], ['MetricName', 'FirstRequestMs'], ['MetricValue', '$.wallMs']]) {
+    expect('S24 filter', filter, k, v);
+  }
+  const slow = need('FirstRequestSlowAlarm');
+  for (const [k, v] of [['AlarmName', 'vivreal-sites-first-request-slow'], ['Namespace', 'Vivreal/Sites'], ['MetricName', 'FirstRequestMs'],
+    ['Statistic', 'Average'], ['Period', '3600'], ['EvaluationPeriods', '3'], ['DatapointsToAlarm', '3'], ['Threshold', '6000'],
+    ['ComparisonOperator', 'GreaterThanThreshold'], ['TreatMissingData', 'notBreaching'], ['ActionsEnabled', 'true'],
+    ['AlarmActions', '[!Ref AlarmTopicArn]']]) {
+    expect('S24 alarm', slow, k, v);
+  }
+}
+
+test('T1, T2, S24 ALLOW: reserved 100, concurrency-high 80, the throttles and first-request alarms notBreaching, the filter as S24', () => {
+  assert.doesNotThrow(() => assertCapacity(template));
+});
+
+test('T1, T2, S24 REFUSE: each changed value, a breaching alarm or a missing resource fails the same check', () => {
+  const cases = [
+    // 400 and 320 belong to a raised account limit, set on the stack; the release refuses them under a lower one
+    // (scripts/releaseWorkflow.test.mjs), so the template never carries them as its defaults.
+    [RESERVED_PARAMETER, RESERVED_PARAMETER.replace('100', '400'), /T1: reserved concurrency is not 100/],
+    [THRESHOLD_PARAMETER, THRESHOLD_PARAMETER.replace('80', '320'), /T2 concurrency-high: the threshold is not 80/],
+    ['AlarmName: vivreal-sites-server-throttles\n', 'AlarmName: vivreal-sites-server-throttled\n', /T2 throttles: AlarmName/],
+    ['      MetricName: Throttles\n', '      MetricName: Errors\n', /T2 throttles: MetricName/],
+    ['$.ordinal = 1 }', '$.ordinal = 2 }', /S24 filter: FilterPattern/],
+    ['MetricValue: $.wallMs', 'MetricValue: $.ageMs', /S24 filter: MetricValue/],
+    ['      Threshold: 6000\n', '      Threshold: 60000\n', /S24 alarm: Threshold/],
+    ['      Period: 3600\n', '      Period: 300\n', /S24 alarm: Period/],
+    ['  FirstRequestMetricFilter:\n', '  FirstRequestFilterGone:\n', /FirstRequestMetricFilter is missing/],
+  ];
+  for (const [from, to, words] of cases) {
+    const mutated = template.replace(from, to);
+    assert.notEqual(mutated, template, `control: ${from.trim()} is in the template`);
+    assert.throws(() => assertCapacity(mutated), words, from.trim());
+  }
+  // Missing data must never page: either new alarm switched to breaching fails.
+  for (const name of ['ServerThrottlesAlarm', 'FirstRequestSlowAlarm']) {
+    const at = template.indexOf(`  ${name}:\n`);
+    assert.ok(at >= 0, name);
+    const end = template.indexOf('TreatMissingData: notBreaching', at);
+    const mutated = `${template.slice(0, end)}TreatMissingData: breaching${template.slice(end + 'TreatMissingData: notBreaching'.length)}`;
+    assert.throws(() => assertCapacity(mutated), /TreatMissingData reads breaching/, name);
+  }
 });

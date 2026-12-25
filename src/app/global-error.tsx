@@ -21,7 +21,7 @@ export default function GlobalError({
         {isQuota ? (
           <QuotaExceeded />
         ) : (
-          <div className="min-h-[100dvh] flex items-center justify-center bg-gray-50 px-6">
+          <main className="min-h-[100dvh] flex items-center justify-center bg-gray-50 px-6">
             <div className="max-w-md text-center">
               <h1 className="text-2xl font-bold tracking-tight text-gray-900">
                 Something went wrong
@@ -30,7 +30,7 @@ export default function GlobalError({
                 We&apos;re having trouble loading this page. Please try again in a moment.
               </p>
             </div>
-          </div>
+          </main>
         )}
       </body>
     </html>

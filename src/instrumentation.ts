@@ -16,20 +16,32 @@ const sentryEnabled = isSentryReportingEnabled({
 
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
-    // Release E TPL-FLEET-CRED: the shared server reads its fleet credential before it takes any
-    // request, and a short, empty or unreadable one stops the start (src/lib/hosting/resolver.ts).
-    // The line names the error's class and reason only, never the value.
-    if (currentSiteMode() === "shared" && process.env.NEXT_PHASE !== "phase-production-build") {
-      const { loadFleetCredential } = await import("@/lib/hosting/resolver");
-      try {
-        await loadFleetCredential();
-      } catch (err) {
-        // Our own two errors carry a reason and never a value; anything else (an SDK error) by class only.
-        const reason = err instanceof Error ? (err.name.startsWith("Fleet") ? `${err.name}: ${err.message}` : err.name) : typeof err;
-        console.error(`[siteServer] start refused: ${reason}`);
-        process.exit(1);
-      }
+    const sharedServer = currentSiteMode() === "shared" && process.env.NEXT_PHASE !== "phase-production-build";
+    const beforeRegisterMs = performance.now();
+    let secretsMs: number | undefined;
+    let timing: typeof import("@/lib/serverTiming") | undefined;
+    if (sharedServer) {
+      // Site-server capacity T5 (S25): the sink for the handler wrapper's request records goes in
+      // first, so a request that arrived before this hook ran still gets its line.
+      timing = await import("@/lib/serverTiming");
+      timing.installRequestTiming({ log: (line) => console.log(line), processStartWallMs: performance.timeOrigin });
+      // Release E TPL-FLEET-CRED, site-server capacity T4b: the fleet credential and the edge secret
+      // are read together before the server takes any request. A short, empty or unreadable fleet
+      // credential stops the start; an unreadable edge secret does not (src/lib/hosting/serverStart.ts).
+      const [{ loadFleetCredential }, { loadEdgeSecret }, { readStartSecrets }] = await Promise.all([
+        import("@/lib/hosting/resolver"),
+        import("@/lib/hosting/edgeSecret"),
+        import("@/lib/hosting/serverStart"),
+      ]);
+      secretsMs = await readStartSecrets({
+        loadFleetCredential,
+        loadEdgeSecret,
+        now: () => performance.now(),
+        error: (line) => console.error(line),
+        exit: (code) => process.exit(code),
+      });
     }
+    const sentryStarted = performance.now();
     const Sentry = await import("@sentry/nextjs");
     const client = Sentry.init({
       dsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
@@ -72,6 +84,11 @@ export async function register() {
     // client to send it.
     Sentry.logger.info(HEARTBEAT_MESSAGE, { service: HEARTBEAT_SERVICE, release: client?.getOptions().release });
     void Sentry.flush(HEARTBEAT_FLUSH_MS);
+    // S25: one start line, numbers only.
+    if (timing) {
+      const sentryMs = performance.now() - sentryStarted;
+      console.log(timing.startLine({ initMs: performance.now(), phases: { beforeRegisterMs, secretsMs, sentryMs } }));
+    }
   }
 
   if (process.env.NEXT_RUNTIME === "edge") {

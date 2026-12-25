@@ -2,6 +2,7 @@ import { notFound, permanentRedirect } from "next/navigation";
 import Navbar from "@/components/Navigation/Navbar";
 import { darkRenderedHero, needsHeroInputAbove } from "@/components/Navigation/darkRenderedHero";
 import Footer from "@/components/Footer";
+import PageMain from "@/components/PageMain";
 import type { PageConfig as RendererPageConfig } from "@hillbombcreations/site-renderer";
 import { getSiteData, getPageLabel } from "@/lib/api/siteData";
 import { resolveMissingItemRedirect } from "@/lib/redirects";
@@ -31,8 +32,7 @@ import RecordPurchaseGoal from "@/components/Checkout/RecordPurchaseGoal";
 import ConfirmedOrderGate from "@/components/Checkout/ConfirmedOrderGate";
 import { shopHrefFrom } from "@/lib/orderConfirmationGate";
 import { renderComposedPage, composedPageIsEmpty } from "@/lib/renderComposedPage";
-import { composePage, renderedHeroFor, resolvePagePalette, TitleBand, shouldRenderTitleBand, findShopPage } from "@hillbombcreations/site-renderer";
-import { pageTreatmentStyle } from "@/lib/pageTreatment";
+import { composePage, pageWrapperStyle, renderedHeroFor, TitleBand, shouldRenderTitleBand, findShopPage } from "@hillbombcreations/site-renderer";
 import RichTextImages from "@/components/RichTextImages";
 import ListLoadFailedNotice from "@/components/ListLoadFailedNotice";
 import { JsonLd } from "@/components/JsonLd";
@@ -639,7 +639,7 @@ export default async function DynamicPage({
     // composePage's wrapper style, so the band sits inside the treated area.
     // Unreachable today for the same reason as the band (see above).
     const bandTreatment = showTransitionalTitleBand
-      ? pageTreatmentStyle(composedPage as unknown as RendererPageConfig, siteData, resolvePagePalette)
+      ? pageWrapperStyle(composedPage as unknown as RendererPageConfig, siteData)
       : undefined;
 
     const navbar = (
@@ -678,10 +678,12 @@ export default async function DynamicPage({
       return (
         <>
           {navbar}
-          <div style={bandTreatment}>
-            {titleBand}
-            {body}
-          </div>
+          <PageMain>
+            <div style={bandTreatment}>
+              {titleBand}
+              {body}
+            </div>
+          </PageMain>
           <Footer />
         </>
       );
@@ -689,8 +691,10 @@ export default async function DynamicPage({
     return (
       <>
         {navbar}
-        {titleBand}
-        {body}
+        <PageMain>
+          {titleBand}
+          {body}
+        </PageMain>
         <Footer />
       </>
     );

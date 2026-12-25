@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import Navbar from "@/components/Navigation/Navbar";
 import Footer from "@/components/Footer";
+import PageMain from "@/components/PageMain";
 
 /**
  * App Router `not-found` boundary.
@@ -45,13 +46,15 @@ const NotFound = () => {
   return (
     <>
       <Navbar hasMasthead={false} />
-      <div className="content-grid py-24 text-center">
-        <h1 className="text-4xl font-bold mb-4" style={{ color: "var(--text-primary)" }}>404</h1>
-        <p className="text-xl mb-4" style={{ color: "var(--text-secondary)" }}>Oops! Page not found</p>
-        <Link href="/" className="underline" style={{ color: "var(--text-primary)" }}>
-          Return to Home
-        </Link>
-      </div>
+      <PageMain>
+        <div className="content-grid py-24 text-center">
+          <h1 className="text-4xl font-bold mb-4" style={{ color: "var(--text-primary)" }}>404</h1>
+          <p className="text-xl mb-4" style={{ color: "var(--text-secondary)" }}>Oops! Page not found</p>
+          <Link href="/" className="underline" style={{ color: "var(--text-primary)" }}>
+            Return to Home
+          </Link>
+        </div>
+      </PageMain>
       <Footer />
     </>
   );

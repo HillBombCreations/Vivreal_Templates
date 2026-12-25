@@ -7,9 +7,11 @@
  * WHEN IT IS WRITTEN. After a successful upstream read (a data cache fill, a fresh or plain shell
  * read; a data cache hit writes nothing, `../client.ts`), for a path the floor may hold
  * (`./eligibility.ts`, the allowlist the snapshot used) and never for a read that opts out
- * (products and the filter list). At most once per key per process (`WrittenFloorKeys`): the data
- * cache refills every minute in every instance, and the version in the key fixes the site, so a
- * refill of a key this process already wrote costs no S3 write; a new version writes its keys once.
+ * (products and the filter list). Only when the stored copy is missing or FLOOR_COPY_MAX_AGE_MS old
+ * (TPL-COST-2): the version in the key fixes the site, so a younger copy already says the same thing,
+ * and a rewrite only renews its signed picture links and its 30 days in the bucket. The first refill
+ * of a key in a process reads the stored copy's age; `WrittenFloorKeys` then holds when the key is
+ * next due, so the refills in between, one a minute, cost no request at all.
  *
  * WHEN IT IS READ. Only when the live read and the data cache produced nothing (`./seam.ts`), so
  * the floor never wins over a live tier and is never written into the data cache.
@@ -28,12 +30,25 @@
  * drives it.
  */
 import { createHash } from 'node:crypto';
+import { startAwakeTimeout } from '../../awakeTimeout.ts';
 import { isFloorEligiblePath } from './eligibility.ts';
 import { markFloorValue } from './floorValue.ts';
 import { pruneExpiredRichTextUrls } from './richTextExpiry.ts';
 
+/**
+ * How old a stored copy may get before a refill writes it again. A stored value's rich-text picture
+ * links are signed for 24 hours and a lookup drops one in its last 15 minutes, so half a day renews
+ * them with time to spare.
+ */
+export const FLOOR_COPY_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
+/** How long the age read may take, in time the process is awake, before the key is written without it. */
+export const FLOOR_AGE_READ_BUDGET_MS = 2_000;
+
 export interface FloorStore {
   put: (key: string, body: string) => Promise<void>;
+  /** When the stored copy was written (epoch ms), or null when there is none. Rejects once `signal` aborts. */
+  storedAt: (key: string, signal: AbortSignal) => Promise<number | null>;
   /** The stored body, or null when there is none. */
   get: (key: string) => Promise<string | null>;
 }
@@ -47,37 +62,46 @@ export interface FloorAnswerContext {
 }
 
 /**
- * The floor keys this process has written (or is writing), bounded: past `limit` the oldest is
- * forgotten, so the worst case is one more write of it, never unbounded memory.
+ * When each floor key this process has checked or written is next due, bounded: past `limit` the
+ * oldest is forgotten, so the worst case is one more age read of it, never unbounded memory.
  */
 export interface WrittenFloorKeys {
-  /** True when `key` was already claimed; otherwise claims it and answers false. */
-  claim(key: string): boolean;
-  /** Gives a claim back (its write failed), so the next read of the key writes again. */
+  /** True when `key` is not due at `now`; otherwise claims it for FLOOR_COPY_MAX_AGE_MS and answers false. */
+  claim(key: string, now: number): boolean;
+  /** Sets when a claimed key is next due. */
+  defer(key: string, dueAt: number): void;
+  /** Gives a claim back (its write failed), so the next read of the key tries again. */
   release(key: string): void;
 }
 
 export function createWrittenFloorKeys(limit = 10_000): WrittenFloorKeys {
-  const keys = new Set<string>();
+  const dueAtByKey = new Map<string, number>();
   return {
-    claim(key) {
-      if (keys.has(key)) return true;
-      if (keys.size >= limit) {
-        const oldest = keys.values().next();
-        if (!oldest.done) keys.delete(oldest.value);
+    claim(key, now) {
+      const dueAt = dueAtByKey.get(key);
+      if (dueAt !== undefined && now < dueAt) return true;
+      // Taken out first, so a key that came due goes back in as the newest.
+      dueAtByKey.delete(key);
+      if (dueAtByKey.size >= limit) {
+        const oldest = dueAtByKey.keys().next();
+        if (!oldest.done) dueAtByKey.delete(oldest.value);
       }
-      keys.add(key);
+      dueAtByKey.set(key, now + FLOOR_COPY_MAX_AGE_MS);
       return false;
     },
+    defer(key, dueAt) {
+      // A key forgotten while its request ran stays forgotten, so the record never passes its limit.
+      if (dueAtByKey.has(key)) dueAtByKey.set(key, dueAt);
+    },
     release(key) {
-      keys.delete(key);
+      dueAtByKey.delete(key);
     },
   };
 }
 
 export interface SiteFloorDeps {
   readonly store: FloorStore;
-  /** The process-wide record of written keys (one per process, shared by every site's floor). */
+  /** The process-wide record of when each key is due (one per process, shared by every site's floor). */
   readonly written: WrittenFloorKeys;
   readonly siteId: string;
   readonly version: string;
@@ -88,7 +112,7 @@ export interface SiteFloorDeps {
 }
 
 export interface SiteFloor {
-  /** Keeps a successful read's value under `path`, once per key per process. Resolves, never rejects. */
+  /** Keeps a successful read's value under `path` when the stored copy is missing or due. Resolves, never rejects. */
   keep(path: string, value: unknown): Promise<void>;
   /** The kept copy of `path`, a fresh marked object, or undefined. Resolves, never rejects. */
   lookup<T>(path: string): Promise<T | undefined>;
@@ -118,14 +142,40 @@ export function createSiteFloor(deps: SiteFloorDeps): SiteFloor {
     isFloorEligiblePath(path, deps.siteId, []) ? floorKey(deps.siteId, deps.version, path) : null;
   const fields = (path: string, key: string) => ({ path: stripQuery(path), key: keyHash(key), siteId: deps.siteId, version: deps.version });
 
+  /**
+   * When the stored copy of `key` was written, or null when there is none or its age cannot be read
+   * (logged): both are written. Bounded in awake time, because the server is frozen between requests
+   * and a request in flight at the freeze can hang after it, which would hold the key's claim.
+   */
+  const storedAt = async (path: string, key: string): Promise<number | null> => {
+    const cut = new AbortController();
+    const bound = startAwakeTimeout(FLOOR_AGE_READ_BUDGET_MS, () => cut.abort());
+    try {
+      return await store.storedAt(key, cut.signal);
+    } catch (err) {
+      deps.log(JSON.stringify({ event: 'site.floor.age_read_failed', ...fields(path, key), error: errorName(err) }));
+      return null;
+    } finally {
+      bound.cancel();
+    }
+  };
+
   return {
     async keep(path, value) {
       const key = keyFor(path);
       if (!key || value === undefined) return;
-      // Claimed before the write, so two refills racing on one key still write it once.
-      if (deps.written.claim(key)) return;
+      // Claimed before the age read, so two refills racing on one key still write it once.
+      if (deps.written.claim(key, deps.now())) return;
+      const writtenAt = await storedAt(path, key);
+      const now = deps.now();
+      if (writtenAt !== null && Math.abs(now - writtenAt) < FLOOR_COPY_MAX_AGE_MS) {
+        // A copy stamped ahead of this clock is due 12 hours from now, not 12 hours after its stamp.
+        deps.written.defer(key, Math.min(writtenAt, now) + FLOOR_COPY_MAX_AGE_MS);
+        return;
+      }
       try {
         await store.put(key, JSON.stringify(value));
+        deps.written.defer(key, deps.now() + FLOOR_COPY_MAX_AGE_MS);
       } catch (err) {
         deps.written.release(key);
         deps.log(JSON.stringify({ event: 'site.floor.write_failed', ...fields(path, key), error: errorName(err) }));
