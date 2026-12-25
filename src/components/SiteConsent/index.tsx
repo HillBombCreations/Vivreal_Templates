@@ -23,6 +23,7 @@ import {
 import { consentBannerSentences } from '@hillbombcreations/site-renderer';
 import { focusMain } from '@/lib/focusMain';
 import { bannerPolicySentence } from './bannerPolicy';
+import { keepNoticeRoom } from './noticeRoom';
 
 /**
  * The vivreal.io cookie-consent surface (G13 / C2) — banner + persistent
@@ -216,6 +217,8 @@ export default function SiteConsent({
         style={{ maxWidth: '100vw' }}
         role="region"
         aria-label="Cookie consent notification"
+        ref={keepNoticeRoom}
+        data-cookie-notice=""
       >
         <div
           className="relative border shadow-lg rounded-t-xl sm:rounded-xl p-3 sm:p-6 w-full sm:max-w-md sm:mx-4 max-h-[24dvh] sm:max-h-none pointer-events-auto flex flex-col"

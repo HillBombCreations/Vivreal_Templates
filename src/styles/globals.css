@@ -315,6 +315,34 @@
   outline: none;
 }
 
+/* While the cookie notice is open the keyboard focus is never wholly behind it. --cookie-notice-room is the notice's
+   measured height (components/SiteConsent/noticeRoom.ts). A control that takes the focus stops above it, and the page
+   has as much room at its end, for the last links. The cap is for a notice as tall as a short window: without it the
+   control would be pushed off the top. */
+html:has([data-cookie-notice]) {
+  scroll-padding-bottom: min(var(--cookie-notice-room, 0px), 100dvh - 80px);
+}
+body {
+  padding-bottom: var(--cookie-notice-room, 0px);
+}
+/* What is fixed to the bottom does not scroll clear, so it steps over the notice while the keyboard is on it: the Call
+   bar, the shop's Buy bar, the dock, the order strip and a centred floating button. A floating button at a side is
+   under the notice on a phone only. Its form has text fields, and a mouse press in one counts as keyboard focus, so
+   from 640 up it stays where it is. */
+html:has([data-cookie-notice]) :is(.vr-contact-buttons, .vr-buy-bar, [data-utility-dock], .fixed.z-40.bottom-4.left-1\/2):has(:focus-visible) {
+  bottom: var(--cookie-notice-room, 0px);
+}
+@media (width < 40rem) {
+  html:has([data-cookie-notice]) .fixed.z-40.bottom-4:has(:focus-visible) {
+    bottom: var(--cookie-notice-room, 0px);
+  }
+}
+/* A window over the whole page (the sign-up pop-up, the shop's filters, an opened photo) is on the notice's own layer,
+   behind it. It comes over the notice while the keyboard is on one of its buttons or links. */
+html:has([data-cookie-notice]) .fixed.inset-0.z-50:has(:focus-visible:not(input)) {
+  z-index: 60;
+}
+
 /* ── Per-site visual density — styling-parity "compact" variant ──────────────
    Opt-in ONLY: theme.styleVariant='compact' → Providers stamps
    [data-style-variant="compact"] on the root. Retargets the renderer's default
