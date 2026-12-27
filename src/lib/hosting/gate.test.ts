@@ -8,6 +8,7 @@ import path from 'node:path';
 import {
   decideFixedGate,
   decideGate,
+  EDGE_HEADER,
   isInternalPath,
   ROOT_ROUTE_SEGMENTS,
   RENDER_AGAIN_KEY,
@@ -18,6 +19,7 @@ import {
   UNKNOWN_HOST_EVENT,
 } from './gate.ts';
 import type { Resolution } from './resolverCore.ts';
+import { EDGE_HEADER as FLEET_DIFF_EDGE_HEADER } from '../../../scripts/fleet-diff.mjs';
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SITE = 'a01'.padStart(24, '0');
@@ -56,6 +58,17 @@ function gate(table: Record<string, Resolution> = {}, edge: 'ok-if-match' | 'una
 }
 
 const status = (d: GateDecision) => (d.kind === 'answer' ? d.status : d.kind);
+
+/**
+ * EDGE-HEADER-NAME-PIN. The edge that sends this header is built in Vivreal_EventHandler (`infra/vivreal-sites-edge.yaml`,
+ * the shared origin's `OriginCustomHeaders`, pinned there by `test/unit/sites-edge-stack.test.js`). Neither repo can read
+ * the other in its tests, so each holds the same written name. A new name ships on both sides or closes every site.
+ */
+test('EDGE-HEADER-NAME-PIN: the gate and the fleet diff read the header by the name the edge sends', () => {
+  const sentByTheEdge = 'x-vivreal-edge';
+  assert.equal(EDGE_HEADER, sentByTheEdge, 'src/lib/hosting/gate.ts');
+  assert.equal(FLEET_DIFF_EDGE_HEADER, sentByTheEdge, 'scripts/fleet-diff.mjs');
+});
 
 test('TPL-ORIGIN-AUTH REFUSE: without the edge secret a page, an image and a post answer 403 no-store, with 0 resolutions', async () => {
   const g = gate({ 'bakery-a.example.test': siteResolution('bakery-a.example.test') });
