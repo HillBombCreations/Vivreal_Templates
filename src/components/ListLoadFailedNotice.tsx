@@ -35,10 +35,11 @@ import { countFailedList } from '@/lib/listFailed';
  *   - an ISR page (home, and every `[slug]` page) never stores the render: Next
  *     keeps the last good copy if it has one, otherwise answers a bare 500 with
  *     nothing stored, and the first request after recovery renders the list.
- *     On the shared site server that bare 500 is never what the shopper reads
- *     (TPL-ISR-LIST-500): the count below tells `scripts/origin-serve.cjs`,
- *     which renders the page once more on its per-request twin and sends that,
- *     with this note, as an uncached 503.
+ *     On the shared site server the shopper reads that bare 500 only when a
+ *     second try fails too or takes over 10 seconds (TPL-ISR-LIST-500): the
+ *     count below tells `scripts/origin-serve.cjs`, which renders the page once
+ *     more on its per-request twin and sends that: with this note as an
+ *     uncached 503, or whole, as a 200, when the list loaded this time.
  * The Data Cache never holds the failure either: `clientFetchCached` returns
  * its fallback OUTSIDE `unstable_cache`, so the next read goes upstream.
  *

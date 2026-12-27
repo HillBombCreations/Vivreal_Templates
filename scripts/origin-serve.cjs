@@ -16,9 +16,10 @@
  * TPL-ISR-LIST-500: a stored page whose list could not load must not be stored, and Next has one answer for that, a
  * bare "Internal Server Error". So when a list failed while this server was making such an answer (`LIST_FAILED`,
  * counted by ListLoadFailedNotice.tsx), the page is asked for once more from this same server under `RENDER_AGAIN_KEY`,
- * which the gate sends to the page's per-request twin, and that page, with its notice, is sent in place of the bare
- * words. It leaves as a 503, never a 200: on a 5xx the edge shows its own last good copy when it holds one, which is
- * better than a page with a part missing, and only a visitor it has no copy for sees this one.
+ * which the gate sends to the page's per-request twin, and that page is sent in place of the bare words. When its list
+ * failed again it shows its notice and leaves as a 503, never a 200: on a 5xx the edge shows its own last good copy when
+ * it holds one, which is better than a page with a part missing, and only a visitor it has no copy for sees this one.
+ * When its list loaded this time it is the whole page, and leaves as the uncached 200 it is.
  *
  * It also starts the clock on a process's first requests (site-server capacity T5, plan S25): Next's standalone server
  * listens before it runs `register()`, so the first request can arrive before any app code. Each of the first
@@ -47,7 +48,7 @@ const LIST_FAILED = Symbol.for('vivreal.origin.listFailed');
 const SHOWS_FAILED_LISTS = Symbol.for('vivreal.origin.showsFailedLists');
 /** The query key that asks for a page's per-request twin: RENDER_AGAIN_KEY in `src/lib/hosting/gate.ts` (the parity is tested). */
 const RENDER_AGAIN_KEY = 'vr-again';
-/** On the notice's own element, so only a page that shows it ever replaces the bare 500. */
+/** On the notice's own element: a second page that shows it still has a part missing. */
 const NOTICE_MARK = 'data-list-load-failed=';
 /** The second render's time: with the first it stays inside the site server's 30 s. */
 const RENDER_AGAIN_MS = 10_000;
@@ -149,13 +150,17 @@ function stampRequests(proto = http.Server.prototype, clock = { now: () => perfo
   proto[STAMPED] = true;
 }
 
-/** A visitor's page load through the edge: not a client-side navigation (Next answers its 500 with a full load), not a second render. */
+/**
+ * A visitor's page load through the edge: not a client-side navigation (Next answers its 500 with a full load), not a
+ * second render, not a request with a body, which the second ask would announce and never send.
+ */
 function mayRenderAgain(req) {
+  if (Number(req.headers['content-length']) > 0 || req.headers['transfer-encoding']) return false;
   return req.method === 'GET' && !req.headers.rsc && req.url.startsWith('/_h/') && !req.url.includes(`${RENDER_AGAIN_KEY}=`);
 }
 
 /**
- * Ask this server for the page's per-request twin; `done` gets the answer, or null when it is not a page with the notice.
+ * Ask this server for the page's per-request twin; `done` gets the answer, or null when it is not a whole page.
  * `arrived` is the request's address and headers before Next saw it: the middleware takes the edge's header off the
  * request and adds its own, so a copy made later is refused by the gate.
  */
@@ -180,8 +185,9 @@ function renderAgain(req, arrived, done) {
       answer.on('data', (chunk) => chunks.push(chunk));
       answer.on('error', () => settle(null));
       answer.on('end', () => {
+        const isPage = answer.statusCode === 200 && text(answer.headers['content-type']).toLowerCase().startsWith('text/html');
         const body = Buffer.concat(chunks);
-        settle(answer.statusCode === 200 && body.includes(NOTICE_MARK) ? { headers: answer.headers, body } : null);
+        settle(isPage ? { status: body.includes(NOTICE_MARK) ? 503 : 200, headers: answer.headers, body } : null);
       });
     },
   );
@@ -192,13 +198,14 @@ function renderAgain(req, arrived, done) {
   again.on('error', () => settle(null));
 }
 
-/** Hold back one response's bare 500 when a list failed while it was made, and send the page with its notice instead. */
+/** Hold back one response's bare 500 when a list failed while it was made, and send the second page instead. */
 function showFailedList(req, res, target) {
   const sent = { writeHead: res.writeHead, write: res.write, end: res.end, flushHeaders: res.flushHeaders };
   const arrived = { url: req.url, headers: { ...req.headers } };
   const before = target[LIST_FAILED];
   let head = null;
   let held = false;
+  let asked = false;
   const holds = (status) => {
     if (!held && !res.headersSent && status === 500 && target[LIST_FAILED] !== before) held = true;
     return held;
@@ -217,6 +224,8 @@ function showFailedList(req, res, target) {
   };
   res.end = function heldEnd() {
     if (!holds(this.statusCode)) return sent.end.apply(this, arguments);
+    if (asked) return this; // ended twice while it is held: the first call's answer is on its way
+    asked = true;
     const bare = arguments;
     renderAgain(req, arrived, (page) => {
       release();
@@ -227,7 +236,8 @@ function showFailedList(req, res, target) {
       }
       for (const name of res.getHeaderNames()) res.removeHeader(name);
       for (const [name, value] of Object.entries(page.headers)) if (!CONNECTION_HEADERS.has(name)) res.setHeader(name, value);
-      res.writeHead(503);
+      res.statusMessage = undefined; // the failed answer's words, if it had its own
+      res.writeHead(page.status);
       res.end(page.body);
     });
     return this;

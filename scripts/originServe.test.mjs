@@ -153,8 +153,18 @@ async function failingListServer(t, { marks = true, twin, end } = {}) {
     seen,
     get: async (path, init = {}) => {
       const res = await fetch(`http://127.0.0.1:${port}${path}`, { ...init, headers: { 'x-vivreal-edge': EDGE, ...init.headers } });
-      return { status: res.status, headers: res.headers, body: await res.text() };
+      return { status: res.status, statusText: res.statusText, headers: res.headers, body: await res.text() };
     },
+    /** A GET that carries a body, which `fetch` will not send. */
+    getWithBody: (path, headers) => new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, path, method: 'GET', agent: false, headers: { 'x-vivreal-edge': EDGE, ...headers } }, (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString() }));
+      });
+      req.on('error', reject);
+      req.end('hello');
+    }),
   };
 }
 
@@ -169,6 +179,36 @@ test('TPL-ISR-LIST-500 ALLOW: the page with its notice is sent once, as an uncac
     assert.equal(page.headers.get('content-security-policy'), "frame-ancestors 'self'");
     assert.equal(page.headers.get('x-half-made'), null, 'nothing of the failed answer is left on it');
     assert.deepEqual(s.seen, ['/_h/rig.example.com/shop?utm_source=x', `/_h/rig.example.com/shop?utm_source=x&${RENDER_AGAIN_KEY}=1`]);
+  }
+});
+
+test('TPL-ISR-LIST-500 ALLOW: when the list loads the second time, that page is sent whole, as the uncached 200 it is', async (t) => {
+  const whole = `<main>Every item of the list${'<p>item</p>'.repeat(80_000)}</main>`;
+  const twin = (req, res) => { res.writeHead(200, { 'content-type': HTML, 'cache-control': DYNAMIC, 'set-cookie': ['a=1', 'b=2'] }); res.end(whole); };
+  const end = (res) => { res.statusMessage = 'Half made'; res.setHeader('set-cookie', 'half=1'); res.writeHead(500, { 'cache-control': ISR }); res.end(BARE); };
+  const s = await failingListServer(t, { twin, end });
+  const page = await s.get('/_h/rig.example.com/shop');
+  assert.deepEqual([page.status, page.statusText, page.body.length], [200, 'OK', whole.length]);
+  assert.equal(page.body, whole);
+  assert.equal(page.headers.get('cache-control'), DYNAMIC);
+  assert.equal(page.headers.get('content-type'), HTML);
+  assert.deepEqual(page.headers.getSetCookie(), ['a=1', 'b=2'], 'its own headers');
+  assert.equal(page.headers.get('x-half-made'), null, 'and none of the failed answer');
+  assert.equal(s.seen.length, 2);
+});
+
+test('TPL-ISR-LIST-500 REFUSE: an answer ended twice while it is held is asked for once more, never twice', async (t) => {
+  const s = await failingListServer(t, { end: (res) => { res.statusCode = 500; res.end(BARE); res.end(); } });
+  const page = await s.get('/_h/rig.example.com/shop');
+  assert.deepEqual([page.status, page.body], [503, NOTICE_PAGE]);
+  assert.equal(s.seen.length, 2);
+});
+
+test('TPL-ISR-LIST-500 REFUSE: a request that carries a body is never asked for again', async (t) => {
+  for (const headers of [{ 'content-length': '5' }, { 'transfer-encoding': 'chunked' }]) {
+    const s = await failingListServer(t);
+    assert.deepEqual(await s.getWithBody('/_h/rig.example.com/shop', headers), { status: 500, body: BARE }, JSON.stringify(headers));
+    assert.equal(s.seen.length, 1);
   }
 });
 
@@ -187,10 +227,12 @@ test('TPL-ISR-LIST-500 REFUSE: any other 500 is the bare one, asked for once', a
   }
 });
 
-test('TPL-ISR-LIST-500 REFUSE: a second render that is not the page with its notice leaves the bare 500, and is never tried again', async (t) => {
+test('TPL-ISR-LIST-500 REFUSE: a second try that is not a whole page leaves the bare 500, and is never tried again', async (t) => {
   const twins = {
-    'a page without the notice': (req, res) => { res.writeHead(200, { 'content-type': HTML }); res.end('<main>Site Name</main>'); },
+    'an answer that is not a page': (req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}'); },
+    'a page cut off half way': (req, res) => { res.writeHead(200, { 'content-type': HTML }); res.write(NOTICE_PAGE, () => req.socket.destroy()); },
     'another failure': (req, res) => { res.statusCode = 500; res.end(BARE); },
+    'an error page': (req, res) => { res.writeHead(500, { 'content-type': HTML }); res.end('<main>Something went wrong</main>'); },
     'a dropped connection': (req) => req.socket.destroy(),
   };
   for (const [name, twin] of Object.entries(twins)) {

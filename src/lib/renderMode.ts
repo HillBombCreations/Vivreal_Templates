@@ -94,8 +94,9 @@ export const ISR_REVALIDATE_SECONDS = 300;
  *
  *     When it was a LIST that failed, the shared site server does not send that
  *     bare 500: it renders the page once more on its per-request twin and sends
- *     that, with its notice, as an uncached 503 (`scripts/origin-serve.cjs`,
- *     TPL-ISR-LIST-500). The two front doors do not run that wrapper.
+ *     that, as an uncached 503 with its notice, or whole when the list loaded
+ *     this time (`scripts/origin-serve.cjs`, TPL-ISR-LIST-500). The two front
+ *     doors do not run that wrapper.
  *
  *     CORRECTED 2026-10-21. This used to say the idle-socket fix's awake-time
  *     backoff (`./api/fetchWithReconnect.ts`) removed "the single most common
