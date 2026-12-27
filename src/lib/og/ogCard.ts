@@ -4,19 +4,21 @@
  *
  * Both routes are `.tsx` (they build an `ImageResponse`), which
  * `node --experimental-strip-types` cannot load at all, so everything here is
- * kept out of them and dependency-free — the same split
+ * kept out of them and free of any app import but the cache rule: the same split
  * `src/components/JsonLd/schema.ts` and `src/lib/api/collections/mapItem.ts`
  * already use. The rendering half lives in `./ogCardRender.tsx`.
  */
+
+import { EDGE_PICTURE_HOLD } from '../media/stableImage.ts';
 
 export const OG_SIZE = { width: 1200, height: 630 } as const;
 
 /**
  * Cache the generated card / proxied image at the CDN so repeated crawler hits
- * don't regenerate or re-proxy on every request.
+ * don't regenerate or re-proxy on every request, for no longer than
+ * `EDGE_PICTURE_HOLD` says (`src/lib/media/stableImage.ts`).
  */
-export const OG_CACHE_CONTROL =
-  'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400';
+export const OG_CACHE_CONTROL = `public, max-age=3600, ${EDGE_PICTURE_HOLD}`;
 
 /**
  * Perceived-lightness check so card text stays legible on any brand color.

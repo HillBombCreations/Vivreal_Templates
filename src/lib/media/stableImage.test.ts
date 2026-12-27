@@ -27,14 +27,32 @@ function fakeFetch(answer: Response | Error) {
   return { impl, calls };
 }
 
-test('ALLOW: a signed media picture is fetched and streamed back with the long public cache', async () => {
+test('ALLOW: a signed media picture is fetched and streamed back with the public cache', async () => {
   const { impl, calls } = fakeFetch(new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'image/png' } }));
   const res = await api().stableImageResponse(SIGNED, impl);
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('content-type'), 'image/png');
-  assert.equal(res.headers.get('cache-control'), 'public, max-age=86400, s-maxage=604800');
+  assert.equal(res.headers.get('cache-control'), 'public, max-age=86400, s-maxage=300, stale-if-error=86400');
   assert.deepEqual([...new Uint8Array(await res.arrayBuffer())], [1, 2, 3]);
   assert.deepEqual(calls, [SIGNED]);
+});
+
+// HOLDER-PICTURES-CLEAR: the edge keys a picture on the host and the path, and nothing clears it when the address goes
+// to another business, so what it may hold is what the next holder's address can answer.
+test('REFUSE: no picture at a fixed path of a host is held at the edge past 300 s, nor handed out while a new one is fetched', async () => {
+  const { OG_CACHE_CONTROL } = await import('../og/ogCard.ts');
+  for (const [name, value] of Object.entries({ '/brand/logo and /img': api().STABLE_IMAGE_CACHE_CONTROL, '/og': OG_CACHE_CONTROL })) {
+    const shared = Number(/(?:^|[ ,])s-maxage=(\d+)/.exec(value)?.[1]);
+    assert.ok(shared <= 300, `${name}: s-maxage is ${shared}`);
+    assert.ok(!value.includes('stale-while-revalidate'), `${name}: ${value}`);
+  }
+});
+
+test('ALLOW: the edge still holds each of them for 300 s, and for a day while the server fails', async () => {
+  const { OG_CACHE_CONTROL } = await import('../og/ogCard.ts');
+  for (const value of [api().STABLE_IMAGE_CACHE_CONTROL, OG_CACHE_CONTROL]) {
+    assert.match(value, /^public, max-age=\d+, s-maxage=300, stale-if-error=86400$/);
+  }
 });
 
 test('REFUSE: a URL off Vivreal’s media hosts (or not https) is never fetched; 404', async () => {
