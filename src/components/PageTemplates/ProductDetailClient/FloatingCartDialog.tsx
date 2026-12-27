@@ -64,6 +64,11 @@ export default function FloatingCartDialog({
   // The cart whose Checkout did not start: the card says so until the cart changes or Checkout is pressed again.
   const [failedCart, setFailedCart] = useState<typeof cart | null>(null);
   const checkoutFailed = failedCart === cart;
+  // The cart as it is now, for a checkout that fails after the shopper has changed it.
+  const cartRef = useRef(cart);
+  useEffect(() => {
+    cartRef.current = cart;
+  }, [cart]);
   const failedLineId = useId();
   const held = loadingCheckout || checkoutFailed;
   const modal = !useSyncExternalStore(subscribeComputer, readComputer, readComputerOnServer);
@@ -199,7 +204,7 @@ export default function FloatingCartDialog({
         handleOpenCart();
         return;
       }
-      setFailedCart(cart);
+      setFailedCart(cartRef.current);
     }
   };
 

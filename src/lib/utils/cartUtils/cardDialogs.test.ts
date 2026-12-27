@@ -155,6 +155,23 @@ test("[A11Y ACC-5 ALLOW] the card is held while a checkout starts and while the 
   assert.doesNotMatch(src, /\bsetCart\b/, "a failed checkout leaves the cart as it was");
 });
 
+/** Whether the card marks the cart as it is when the checkout fails: the one it was pressed with may be gone by then. */
+const marksNewestCart = (src: string): boolean =>
+  /const cartRef = useRef\(cart\);\s*useEffect\(\(\) => \{\s*cartRef\.current = cart;\s*\}, \[cart\]\);/.test(src) &&
+  /\bsetFailedCart\(cartRef\.current\);/.test(src) &&
+  !/\bsetFailedCart\(cart\)/.test(src);
+
+test("TPL-CART-CHANGED-MID-CHECKOUT ALLOW: a cart changed while the checkout starts still gets the line", () => {
+  assert.ok(marksNewestCart(code(CARD)));
+});
+
+test("TPL-CART-CHANGED-MID-CHECKOUT REFUSE: the check fails the cart of the press, and a cart never followed", () => {
+  const followed = "const cartRef = useRef(cart); useEffect(() => { cartRef.current = cart; }, [cart]);";
+  assert.ok(marksNewestCart(`${followed} setFailedCart(cartRef.current);`), "control");
+  assert.ok(!marksNewestCart(`${followed} setFailedCart(cart);`));
+  assert.ok(!marksNewestCart("const cartRef = useRef(cart); setFailedCart(cartRef.current);"));
+});
+
 const cardTags = (): JsxTag[] => jsxTags(readFileSync(CARD, "utf8"));
 const saysSo = (tags: JsxTag[]): JsxTag | undefined => tags.find((t) => t.attrs.role === '"alert"');
 
@@ -180,7 +197,7 @@ const DOORS = ["../../../components/Navigation/CartDialog.tsx", "../../../compon
 const speaks = (src: string): boolean => {
   const at = src.indexOf("await handleCheckout(");
   const handled = src.slice(src.indexOf("catch (", at));
-  return at >= 0 && /setCheckoutError\(checkoutRefusalLine\(|setFailedCart\(cart\)|description: checkoutFailureWords\(/.test(handled);
+  return at >= 0 && /setCheckoutError\(checkoutRefusalLine\(|setFailedCart\(cartRef\.current\)|description: checkoutFailureWords\(/.test(handled);
 };
 
 test("[A11Y ACC-5 ALLOW] every place a checkout starts puts its failure on screen, and there are three", () => {
