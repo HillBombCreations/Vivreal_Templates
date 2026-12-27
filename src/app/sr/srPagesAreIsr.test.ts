@@ -91,7 +91,7 @@ for (const rel of ['book/page.tsx', 'booking/manage/page.tsx']) {
   });
 }
 
-for (const [twin, page] of [['~q/[slug]/page.tsx', '[slug]/page'], ['~q/[slug]/[itemId]/page.tsx', '[slug]/[itemId]/page']]) {
+for (const [twin, page] of [['~q/page.tsx', 'page'], ['~q/[slug]/page.tsx', '[slug]/page'], ['~q/[slug]/[itemId]/page.tsx', '[slug]/[itemId]/page']]) {
   test(`TPL-F794 ALLOW: /sr/[site]/[v]/${twin} is the per-request twin of ${page}.tsx: force-dynamic, its entry points re-exported`, () => {
     const c = code(read(twin));
     assert.match(c, /export const dynamic = "force-dynamic";/);

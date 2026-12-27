@@ -13,6 +13,13 @@
  *    per-request answer (force-dynamic, the `~q` twin, `/book`, a degraded render), which Next already sends
  *    `private, no-store`.
  *
+ * TPL-ISR-LIST-500: a stored page whose list could not load must not be stored, and Next has one answer for that, a
+ * bare "Internal Server Error". So when a list failed while this server was making such an answer (`LIST_FAILED`,
+ * counted by ListLoadFailedNotice.tsx), the page is asked for once more from this same server under `RENDER_AGAIN_KEY`,
+ * which the gate sends to the page's per-request twin, and that page, with its notice, is sent in place of the bare
+ * words. It leaves as a 503, never a 200: on a 5xx the edge shows its own last good copy when it holds one, which is
+ * better than a page with a part missing, and only a visitor it has no copy for sees this one.
+ *
  * It also starts the clock on a process's first requests (site-server capacity T5, plan S25): Next's standalone server
  * listens before it runs `register()`, so the first request can arrive before any app code. Each of the first
  * STAMP_LIMIT requests is stamped here (arrival, head written, `end()` called) and handed to the sink that
@@ -35,6 +42,17 @@ const TIMING_SINK = Symbol.for('vivreal.origin.requestTiming');
 /** How many requests are stamped: TIMING_ORDINAL_MAX in `src/lib/serverTiming.ts` (the parity is tested). */
 const STAMP_LIMIT = 10;
 let clockNow = () => performance.now();
+/** How many renders showed a failed list: ListLoadFailedNotice.tsx adds one each time (the parity is tested). */
+const LIST_FAILED = Symbol.for('vivreal.origin.listFailed');
+const SHOWS_FAILED_LISTS = Symbol.for('vivreal.origin.showsFailedLists');
+/** The query key that asks for a page's per-request twin: RENDER_AGAIN_KEY in `src/lib/hosting/gate.ts` (the parity is tested). */
+const RENDER_AGAIN_KEY = 'vr-again';
+/** On the notice's own element, so only a page that shows it ever replaces the bare 500. */
+const NOTICE_MARK = 'data-list-load-failed=';
+/** The second render's time: with the first it stays inside the site server's 30 s. */
+const RENDER_AGAIN_MS = 10_000;
+/** Never copied from the second answer: they belong to its own connection. */
+const CONNECTION_HEADERS = new Set(['connection', 'keep-alive', 'transfer-encoding', 'content-length', 'date']);
 
 const text = (value) => (Array.isArray(value) ? value.join(', ') : value === undefined || value === null ? '' : String(value));
 
@@ -131,10 +149,107 @@ function stampRequests(proto = http.Server.prototype, clock = { now: () => perfo
   proto[STAMPED] = true;
 }
 
-module.exports = { cacheControlFor, install, stampRequests, STALE_IF_ERROR, STAMP_LIMIT, TIMING_SINK };
+/** A visitor's page load through the edge: not a client-side navigation (Next answers its 500 with a full load), not a second render. */
+function mayRenderAgain(req) {
+  return req.method === 'GET' && !req.headers.rsc && req.url.startsWith('/_h/') && !req.url.includes(`${RENDER_AGAIN_KEY}=`);
+}
+
+/**
+ * Ask this server for the page's per-request twin; `done` gets the answer, or null when it is not a page with the notice.
+ * `arrived` is the request's address and headers before Next saw it: the middleware takes the edge's header off the
+ * request and adds its own, so a copy made later is refused by the gate.
+ */
+function renderAgain(req, arrived, done) {
+  let settled = false;
+  const settle = (answer) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    done(answer);
+  };
+  const again = http.get(
+    {
+      host: req.socket.localAddress,
+      port: req.socket.localPort,
+      path: `${arrived.url}${arrived.url.includes('?') ? '&' : '?'}${RENDER_AGAIN_KEY}=1`,
+      headers: { ...arrived.headers, 'accept-encoding': 'identity', connection: 'close' },
+      agent: false,
+    },
+    (answer) => {
+      const chunks = [];
+      answer.on('data', (chunk) => chunks.push(chunk));
+      answer.on('error', () => settle(null));
+      answer.on('end', () => {
+        const body = Buffer.concat(chunks);
+        settle(answer.statusCode === 200 && body.includes(NOTICE_MARK) ? { headers: answer.headers, body } : null);
+      });
+    },
+  );
+  const timer = setTimeout(() => {
+    settle(null);
+    again.destroy();
+  }, RENDER_AGAIN_MS);
+  again.on('error', () => settle(null));
+}
+
+/** Hold back one response's bare 500 when a list failed while it was made, and send the page with its notice instead. */
+function showFailedList(req, res, target) {
+  const sent = { writeHead: res.writeHead, write: res.write, end: res.end, flushHeaders: res.flushHeaders };
+  const arrived = { url: req.url, headers: { ...req.headers } };
+  const before = target[LIST_FAILED];
+  let head = null;
+  let held = false;
+  const holds = (status) => {
+    if (!held && !res.headersSent && status === 500 && target[LIST_FAILED] !== before) held = true;
+    return held;
+  };
+  const release = () => Object.assign(res, sent);
+  res.writeHead = function heldWriteHead(status) {
+    if (!holds(status)) return sent.writeHead.apply(this, arguments);
+    head = arguments;
+    return this;
+  };
+  res.flushHeaders = function heldFlush() {
+    return holds(this.statusCode) ? undefined : sent.flushHeaders.apply(this, arguments);
+  };
+  res.write = function heldWrite() {
+    return holds(this.statusCode) ? true : sent.write.apply(this, arguments);
+  };
+  res.end = function heldEnd() {
+    if (!holds(this.statusCode)) return sent.end.apply(this, arguments);
+    const bare = arguments;
+    renderAgain(req, arrived, (page) => {
+      release();
+      if (!page) {
+        if (head) res.writeHead(...head);
+        res.end(...bare);
+        return;
+      }
+      for (const name of res.getHeaderNames()) res.removeHeader(name);
+      for (const [name, value] of Object.entries(page.headers)) if (!CONNECTION_HEADERS.has(name)) res.setHeader(name, value);
+      res.writeHead(503);
+      res.end(page.body);
+    });
+    return this;
+  };
+}
+
+/** Patch a Server prototype, once, so every page load that may need `showFailedList` has it. `target` is for tests. */
+function showFailedLists(proto = http.Server.prototype, target = globalThis) {
+  if (proto[SHOWS_FAILED_LISTS]) return;
+  const emit = proto.emit;
+  proto.emit = function emitShowing(event, req, res) {
+    if (event === 'request' && mayRenderAgain(req)) showFailedList(req, res, target);
+    return emit.apply(this, arguments);
+  };
+  proto[SHOWS_FAILED_LISTS] = true;
+}
+
+module.exports = { cacheControlFor, install, stampRequests, showFailedLists, LIST_FAILED, RENDER_AGAIN_KEY, STALE_IF_ERROR, STAMP_LIMIT, TIMING_SINK };
 
 if (require.main === module) {
   install();
+  showFailedLists();
   stampRequests();
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- Next's standalone server, started after the patch
   require('./server.js');

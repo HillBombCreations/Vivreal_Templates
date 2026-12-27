@@ -3,11 +3,12 @@
 // real ServerResponse prototype, so the implicit head (a first write) and the explicit one are both covered.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { cacheControlFor, install, STALE_IF_ERROR } = require('./origin-serve.cjs');
+const { cacheControlFor, install, showFailedLists, LIST_FAILED, RENDER_AGAIN_KEY, STALE_IF_ERROR } = require('./origin-serve.cjs');
 
 const ISR = 's-maxage=300, stale-while-revalidate=31535700';
 const DYNAMIC = 'private, no-cache, no-store, max-age=0, must-revalidate';
@@ -103,4 +104,120 @@ test('through node:http: writeHead(status, reason, flat header list) keeps every
   } finally {
     await s.close();
   }
+});
+
+/* ── TPL-ISR-LIST-500: a stored page whose list failed is sent with its notice, not as a bare 500 ───────────── */
+
+const NOTICE_PAGE = '<main><div role="status" data-list-load-failed="">Part of this page could not load.</div></main>';
+const BARE = 'Internal Server Error';
+const EDGE = 'made-up-edge-value';
+
+/**
+ * A server that answers as Next does: a stored page whose list failed counts the failure and ends with the bare 500, and
+ * the page's per-request twin (the address with the key) answers 200 with the notice. `twin` replaces the second answer.
+ */
+async function failingListServer(t, { marks = true, twin, end } = {}) {
+  install();
+  const target = {};
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    seen.push(req.url);
+    // As the middleware does: a page is served only with the edge's header, which it then takes off the request, and it adds its own.
+    const fromEdge = req.headers['x-vivreal-edge'] === EDGE && !req.headers['x-made-inside'];
+    delete req.headers['x-vivreal-edge'];
+    req.headers['x-made-inside'] = '1';
+    if (!fromEdge) {
+      res.statusCode = 403;
+      return res.end();
+    }
+    if (req.url.includes(`${RENDER_AGAIN_KEY}=`)) {
+      if (twin) return twin(req, res);
+      res.writeHead(200, { 'content-type': HTML, 'cache-control': DYNAMIC, 'content-security-policy': "frame-ancestors 'self'" });
+      return res.end(NOTICE_PAGE);
+    }
+    if (marks) target[LIST_FAILED] = (target[LIST_FAILED] ?? 0) + 1;
+    res.setHeader('x-half-made', '1');
+    if (end) return end(res);
+    res.statusCode = 500;
+    return res.end(BARE);
+  });
+  // On this server alone: the prototype's own `emit` stays as it is for every other test here.
+  const own = Object.create(http.Server.prototype);
+  showFailedLists(own, target);
+  server.emit = own.emit;
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  // Closed whatever the assertions say, or a red run would never end.
+  t.after(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }));
+  const { port } = server.address();
+  return {
+    seen,
+    get: async (path, init = {}) => {
+      const res = await fetch(`http://127.0.0.1:${port}${path}`, { ...init, headers: { 'x-vivreal-edge': EDGE, ...init.headers } });
+      return { status: res.status, headers: res.headers, body: await res.text() };
+    },
+  };
+}
+
+test('TPL-ISR-LIST-500 ALLOW: the page with its notice is sent once, as an uncached 503, with its own headers', async (t) => {
+  for (const end of [undefined, (res) => { res.writeHead(500, { 'x-half-made': '2' }); res.end(BARE); }, (res) => { res.statusCode = 500; res.flushHeaders(); res.write(BARE); res.end(); }]) {
+    const s = await failingListServer(t, { end });
+    const page = await s.get('/_h/rig.example.com/shop?utm_source=x');
+    assert.equal(page.status, 503);
+    assert.equal(page.body, NOTICE_PAGE);
+    assert.equal(page.headers.get('cache-control'), 'no-store');
+    assert.equal(page.headers.get('content-type'), HTML);
+    assert.equal(page.headers.get('content-security-policy'), "frame-ancestors 'self'");
+    assert.equal(page.headers.get('x-half-made'), null, 'nothing of the failed answer is left on it');
+    assert.deepEqual(s.seen, ['/_h/rig.example.com/shop?utm_source=x', `/_h/rig.example.com/shop?utm_source=x&${RENDER_AGAIN_KEY}=1`]);
+  }
+});
+
+test('TPL-ISR-LIST-500 REFUSE: any other 500 is the bare one, asked for once', async (t) => {
+  const cases = [
+    ['no list failed', { marks: false }, '/_h/rig.example.com/shop', undefined],
+    ['a client-side navigation', {}, '/_h/rig.example.com/shop?_rsc=1', { headers: { rsc: '1' } }],
+    ['a form post', {}, '/_h/rig.example.com/shop', { method: 'POST' }],
+    ['not a site page', {}, '/robots.txt', undefined],
+  ];
+  for (const [name, options, path, init] of cases) {
+    const s = await failingListServer(t, options);
+    const page = await s.get(path, init);
+    assert.deepEqual([page.status, page.body, page.headers.get('x-half-made'), page.headers.get('cache-control')], [500, BARE, '1', 'no-store'], name);
+    assert.equal(s.seen.length, 1, name);
+  }
+});
+
+test('TPL-ISR-LIST-500 REFUSE: a second render that is not the page with its notice leaves the bare 500, and is never tried again', async (t) => {
+  const twins = {
+    'a page without the notice': (req, res) => { res.writeHead(200, { 'content-type': HTML }); res.end('<main>Site Name</main>'); },
+    'another failure': (req, res) => { res.statusCode = 500; res.end(BARE); },
+    'a dropped connection': (req) => req.socket.destroy(),
+  };
+  for (const [name, twin] of Object.entries(twins)) {
+    const s = await failingListServer(t, { twin });
+    const page = await s.get('/_h/rig.example.com/shop');
+    assert.deepEqual([page.status, page.body, page.headers.get('x-half-made')], [500, BARE, '1'], name);
+    assert.equal(s.seen.length, 2, name);
+  }
+});
+
+test('TPL-ISR-LIST-500 REFUSE: an answer that is not a 500 leaves as it is, though a list failed while it was made', async (t) => {
+  const s = await failingListServer(t, { end: (res) => { res.writeHead(200, { 'content-type': HTML, 'cache-control': ISR }); res.end('kept'); } });
+  const page = await s.get('/_h/rig.example.com/shop');
+  assert.deepEqual([page.status, page.body, page.headers.get('cache-control')], [200, 'kept', `${ISR}, stale-if-error=86400`]);
+  assert.equal(s.seen.length, 1);
+});
+
+test('TPL-ISR-LIST-500: the app and the wrapper agree on the count, the key and the notice', async () => {
+  const src = (rel) => readFileSync(new URL(`../src/${rel}`, import.meta.url), 'utf8');
+  const { countFailedList } = await import('../src/lib/listFailed.ts');
+  const target = {};
+  countFailedList(target);
+  countFailedList(target);
+  assert.equal(target[LIST_FAILED], 2);
+  assert.match(src('lib/hosting/gate.ts'), new RegExp(`RENDER_AGAIN_KEY = '${RENDER_AGAIN_KEY}'`));
+  const notice = src('components/ListLoadFailedNotice.tsx');
+  assert.match(notice, /countFailedList\(\);\s*await bailOutOfCachingDegradedRender\(\);/);
+  assert.match(notice, /data-list-load-failed=""/);
+  assert.match(readFileSync(new URL('./origin-serve.cjs', import.meta.url), 'utf8'), /install\(\);\s*showFailedLists\(\);\s*stampRequests\(\);/);
 });

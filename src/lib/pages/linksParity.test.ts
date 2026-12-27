@@ -51,7 +51,7 @@ const MACHINE: Readonly<Record<string, string>> = Object.freeze({
   "favicon.ico": "the browser's icon request",
   // Release E internal rewrites (hosting design 6.3), never an address a visitor or a menu names:
   pk: "the parked holding page, the gate's rewrite of a parked host's own root (A9, PARK-TPL)",
-  "~q": "the per-request twin of /[slug] and /[slug]/[itemId] for a query (A13, TPL-F794), same public addresses",
+  "~q": "the per-request twin of /, /[slug] and /[slug]/[itemId] (A13, TPL-F794, TPL-ISR-LIST-500), same public addresses",
 });
 const MACHINE_FILES = new Set(["icon.tsx", "apple-icon.tsx", "error.tsx", "global-error.tsx", "not-found.tsx", "layout.tsx", "loading.tsx"]);
 const ROUTE_FILE = /^(page\.tsx|route\.tsx?)$/;

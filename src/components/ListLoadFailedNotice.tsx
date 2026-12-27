@@ -1,4 +1,5 @@
 import { bailOutOfCachingDegradedRender } from '@/lib/renderGate';
+import { countFailedList } from '@/lib/listFailed';
 
 /**
  * RW4-6: shown on a page that has its own content when one of its list reads
@@ -28,16 +29,16 @@ import { bailOutOfCachingDegradedRender } from '@/lib/renderGate';
  * also takes the render off the caches. What the bail does is documented on
  * `optOutOfCachingDegradedRender` in `src/lib/renderMode.ts`, and was measured
  * here too:
- *   - a dynamic route (every `[slug]` page, and every route on a site without
- *     ISR) is already `private, no-cache, no-store`, so the bail is inert and
+ *   - a per-request route (the `~q` twin of a page, for an address with a
+ *     query) is already `private, no-cache, no-store`, so the bail is inert and
  *     the shopper sees this note;
- *   - an ISR page-cached route (home) never stores the render: Next keeps the
- *     last good copy if it has one, otherwise answers 500 with nothing stored,
- *     and the first request after recovery renders the list. That 500 carries
- *     NO `Cache-Control` line; a plain throw in the same place gave the same
- *     header-less 500 (measured), so it is Next's failed-ISR-render path and
- *     not something this component can change. A CDN may hold that 500 for
- *     its error TTL; it never holds the incomplete page.
+ *   - an ISR page (home, and every `[slug]` page) never stores the render: Next
+ *     keeps the last good copy if it has one, otherwise answers a bare 500 with
+ *     nothing stored, and the first request after recovery renders the list.
+ *     On the shared site server that bare 500 is never what the shopper reads
+ *     (TPL-ISR-LIST-500): the count below tells `scripts/origin-serve.cjs`,
+ *     which renders the page once more on its per-request twin and sends that,
+ *     with this note, as an uncached 503.
  * The Data Cache never holds the failure either: `clientFetchCached` returns
  * its fallback OUTSIDE `unstable_cache`, so the next read goes upstream.
  *
@@ -45,6 +46,7 @@ import { bailOutOfCachingDegradedRender } from '@/lib/renderGate';
  * could not load", so the note sits above the composed body.
  */
 export default async function ListLoadFailedNotice() {
+  countFailedList();
   await bailOutOfCachingDegradedRender();
   return (
     // FQ-3: `content-grid` is a grid, so the sentence must sit in a CHILD

@@ -97,6 +97,7 @@ const FORMATS = (() => {
 
 const CASES: Record<string, Case> = {
   'home': { file: HOME, pages: [page('home', { name: 'home', slug: 'home' })] },
+  'home, drawn again for a list that failed': { file: `${SR}/~q/page.tsx`, pages: [page('home', { name: 'home', slug: 'home' })] },
   'home, nothing built yet': { file: HOME, pages: [] },
   ...Object.fromEntries(FORMATS.map((f) => [`page: ${f}`, { file: SLUG, params: slug, pages: [page(f)] }])),
   'page with its own colours': { file: SLUG, params: slug, pages: [page('list', { palette: PALETTE })] },

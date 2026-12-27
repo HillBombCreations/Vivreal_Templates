@@ -10,6 +10,7 @@ import {
   decideGate,
   isInternalPath,
   ROOT_ROUTE_SEGMENTS,
+  RENDER_AGAIN_KEY,
   siteRewritePath,
   type EdgeCheck,
   type GateDecision,
@@ -220,6 +221,18 @@ test('TPL-F794 REFUSE: no query (or only the router key), the home page, a named
   assert.equal(siteRewritePath(site, '/booking/manage', isPublic, '?token=t'), `/sr/${SITE}/5/booking/manage`);
   assert.equal(siteRewritePath(site, '/a/b/c', isPublic, '?q=bread'), `/sr/${SITE}/5/a/b/c`);
   assert.equal(siteRewritePath(site, '/robots.txt', isPublic, '?q=bread'), '/robots.txt');
+});
+
+test('TPL-ISR-LIST-500 ALLOW: the second render of a page whose list failed takes the per-request twin, the home page too', () => {
+  const site = { siteId: SITE, version: '5' };
+  const isPublic = () => false;
+  assert.equal(siteRewritePath(site, '/', isPublic, `?${RENDER_AGAIN_KEY}=1`), `/sr/${SITE}/5/~q`);
+  assert.equal(siteRewritePath(site, '/shop', isPublic, `?${RENDER_AGAIN_KEY}=1`), `/sr/${SITE}/5/~q/shop`);
+  assert.equal(siteRewritePath(site, '/shop', isPublic, `?utm_source=x&${RENDER_AGAIN_KEY}=1`), `/sr/${SITE}/5/~q/shop`);
+  // REFUSE, the same rule: no other key takes the home page off its stored copy.
+  for (const search of ['', '?', '?q=bread', '?again=1', '?utm_source=vr-again']) {
+    assert.equal(siteRewritePath(site, '/', isPublic, search), `/sr/${SITE}/5`, search);
+  }
 });
 
 test('F-TPL-7 REFUSE: a request carrying only ad and social tracking tags never reaches the per-request twin; it keeps the cached ISR path', () => {

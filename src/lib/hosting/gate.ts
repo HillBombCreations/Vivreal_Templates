@@ -174,6 +174,13 @@ export function isRootPath(viewerPath: string, isPublicFile: (pathname: string) 
  */
 export const QUERY_TWIN_SEGMENT = '~q';
 
+/**
+ * The key this server's own handler adds when a stored page's list could not load and the page is rendered again, per
+ * request, so the visitor sees its notice (`scripts/origin-serve.cjs`, TPL-ISR-LIST-500). The home page reads no query,
+ * so this key alone gives it a twin.
+ */
+export const RENDER_AGAIN_KEY = 'vr-again';
+
 /** Page segments beside `[slug]` under `/sr/<site>/<version>`, each its own route (never twinned). */
 const NAMED_PAGE_SEGMENTS: ReadonlySet<string> = new Set(['book', 'booking', 'domains']);
 
@@ -211,6 +218,7 @@ function carriesPageQuery(search: string): boolean {
 function takesQueryTwin(viewerPath: string, search: string): boolean {
   if (!carriesPageQuery(search)) return false;
   const segments = viewerPath.split('/').filter(Boolean);
+  if (segments.length === 0) return new URLSearchParams(search).has(RENDER_AGAIN_KEY);
   return segments.length >= 1 && segments.length <= 2 && !NAMED_PAGE_SEGMENTS.has(segments[0]);
 }
 
