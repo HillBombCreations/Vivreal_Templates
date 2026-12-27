@@ -196,8 +196,6 @@ export default function FloatingCartDialog({
       setOpenCartMenu(false);
       onClose();
     } catch (error) {
-      setLoadingCheckout(false);
-      setDisableButtons(false);
       // Release C (SQP-T3): a question the cart's quote did not know of yet.
       // The cart opens with its box, never a dead end.
       if (error instanceof CheckoutShopRuleError && error.code === "QUESTION_REQUIRED") {
@@ -205,6 +203,10 @@ export default function FloatingCartDialog({
         return;
       }
       setFailedCart(cartRef.current);
+    } finally {
+      // Also when it started: the pay page can be stopped on its way, and the next card opens on this same page.
+      setLoadingCheckout(false);
+      setDisableButtons(false);
     }
   };
 

@@ -172,6 +172,23 @@ test("TPL-CART-CHANGED-MID-CHECKOUT REFUSE: the check fails the cart of the pres
   assert.ok(!marksNewestCart("const cartRef = useRef(cart); setFailedCart(cartRef.current);"));
 });
 
+/** Whether both of the card's holds end however its checkout ends, the pay page on its way included. */
+const letsGo = (src: string): boolean => {
+  const end = /await handleCheckout\([\s\S]*?\} finally \{([^}]*)\}/.exec(src)?.[1] ?? "";
+  return end.includes("setLoadingCheckout(false);") && end.includes("setDisableButtons(false);");
+};
+
+test("TPL-BACK-AFTER-CHECKOUT ALLOW: a checkout that started leaves no hold, for the pay page may be stopped on its way", () => {
+  assert.ok(letsGo(code(CARD)));
+});
+
+test("TPL-BACK-AFTER-CHECKOUT REFUSE: the check fails a card that lets go only when the checkout fails, or lets go of half", () => {
+  const card = (end: string) => `try { await handleCheckout({ cart }); onClose(); } ${end}`;
+  assert.ok(letsGo(card("catch (e) { say(e); } finally { setLoadingCheckout(false); setDisableButtons(false); }")), "control");
+  assert.ok(!letsGo(card("catch (e) { setLoadingCheckout(false); setDisableButtons(false); }")));
+  assert.ok(!letsGo(card("finally { setLoadingCheckout(false); }")));
+});
+
 const cardTags = (): JsxTag[] => jsxTags(readFileSync(CARD, "utf8"));
 const saysSo = (tags: JsxTag[]): JsxTag | undefined => tags.find((t) => t.attrs.role === '"alert"');
 
