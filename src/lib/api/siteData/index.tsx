@@ -29,6 +29,7 @@ import { isDemoSite } from '@/lib/seo/demoSafety';
 import { isPageTurnedOff } from '@/lib/pages/pageEnabled';
 import { buildSiteMapForSite } from '@/lib/seo/siteMapPolicy';
 import { toOriginSource } from './originSource';
+import { withoutHiddenFacts } from './hiddenFacts';
 import { resolveSiteChrome } from './chrome';
 import { applyScheduleFeedUrl } from './scheduleFeed';
 import { readShowLowStock } from './showLowStock';
@@ -369,7 +370,8 @@ export const getSiteData = cache(async (): Promise<SiteData> => {
   const siteData: SiteData = {
     ...originSource,
     name: raw.name,
-    businessInfo: raw.businessInfo ?? raw.siteDetails.values.businessInfo,
+    // SITE-DATA-HIDDEN-FACTS: this object reaches the browser. See ./hiddenFacts.ts.
+    businessInfo: withoutHiddenFacts(raw.businessInfo ?? raw.siteDetails.values.businessInfo),
     aboutSection: raw.aboutSection,
     socialLinks: raw.socialLinks ?? [],
     pageConfigs,
