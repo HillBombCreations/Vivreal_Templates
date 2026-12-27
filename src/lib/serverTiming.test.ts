@@ -157,7 +157,7 @@ test('T5: register() installs the sink before the secret reads and writes one st
   assert.match(register, /if \(sharedServer\) \{\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*timing = await import\("@\/lib\/serverTiming"\);/);
   assert.equal((register.match(/timing\.startLine\(/g) ?? []).length, 1);
   const serveSource = readFileSync(path.join(ROOT, 'scripts', 'origin-serve.cjs'), 'utf8');
-  assert.match(serveSource, /if \(require\.main === module\) \{\s*install\(\);\s*stampRequests\(\);/, 'the bundle\'s handler stamps before Next starts');
+  assert.match(serveSource, /if \(require\.main === module\) \{\s*install\(\);\s*showFailedLists\(\);\s*stampRequests\(\);/, 'the bundle\'s handler stamps before Next starts, and last, so a line ends when the real answer does');
 });
 
 /** A response stand-in: counts the original `end()` calls and emits `finish` and `close` when the test says. */

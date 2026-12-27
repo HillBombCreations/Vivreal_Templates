@@ -16,6 +16,9 @@ const sentryEnabled = isSentryReportingEnabled({
 
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
+    // OLD-ITEM-LINKS-DOUBLED: a page's redirect leaves with one Location (src/lib/oneLocation.ts).
+    const [{ ServerResponse }, { sendOneLocation }] = await Promise.all([import("node:http"), import("@/lib/oneLocation")]);
+    sendOneLocation(ServerResponse.prototype);
     const sharedServer = currentSiteMode() === "shared" && process.env.NEXT_PHASE !== "phase-production-build";
     const beforeRegisterMs = performance.now();
     let secretsMs: number | undefined;

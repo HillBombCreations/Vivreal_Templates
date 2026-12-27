@@ -9,7 +9,7 @@
  *   - `/brand/logo`: the site's logo;
  *   - `/img/<slug>/<itemId>`: the primary image of one item on one page.
  * Each re-signs and fetches the picture server side on every edge miss and
- * streams the bytes back with a long public cache.
+ * streams the bytes back with a public cache.
  *
  * NOT A PROXY. Both routes are keyed by THIS site's own data: the picture is
  * found from the site record (logo) or from the page and item the route names,
@@ -26,7 +26,16 @@ import { resolveSiteOrigin, resolveSitePublicBase } from '../og/siteOrigin.ts';
 import { unsignMediaUrl } from '../../components/JsonLd/unsignMediaUrl.ts';
 import { IMAGE_CONTENT_SECURITY_POLICY } from '../securityHeaders.ts';
 
-export const STABLE_IMAGE_CACHE_CONTROL = 'public, max-age=86400, s-maxage=604800';
+/**
+ * How long the edge may hold a picture at a fixed path of a host (these two routes and the `/og` cards): as long as a
+ * page, 300 s (`ISR_REVALIDATE_SECONDS`), then a day more only while the server fails, as a page. The edge keys on the
+ * host and the path alone and nothing clears it when the address goes to another business (HOLDER-PICTURES-CLEAR), so
+ * whatever it holds is what the next holder's address answers. No `stale-while-revalidate`: it would hand the first
+ * reader after the change the last holder's picture.
+ */
+export const EDGE_PICTURE_HOLD = 's-maxage=300, stale-if-error=86400';
+
+export const STABLE_IMAGE_CACHE_CONTROL = `public, max-age=86400, ${EDGE_PICTURE_HOLD}`;
 
 /** The hosts VR_Client_API signs media on. Anything else is never fetched. */
 const MEDIA_HOSTS: ReadonlySet<string> = new Set(['media.vivreal.io', 'client.vivreal.io']);

@@ -1,6 +1,6 @@
 // Release E hosting core (design 6.2): the site resolver. NEW-SITE-DEPLOY-TOKEN's Templates half,
-// TPL-PEEK-PARKED, and the cache rules the design sets (60 s per host, 5 s per version, 15 min last
-// known, a never-seen host 503).
+// TPL-PEEK-PARKED, and the cache rules the design sets (60 s per serving host, 5 s per forward, unknown
+// host and version, 15 min last known, a never-seen host 503).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -140,6 +140,57 @@ test('ALLOW: a host answer is held 60 s and the version 5 s; concurrent reads sh
   h.advance(HOST_TTL_MS);
   await h.resolver.resolve('bakery-a.example.test');
   assert.equal(h.reads.length, 2, 'read again after 60 s');
+});
+
+const FORWARD: FleetRead = { status: 'found', data: siteAnswer({ canonicalHost: 'old.example.test', redirectTo: 'https://old.example.test' }) };
+const SERVES: FleetRead = { status: 'found', data: siteAnswer({ canonicalHost: 'own.example.test' }) };
+
+test('OWN-ADDRESS-GO-LIVE-MINUTE and NEW-SITE-404-FIRST-SECONDS ALLOW: an address that forwards or is unknown serves its site within 5 s of the change', async () => {
+  for (const [before, kind] of [[FORWARD, 'redirect'], [undefined, 'unknown']] as const) {
+    const table: Record<string, FleetRead | Error> = before ? { 'own.example.test': before } : {};
+    const h = harness(table);
+    assert.equal((await h.resolver.resolve('own.example.test')).kind, kind);
+    table['own.example.test'] = SERVES;
+    h.advance(4_999);
+    assert.equal((await h.resolver.resolve('own.example.test')).kind, kind, 'held inside the 5 s');
+    assert.equal(h.reads.length, 1);
+    h.advance(1);
+    assert.equal((await h.resolver.resolve('own.example.test')).kind, 'site', `${kind}: read again at 5 s`);
+    assert.equal(h.reads.length, 2);
+  }
+});
+
+test('OWN-ADDRESS-GO-LIVE-MINUTE REFUSE: an address that serves, a site or a parked page, is still held 60 s', async () => {
+  for (const [data, kind] of [[siteAnswer({ canonicalHost: 'own.example.test' }), 'site'], [parkedAnswer({ canonicalHost: 'own.example.test' }), 'parked']] as const) {
+    const h = harness({ 'own.example.test': { status: 'found', data } });
+    await h.resolver.resolve('own.example.test');
+    h.advance(HOST_TTL_MS - 1);
+    assert.equal((await h.resolver.resolve('own.example.test')).kind, kind);
+    assert.equal(h.reads.length, 1, `${kind}: one read in its minute`);
+  }
+});
+
+test('OWN-ADDRESS-GO-LIVE-MINUTE REFUSE: a flood of one forwarding or unknown name costs one read each 5 s, never one a request', async () => {
+  for (const table of [{ 'own.example.test': FORWARD }, {}] as Record<string, FleetRead>[]) {
+    const h = harness(table);
+    // 60 s of 20 requests a second, in pairs that arrive together.
+    for (let i = 0; i < 600; i++) {
+      await Promise.all([h.resolver.resolve('own.example.test'), h.resolver.resolve('own.example.test')]);
+      h.advance(100);
+    }
+    assert.equal(h.reads.length, 12);
+  }
+});
+
+test('OWN-ADDRESS-GO-LIVE-MINUTE REFUSE: a forward whose refresh fails still forwards for 15 minutes, then 503', async () => {
+  const table: Record<string, FleetRead | Error> = { 'own.example.test': FORWARD };
+  const h = harness(table);
+  await h.resolver.resolve('own.example.test');
+  table['own.example.test'] = new Error('down');
+  h.advance(5_000);
+  assert.equal((await h.resolver.resolve('own.example.test')).kind, 'redirect');
+  h.advance(LAST_KNOWN_MS);
+  assert.equal((await h.resolver.resolve('own.example.test')).kind, 'unavailable');
 });
 
 test('ALLOW: a failed read serves the last held answer for at most 15 minutes, then 503', async () => {
@@ -519,8 +570,17 @@ test('SC-1 REFUSE: a remembered failure never lengthens the held answer: 15 minu
   const last = await t.run(t.resolver.resolve(HOST)); // read again at 14 min 50 s, cut at 14 min 53 s
   assert.deepEqual([last.value.kind, last.ms], ['site', 3_000]);
   t.jump(7_000); // 15 min exactly, 7 s after that failure
-  assert.deepEqual(await t.run(t.resolver.credentialsFor(SITE_A)), { value: null, ms: 6_100 }, 'read again on the cold deadline, then none');
+  for (let caller = 1; caller <= 5; caller += 1) {
+    assert.deepEqual(await t.run(t.resolver.credentialsFor(SITE_A)), { value: null, ms: 0 }, `caller ${caller}: no keys, and no second wait`);
+  }
   assert.equal((await t.run(t.resolver.resolve(HOST))).value.kind, 'unavailable');
+});
+
+test('TPL-HELD-AGES-OUT ALLOW: with no failure remembered, keys 15 minutes old are read again, and a recovered answer is used', async () => {
+  const t = await heldPastTtl();
+  t.setFleet(rekeyed);
+  t.jump(LAST_KNOWN_MS);
+  assert.equal((await t.run(t.resolver.credentialsFor(SITE_A))).value?.apiKey, KEY_A2);
 });
 
 test('SC-1 REFUSE: 30 s after a failed read a later caller reads again, and a recovered answer is used', async () => {

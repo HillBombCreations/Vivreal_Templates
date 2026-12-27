@@ -10,7 +10,7 @@ import { keepFocusBelowHeader } from './focusBelowHeader.ts';
 
 // ── A page as a browser scrolls it. `top` is a place on the page, or in the window for a box that is `fixed`. ──
 
-interface Box { top: number; height: number; fixed?: boolean; stuckAt?: number; inHeader?: boolean; over?: boolean }
+interface Box { top: number; height: number; fixed?: boolean; stuckAt?: number; inHeader?: boolean; over?: boolean; unreachable?: boolean }
 /** `late`: the browser has not scrolled to the control yet when the first frame comes (WebKit, or a smooth scroll). */
 const page = { scroll: 1000, window: 844, late: false, moves: [] as number[] };
 let header: { height: number; pinned: boolean } | null;
@@ -20,9 +20,10 @@ let movedOn = false;
 const topOf = (b: Box) => (b.fixed ? b.top : Math.max(b.top - page.scroll, b.stuckAt ?? -Infinity));
 const rect = (top: number, height: number) => ({ top, height, bottom: top + height, left: 20, width: 100 });
 const headerBottom = () => (header ? header.height - (header.pinned ? 0 : page.scroll) : 0);
-const body = {};
-const controlEl = { getBoundingClientRect: () => rect(topOf(control!), control!.height) };
-const otherEl = { ...controlEl };
+const body = { tabIndex: -1 };
+const place = () => rect(topOf(control!), control!.height);
+const controlEl = { getBoundingClientRect: place, get tabIndex() { return control?.unreachable ? -1 : 0; } };
+const otherEl = { getBoundingClientRect: place, tabIndex: 0 };
 const headerEl = {
   getBoundingClientRect: () => rect(headerBottom() - header!.height, header!.height),
   contains: (el: unknown) => el === headerEl || (el === controlEl && !!control?.inHeader),
@@ -116,6 +117,19 @@ function press(key: string, to: Box | null, held: { ctrlKey?: boolean; metaKey?:
   if (to && !page.late && !to.fixed && to.stuckAt === undefined && to.top < page.scroll && to.height < page.window) page.scroll = to.top;
   nextFrame();
 }
+/** A press on a button. Its script puts the focus on `to` and scrolls there itself, or leaves both alone (null). */
+function click(to: Box | null) {
+  page.moves = [];
+  fire('pointerdown');
+  control ??= at(300, 44);
+  movedOn = true; // the button has the focus
+  fire('click');
+  if (to) {
+    control = to;
+    movedOn = false;
+  }
+  nextFrame();
+}
 /** A control on the page, `at` this place in the window. */
 const at = (top: number, height: number): Box => ({ top: page.scroll + top, height });
 
@@ -153,7 +167,7 @@ test('D18: a control taller than the window comes down by half a window, not to 
   assert.deepEqual(page.moves, [-422], 'its last 9 px showed');
 });
 
-test('D18 REFUSE: only Tab is heard, so no press, tap, typing or jump of the page is ever moved', () => {
+test('D18 REFUSE: of the keys only Tab is heard, so no typing or jump of the page is ever moved', () => {
   const box = at(20, 24);
   for (const key of ['Enter', ' ', 'a', 'ArrowUp', 'Escape', 'Home']) {
     press(key, box);
@@ -208,7 +222,7 @@ test('D18 N1: on a page that scrolls smoothly, a control still above the window 
 test('D18: it goes with the link that holds it', () => {
   page.late = true;
   press('Tab', at(-114, 44));
-  assert.deepEqual([heard.length, frames.length], [3, 1], 'control: it listens, and a look is to come');
+  assert.deepEqual([heard.length, frames.length], [4, 1], 'control: it listens, and a look is to come');
   leave?.();
   assert.deepEqual([heard, frames], [[], []]);
 });
@@ -264,7 +278,7 @@ test('D19: a page that scrolls smoothly finishes its own scroll first', () => {
 });
 
 test('D19 REFUSE: any other input ends it for good, so a visitor who scrolls is never pulled back', () => {
-  const inputs: [string, object][] = [['wheel', {}], ['pointerdown', {}], ['keydown', { key: 'PageUp' }], ['keydown', { key: 'Tab', ctrlKey: true }]];
+  const inputs: [string, object][] = [['wheel', {}], ['pointerdown', {}], ['keydown', { key: 'PageUp' }], ['keydown', { key: 'Tab', ctrlKey: true }], ['click', {}]];
   for (const [type, event] of inputs) {
     pressLate();
     pass(600, { 50: () => fire(type, event), 90: arrive(-10) });
@@ -275,7 +289,7 @@ test('D19 REFUSE: any other input ends it for good, so a visitor who scrolls is 
   assert.equal(page.moves.length, 1, 'control: a mouse that only moves');
   page.moves = [];
   control = at(20, 24);
-  for (const type of ['wheel', 'pointerdown']) {
+  for (const type of ['wheel', 'pointerdown', 'click']) {
     fire(type);
     pass(600);
   }
@@ -300,6 +314,52 @@ test('D19 REFUSE: nothing arrives in half a second, so it gives up', () => {
   pressLate();
   pass(700, { 510: arrive(-10) });
   assert.deepEqual(page.moves, []);
+});
+
+// ── A press whose own script moves the focus and scrolls there: a form to its first wrong field, "Choose options" to the
+// choices. Both ask for the middle of the window, which is under a tall header in a short one with the cookie notice open. ──
+
+test('SHORT-WINDOW ALLOW: the field Send goes to comes out from under the header', () => {
+  page.window = 390;
+  header = { height: 115, pinned: true };
+  click(at(65, 44));
+  assert.equal(topOf(control!), 123, 'wholly behind it');
+  click(at(79, 44));
+  assert.equal(topOf(control!), 123, '8 of its 44 px showed');
+  click(at(173, 44));
+  assert.deepEqual(page.moves, [], 'REFUSE: it shows');
+});
+
+test('SHORT-WINDOW REFUSE: a press that leaves the focus where it was moves nothing, whatever is behind the header', () => {
+  control = at(20, 24);
+  click(null);
+  pass(600);
+  assert.deepEqual([page.moves, frames], [[], []]);
+  click(at(20, 24));
+  assert.equal(page.moves.length, 1, 'control: the same place, and the focus went there');
+});
+
+test('SHORT-WINDOW REFUSE: what Tab cannot reach is no control: the main area after the notice is answered, a heading', () => {
+  click({ ...at(-2000, 2050), unreachable: true });
+  pass(600);
+  assert.deepEqual([page.moves, frames], [[], []]);
+});
+
+test('SHORT-WINDOW: a smooth scroll may take longer than half a second, and it is seen to its end', () => {
+  const glide = (ms: number, from: number, to: number) =>
+    Object.fromEntries(Array.from({ length: ms / 10 }, (_, i) => [(i + 1) * 10, arrive(from + ((to - from) * (i + 1)) / (ms / 10))]));
+  page.scroll = 4000;
+  click(at(-1800, 44));
+  pass(900, glide(900, -1800, 65));
+  assert.deepEqual(page.moves, [], 'REFUSE: on its way');
+  pass(10);
+  assert.equal(topOf(control!), 129, 'ALLOW: it stands still under the header');
+  click(at(-1800, 44));
+  pass(900, glide(900, -1800, 300));
+  pass(500);
+  assert.equal(frames.length, 1, 'control: still looking, half a second after it stopped');
+  pass(10);
+  assert.deepEqual([page.moves, frames], [[], []], 'REFUSE: it shows, and the looking ends');
 });
 
 test("D18 REFUSE: the page keeps no room at its top, so a jump lands once, by its target's own scroll-margin-top", () => {

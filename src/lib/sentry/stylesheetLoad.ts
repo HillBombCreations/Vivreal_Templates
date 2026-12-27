@@ -17,6 +17,9 @@
  *   reports nothing.
  * - When the second load fails too, one handled warning names the file and
  *   the page path (`report`). There is no third attempt.
+ * - A browser that says it is automated gets the second try and sends no
+ *   warning (SENTRY-STYLES-RISING): one robot sent 78 of 93 in a week, and
+ *   they hid a visitor's broken page.
  * - `dropStylesheetLoadRejection`, a Sentry event processor, drops ONLY an
  *   unhandled rejection whose reason is a stylesheet or font link's load
  *   failure. Every other unhandled rejection is reported as before.
@@ -49,6 +52,7 @@ export interface DocumentLike {
 
 export interface WindowLike {
   location: { pathname: string; origin: string };
+  navigator: { webdriver?: boolean; userAgent: string };
   addEventListener(type: string, listener: () => void): void;
 }
 
@@ -110,6 +114,10 @@ export function stylesheetFailed(link: LinkLike, origin: string): boolean {
   }
 }
 
+function saysItIsAutomated({ navigator }: WindowLike): boolean {
+  return navigator.webdriver === true || navigator.userAgent.includes('HeadlessChrome');
+}
+
 /**
  * Tries each failed stylesheet or font link once more, and calls `report` once
  * when that second load fails too. Covers links that fail after this runs (a
@@ -137,7 +145,7 @@ export function installStylesheetRetry(
     }
     copy.setAttribute(RETRY_ATTRIBUTE, '');
     copy.addEventListener('error', () => {
-      if (reported.has(link.href)) return;
+      if (reported.has(link.href) || saysItIsAutomated(win)) return;
       reported.add(link.href);
       report({ file: fileOf(link.href, win.location.origin), page: win.location.pathname });
     });

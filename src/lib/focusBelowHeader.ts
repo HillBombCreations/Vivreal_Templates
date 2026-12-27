@@ -5,10 +5,14 @@
  * scrolls up to a tenth of a second after it has moved the focus, and some pages scroll smoothly, so it goes on looking
  * for a moment, and acts once.
  *
+ * The same for a press whose own script moves the focus and scrolls there: a form to its first wrong field, "Choose
+ * options" to the choices. Both ask for the middle of the window, which in a short one with the cookie notice open is
+ * under a tall header.
+ *
  * Not `scroll-padding-top`: each jump of the page (a link to a section, "Skip to content", an address with `#`) has the
- * header's height in its target's own `scroll-margin-top`, and a padding adds to that. Only Tab starts this and any
- * other input ends it, so a jump, a mouse and a finger never meet it. The header is measured where it is, so one that
- * leaves with the page, or no header, counts for nothing.
+ * header's height in its target's own `scroll-margin-top`, and a padding adds to that. Nothing but those two starts this
+ * and any other input ends it, so a jump and a visitor who scrolls never meet it. The header is measured where it is, so
+ * one that leaves with the page, or no header, counts for nothing.
  */
 
 /** Both of the engine's headers. */
@@ -17,7 +21,7 @@ const HEADER = 'header[data-chrome]';
 const GAP_PX = 8;
 /** What has to show of a control: this much (2.5.8's least size), or half of a smaller one. */
 const SHOWN_PX = 24;
-/** How long after a Tab press it looks. */
+/** How long it looks: after the press, or after the control last moved (a long smooth scroll takes more). */
 const LOOK_MS = 500;
 
 /** How far up the page has to go for the control to come out of the header. 0: it shows, or something else covers it. */
@@ -53,20 +57,32 @@ export function keepFocusBelowHeader(link: HTMLElement | null): (() => void) | u
     const { top } = control.getBoundingClientRect();
     const by = behind(header, control);
     if (by > 0 && (!was || top === was.top)) return bringOut(header, control, by);
+    const from = was && top !== was.top ? now : since;
     // Also when it shows: a browser that scrolls late may still take it from the window's end to under the header.
-    frame = requestAnimationFrame((next) => look(next, since, { control, top }));
+    frame = requestAnimationFrame((next) => look(next, from, { control, top }));
   };
   const heard = (event: KeyboardEvent) => {
     stop();
     if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey) frame = requestAnimationFrame((now) => look(now));
   };
+  const pressed = () => {
+    stop();
+    const before = document.activeElement;
+    frame = requestAnimationFrame((now) => {
+      const control = document.activeElement as HTMLElement | null;
+      // Not what Tab cannot reach: the main area once the notice is answered, a heading.
+      if (control && control !== before && control.tabIndex >= 0) look(now);
+    });
+  };
   const early = { capture: true, passive: true };
   window.addEventListener('keydown', heard, early);
+  window.addEventListener('click', pressed, early); // also Enter or Space on a button
   window.addEventListener('pointerdown', stop, early); // a mouse, a pen or a finger
   window.addEventListener('wheel', stop, early);
   return () => {
     stop();
     window.removeEventListener('keydown', heard, early);
+    window.removeEventListener('click', pressed, early);
     window.removeEventListener('pointerdown', stop, early);
     window.removeEventListener('wheel', stop, early);
   };

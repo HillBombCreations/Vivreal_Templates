@@ -102,10 +102,11 @@ test('T-OQ3-4 REFUSE: the ninth candidate keeps its link and the cap is reported
   assert.deepEqual(capped, [1]);
 });
 
-test('OQ-3 readers: the Navbar, Footer, sitemap and privacy link read getHiddenPaths, which caps and logs', () => {
+test('OQ-3 readers: the sitemap and privacy link read getHiddenPaths, which caps and logs; the Navbar and Footer read it through getMenuHiddenPaths', () => {
   const src = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-  assert.match(src('../../components/Navigation/Navbar.tsx'), /hiddenPaths=\{await getHiddenPaths\(\)\}/);
-  assert.match(src('../../components/Footer/index.tsx'), /hiddenPaths=\{await getHiddenPaths\(\)\}/);
+  assert.match(src('../../components/Navigation/Navbar.tsx'), /hiddenPaths = await getMenuHiddenPaths\(\)/);
+  assert.match(src('../../components/Footer/index.tsx'), /hiddenPaths=\{await getMenuHiddenPaths\(\)\}/);
+  assert.match(src('./getMenuHiddenPaths.ts'), /combineHiddenPaths\(await getHiddenPaths\(\),/);
   assert.match(src('./loadSitemapEntries.ts'), /withoutSeedOnlyEntries\(await getSiteMap\(\), await getHiddenPaths\(\)\)/);
   assert.match(src('../../app/sr/[site]/[v]/layout.tsx'), /resolvePrivacyPolicyHref\(siteData\.pageConfigs, await getHiddenPaths\(\)\)/);
   const wrapper = src('./getSeedOnlyPaths.ts');

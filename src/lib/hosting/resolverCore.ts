@@ -5,8 +5,11 @@
  * source is injected (./resolver.ts wires the real ones), so `node --test` reaches all of it.
  *
  * Caching (design 6.2):
- *  - each host's answer 60 s, an unknown host's (a 404) too; at most `MAX_HOSTS` hosts, least
- *    recently used dropped first;
+ *  - the answer of a host that serves (a site, a parked page) 60 s; a forward's and an unknown host's
+ *    (a 404) 5 s, since that is what a new site and an owner's new address answer until they go live
+ *    (NEW-SITE-404-FIRST-SECONDS, OWN-ADDRESS-GO-LIVE-MINUTE). One such name costs at most one read
+ *    each 5 s per server process, whatever its traffic;
+ *  - at most `MAX_HOSTS` hosts, least recently used dropped first;
  *  - on a failed read, the last answer this server held for that host, for at most 15 minutes (fail
  *    open, like the edge site map); a host with nothing held, or only an unknown answer, answers
  *    `unavailable` (503), never `unknown` (404), so a crawler retries rather than drops it;
@@ -29,8 +32,9 @@
  * site's keys are held is remembered on those keys for `FAILED_READ_MEMORY_MS`, and `credentialsFor`
  * answers from them at once instead of waiting for the same read again. `resolve` never looks at that
  * memory: the next request reads the host itself, so a recovered, moved, parked or deleted host shows
- * as soon as it did before. The memory never touches the held answer's age, is ignored once that
- * answer is 15 minutes old, and is never kept for a host with no answer to serve.
+ * as soon as it did before. The memory never touches the held answer's age and is never kept for a host
+ * with no answer to serve: once the held answer is 15 minutes old it answers "no keys", at once too
+ * (TPL-HELD-AGES-OUT), so an answer that ages out inside a request costs no caller a second wait.
  *
  * TPL-PEEK-PARKED (delta 5, review N1): `peekParked(host)` answers from the held entry WITHOUT
  * refreshing it when one is held, whatever its age, and reads once only when none is. The parked
@@ -42,6 +46,8 @@ import { startAwakeTimeout } from '../awakeTimeout.ts';
 import { normalizeHost, parseFleetAnswer, versionToken, type FleetAnswer, type FleetParkedAnswer, type ScriptPolicy } from './fleetAnswer.ts';
 
 export const HOST_TTL_MS = 60_000;
+/** How long a forward or an unknown host's 404 is held: the longest a site that just went live still answers it. */
+export const HOST_NOT_SERVING_TTL_MS = 5_000;
 export const VERSION_TTL_MS = 5_000;
 export const LAST_KNOWN_MS = 15 * 60_000;
 export const MAX_HOSTS = 10_000;
@@ -230,10 +236,13 @@ export function createSiteResolver(deps: ResolverDeps, internals: ResolverIntern
     return pending;
   }
 
+  /** How long this answer is served without a read: short when the host does not serve (yet). */
+  const heldFor = (answer: FleetAnswer | null): number => (answer && !answer.redirectTo ? HOST_TTL_MS : HOST_NOT_SERVING_TTL_MS);
+
   /** The entry to answer from, and whether it is only the last-known one; null when none is usable. */
   async function lookup(host: string): Promise<{ held: Held; lastKnown: boolean } | null> {
     const held = hosts.get(host);
-    if (held && deps.now() - held.at < HOST_TTL_MS) return { held, lastKnown: false };
+    if (held && deps.now() - held.at < heldFor(held.answer)) return { held, lastKnown: false };
     const fresh = await readHost(host);
     if (fresh) return { held: fresh, lastKnown: false };
     const last = hosts.get(host);
@@ -315,7 +324,7 @@ export function createSiteResolver(deps: ResolverDeps, internals: ResolverIntern
     const age = deps.now() - held.at;
     if (age >= HOST_TTL_MS) {
       const failedLately = held.failedAt !== undefined && deps.now() - held.failedAt < FAILED_READ_MEMORY_MS;
-      if (failedLately && age < LAST_KNOWN_MS) return held.value;
+      if (failedLately) return age < LAST_KNOWN_MS ? held.value : null;
       const found = await lookup(held.host);
       if (!found || found.lastKnown) noteFailedRead(siteId);
     }

@@ -19,6 +19,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHECKOUT_RESULT_SLUGS } from "./builtInPages.ts";
 import { resolveRedirect } from "../redirects.ts";
+import { deadMenuPaths } from "../seo/deadMenuPaths.ts";
 
 /**
  * The engine's `/links` subpath (1.103.0). On an engine without it (the base,
@@ -51,7 +52,7 @@ const MACHINE: Readonly<Record<string, string>> = Object.freeze({
   "favicon.ico": "the browser's icon request",
   // Release E internal rewrites (hosting design 6.3), never an address a visitor or a menu names:
   pk: "the parked holding page, the gate's rewrite of a parked host's own root (A9, PARK-TPL)",
-  "~q": "the per-request twin of /[slug] and /[slug]/[itemId] for a query (A13, TPL-F794), same public addresses",
+  "~q": "the per-request twin of /, /[slug] and /[slug]/[itemId] (A13, TPL-F794, TPL-ISR-LIST-500), same public addresses",
 });
 const MACHINE_FILES = new Set(["icon.tsx", "apple-icon.tsx", "error.tsx", "global-error.tsx", "not-found.tsx", "layout.tsx", "loading.tsx"]);
 const ROUTE_FILE = /^(page\.tsx|route\.tsx?)$/;
@@ -105,4 +106,16 @@ test("T-765-4 REFUSE: a planted route file in neither list fails, top or nested;
   assert.equal(typeof links.linkDestination, "function", "the engine exports linkDestination");
   const d = links.linkDestination!("/shop/bridge-street", pages, redirects);
   assert.notEqual(d.kind, "forwarded", "exact, one hop");
+});
+
+test("REFUSE: the header and the footer never drop a link the engine says still opens something", () => {
+  assert.equal(typeof links.linkDestination, "function", "the engine exports linkDestination");
+  const own = [...pages, { slug: "tour", enabled: false }];
+  const hrefs = [
+    "/menu", "/Menu/", "/menu/lunch", "/tour", "/old-menu", "/visit", "/book", "/domains", "/checkoutsuccess", "/", "/?a=1", "#x", "", "mailto:a@example.com",
+    "https://example.com/gone", ...links.FIXED_ROUTES, "/gone", "/gone/", "/Gone-2?tab=1#top", "/gone/deep", "/old-menu/deep",
+  ];
+  const named = deadMenuPaths({ pageConfigs: own, redirects, navigation: { menuItems: hrefs.map((href) => ({ href })) } }, false);
+  assert.deepEqual(named, ["/gone", "/Gone-2", "/gone/deep"], "the control: it does name the dead ones");
+  for (const path of named) assert.equal(links.linkDestination!(path, own, redirects).kind, "gone", path);
 });

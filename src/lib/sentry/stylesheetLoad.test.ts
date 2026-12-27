@@ -29,6 +29,7 @@ function mod(): Module {
 
 const ORIGIN = 'https://wavesofgrainco.com';
 const CSS = `${ORIGIN}/_next/static/css/app-1a2b3c.css`;
+const CHROME = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36';
 
 /** A fake `<link>`: `fails` says how its load ends (`true` fails, `false` loads). */
 class FakeLink {
@@ -82,6 +83,7 @@ class FakePage {
   };
   win = {
     location: { pathname: '/contact', origin: ORIGIN },
+    navigator: { webdriver: false, userAgent: CHROME } as { webdriver?: boolean; userAgent: string },
     addEventListener: (type: string, listener: () => void) => {
       if (type === 'load') this.loadListener = listener;
     },
@@ -214,6 +216,28 @@ test('REFUSE: no third attempt, and one report however often the copy fails', ()
   page.settle(page.added[0], true);
   assert.equal(page.added.length, 1, 'the copy is never copied, and the original is tried once');
   assert.equal(reports.length, 1);
+});
+
+test('SENTRY-STYLES-RISING REFUSE: a browser that says it is automated reports nothing; ALLOW: its stylesheet is still tried again', () => {
+  const headless = CHROME.replace('Chrome/', 'HeadlessChrome/');
+  for (const navigator of [{ webdriver: true, userAgent: CHROME }, { webdriver: false, userAgent: headless }, { userAgent: headless }]) {
+    const { page, reports } = setup();
+    page.win.navigator = navigator;
+    page.copiesFail = true;
+    page.settle(page.link('stylesheet', CSS), true);
+    assert.deepEqual(page.added.map((l) => l.href), [CSS], 'one more try');
+    assert.deepEqual(reports, [], JSON.stringify(navigator));
+  }
+});
+
+test('SENTRY-STYLES-RISING ALLOW: every other browser still sends the one warning, with the file and the page', () => {
+  for (const navigator of [{ webdriver: false, userAgent: CHROME }, { userAgent: CHROME }, { userAgent: '' }]) {
+    const { page, reports } = setup();
+    page.win.navigator = navigator;
+    page.copiesFail = true;
+    page.settle(page.link('stylesheet', CSS), true);
+    assert.deepEqual(reports, [{ file: '/_next/static/css/app-1a2b3c.css', page: '/contact' }], JSON.stringify(navigator));
+  }
 });
 
 test('REFUSE: a failed image, script or other link is not retried or reported', () => {

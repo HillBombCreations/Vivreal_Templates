@@ -3,7 +3,8 @@ import type { HeroSection, PageConfig as RendererPageConfig } from '@hillbombcre
 import { getSiteData } from '@/lib/api/siteData';
 import { getSignedUrl } from '@/lib/api/media';
 import { menuPageConfigs, toRendererSocialLinks } from '@/lib/api/composition/rendererSiteData';
-import { getHiddenPaths } from '@/lib/seo/getSeedOnlyPaths';
+import { keepLiveHeadings, menuWithALink } from '@/lib/seo/deadMenuPaths';
+import { getDeadMenuPaths, getMenuHiddenPaths } from '@/lib/seo/getMenuHiddenPaths';
 import NavbarChrome from './NavbarChrome';
 
 /**
@@ -107,6 +108,8 @@ const Navbar = async ({
   // shows the owner's name (see menuPageConfigs). Cast: Templates' PageConfig
   // mirror of the renderer's, the same cast as the line above.
   const navItems = deriveNav(menuPageConfigs(siteData) as unknown as RendererPageConfig[]);
+  const hiddenPaths = await getMenuHiddenPaths();
+  const menuItems = keepLiveHeadings(siteData?.navigation?.menuItems, await getDeadMenuPaths());
 
   return (
     <NavbarChrome
@@ -118,12 +121,13 @@ const Navbar = async ({
       logoUrl={logoUrl}
       logoScrolledUrl={logoScrolledUrl}
       // W25 review C2 (renderer 1.85.8): seed-only pages answer 404, so their
-      // links go. Empty ⇒ the renderer's header, byte-identical.
-      hiddenPaths={await getHiddenPaths()}
+      // links go, and so does a menu link to no page at all (MENU-LINKS-NO-PAGE).
+      // Empty ⇒ the renderer's header, byte-identical.
+      hiddenPaths={hiddenPaths}
       navItems={navItems}
       accentColor={siteData?.primary}
       pageConfigs={pageConfigs}
-      menuItems={siteData?.navigation?.menuItems ?? null}
+      menuItems={menuWithALink(menuItems, hiddenPaths)}
       cta={siteData?.navigation?.cta ?? null}
       secondaryCta={siteData?.navigation?.secondaryCta ?? null}
       headerStyle={siteData?.navigation?.headerStyle ?? null}
