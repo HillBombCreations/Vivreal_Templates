@@ -233,8 +233,8 @@ test('REFUSE: the [slug] route 404s a seed-only page in the un-suspended parent,
 });
 
 test('REFUSE: the page list, the Navbar and the Footer leave out seed-only paths', () => {
-  // F815 OQ-3: they read getHiddenPaths, the seed-only paths plus the empty pages.
+  // F815 OQ-3: they read getHiddenPaths, the seed-only paths plus the empty pages; the menus through getMenuHiddenPaths.
   assert.ok(read('./loadSitemapEntries.ts').includes('withoutSeedOnlyEntries(await getSiteMap(), await getHiddenPaths())'));
-  assert.ok(read('../../components/Navigation/Navbar.tsx').includes('hiddenPaths={await getHiddenPaths()}'));
-  assert.ok(read('../../components/Footer/index.tsx').includes('hiddenPaths={await getHiddenPaths()}'));
+  assert.ok(read('../../components/Navigation/Navbar.tsx').includes('hiddenPaths = await getMenuHiddenPaths()'));
+  assert.ok(read('../../components/Footer/index.tsx').includes('hiddenPaths={await getMenuHiddenPaths()}'));
 });
