@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { deadMenuPaths, menuWithALink, type MenuLink, type MenuSite } from './deadMenuPaths.ts';
+import { deadMenuPaths, keepLiveHeadings, menuWithALink, type MenuLink, type MenuSite } from './deadMenuPaths.ts';
 
 // Cast: some cases hand over a stored href of the wrong type on purpose.
 const link = (href: unknown, children?: MenuLink[]): MenuLink => ({ id: String(href), label: `To ${String(href)}`, href, ...(children ? { children } : {}) }) as MenuLink;
@@ -124,6 +124,22 @@ test('REFUSE: a menu that still draws something, or one the owner emptied, is ha
   assert.equal(menuWithALink(undefined, ['/music']), null);
 });
 
+test('REFUSE: a menu with no such heading, or none at all, is handed over untouched', () => {
+  const gone = [link('/looks', [link('/gone')]), link('/about', [link('/shows')]), link('https://example.com/looks', [link('/about')])];
+  assert.equal(keepLiveHeadings(gone, ['/looks', '/gone']), gone);
+  const live = [link('/looks', [link('/about')])];
+  assert.equal(keepLiveHeadings(live, []), live);
+  assert.equal(keepLiveHeadings(null, ['/looks']), null);
+  assert.equal(keepLiveHeadings(undefined, ['/looks']), null);
+});
+
+test('ALLOW: only the address of the dead heading changes, and the stored menu itself does not', () => {
+  const stored = [link('/About'), { ...link('/Looks?x=1', [link('/about')]), overviewHeading: 'All looks' }];
+  const before = structuredClone(stored);
+  assert.deepEqual(keepLiveHeadings(stored, ['/looks']), [stored[0], { ...stored[1], href: '#' }]);
+  assert.deepEqual(stored, before);
+});
+
 /* ── Rendered ── */
 
 const NM = new URL('../../../node_modules/', import.meta.url);
@@ -136,9 +152,11 @@ const Navbar = ((await import(new URL('chrome/Navbar.js', DIST).href)) as { defa
 const { SiteRendererProvider } = (await import(new URL('context/SiteRendererContext.js', DIST).href)) as { SiteRendererProvider: unknown };
 const draw = (type: unknown, props: Record<string, unknown>): string => renderToStaticMarkup(createElement(SiteRendererProvider, { children: createElement(type, props) }));
 const HOME = { name: 'Home', label: 'Home', slug: '', path: '/' };
-const header = (menuItems: MenuLink[]): string => {
+/** `more`: `menuOpen` holds the first list open, as the Studio does, so the links under a heading are drawn. */
+const header = (menuItems: MenuLink[], more: Record<string, unknown> = {}): string => {
   const hiddenPaths = deadMenuPaths(site(menuItems), false);
-  return draw(Navbar, { siteName: 'Gig', cta: null, navItems: [HOME], menuItems: menuWithALink(menuItems, hiddenPaths), hiddenPaths });
+  const kept = keepLiveHeadings(menuItems, hiddenPaths);
+  return draw(Navbar, { siteName: 'Gig', cta: null, navItems: [HOME], menuItems: menuWithALink(kept, hiddenPaths), hiddenPaths, ...more });
 };
 const hrefs = (html: string): string[] => [...html.matchAll(/<a\b[^>]*href="([^"]*)"/g)].map((m) => m[1]).filter((h) => h !== '/');
 
@@ -150,6 +168,30 @@ test('rendered: with every link dead the menu lists Home, never a menu button th
   const html = header([link('/music'), link('/tour')]);
   assert.deepEqual(hrefs(html), []);
   assert.match(html.slice(html.indexOf('<nav')), /<a\b[^>]*href="\/"/, 'Home is in the menu itself');
+});
+
+test('REFUSE, rendered: a heading whose own page is missing loses neither itself nor the good links under it', () => {
+  const html = header([link('/about'), link('/looks', [link('/shows'), link('/about/providers')])], { menuOpen: true });
+  assert.match(html, /To \/looks/, 'the heading is drawn');
+  const drawn = hrefs(html);
+  for (const good of ['/about', '/shows', '/about/providers']) assert.ok(drawn.includes(good), `${good} is a link in ${drawn}`);
+  assert.ok(!drawn.includes('/looks'), 'and nothing links to the missing page');
+});
+
+test('REFUSE, rendered: the same one level further down, where the dead neighbour still goes', () => {
+  const html = header([link('/looks', [link('/gone-a'), link('/styles', [link('/shows')])])], { menuOpen: true });
+  assert.match(html, /To \/looks/);
+  assert.match(html, /To \/styles/);
+  assert.deepEqual([...new Set(hrefs(html))].filter((h) => h !== '#'), ['/shows']);
+  assert.doesNotMatch(html, /gone-a/);
+});
+
+test('ALLOW, rendered: a heading with nothing live under it goes with everything under it', () => {
+  for (const under of [[link('/gone-a'), link('/gone-b')], [link('#')], [link('/gone-a', [link('/gone-b')])]]) {
+    const html = header([link('/about'), link('/looks', under)], { menuOpen: true });
+    assert.deepEqual([...new Set(hrefs(html))], ['/about']);
+    assert.doesNotMatch(html, /looks|gone/);
+  }
 });
 
 test('rendered: the footer drops the dead link and keeps its neighbour', () => {
@@ -165,10 +207,12 @@ test('the header and the footer ask for the menu list; the sitemap and the priva
   const navbar = src('../../components/Navigation/Navbar.tsx');
   assert.match(navbar, /const hiddenPaths = await getMenuHiddenPaths\(\);/);
   assert.match(navbar, /hiddenPaths=\{hiddenPaths\}/);
-  assert.match(navbar, /menuItems=\{menuWithALink\(siteData\?\.navigation\?\.menuItems, hiddenPaths\)\}/);
+  assert.match(navbar, /const menuItems = keepLiveHeadings\(siteData\?\.navigation\?\.menuItems, await getDeadMenuPaths\(\)\);/);
+  assert.match(navbar, /menuItems=\{menuWithALink\(menuItems, hiddenPaths\)\}/);
   assert.match(src('../../components/Footer/index.tsx'), /hiddenPaths=\{await getMenuHiddenPaths\(\)\}/);
   assert.doesNotMatch(src('./loadSitemapEntries.ts'), /getMenuHiddenPaths/);
   const wrapper = src('./getMenuHiddenPaths.ts');
-  assert.ok(wrapper.indexOf('if (isDegradedSiteData(siteData)) return [];') > 0, 'nothing is hidden on data that was not read');
-  assert.match(wrapper, /deadMenuPaths\(siteData, isVivrealOwnSite\(boundSiteIdForTags\(\)\)\)/);
+  assert.equal(wrapper.match(/if \(isDegradedSiteData\(.+\)\) return \[\];/g)?.length, 2, 'neither list hides anything on data that was not read');
+  assert.match(wrapper, /deadMenuPaths\(siteData, isVivrealOwnSite\(await currentSiteId\(\)\)\)/);
+  assert.match(wrapper, /combineHiddenPaths\(await getHiddenPaths\(\), await getDeadMenuPaths\(\)\)/);
 });

@@ -90,6 +90,33 @@ export function deadMenuPaths(site: MenuSite, vivrealOwnSite: boolean): string[]
 
 const HAS_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
+/** Whether a link points at one of `keys` (addresses as `pathKey` writes them). */
+function pointsAt(href: string, keys: ReadonlySet<string | null>): boolean {
+  return !HAS_SCHEME.test(href) && keys.has(pathKey(href));
+}
+
+/**
+ * The owner's menu with the address taken off each heading whose own page is missing but that holds a
+ * link that opens something: the engine drops a hidden link together with everything under it, and
+ * draws "#" as a heading that only opens its list. The same array when there is no such heading.
+ */
+export function keepLiveHeadings<T extends MenuLink>(menuItems: T[] | null | undefined, deadPaths: readonly string[]): T[] | null {
+  if (!menuItems?.length || deadPaths.length === 0) return menuItems ?? null;
+  const dead = new Set(deadPaths.map((path) => pathKey(path)));
+  const opensSomething = ({ href, children }: MenuLink): boolean =>
+    (!!href && href !== '#' && !pointsAt(href, dead)) || !!children?.some(opensSomething);
+  let changed = false;
+  const kept = <L extends MenuLink>(link: L): L => {
+    if (!link.children?.some(opensSomething)) return link;
+    const children = link.children.map(kept);
+    if (!link.href || !pointsAt(link.href, dead)) return { ...link, children };
+    changed = true;
+    return { ...link, href: '#', children };
+  };
+  const items = menuItems.map(kept);
+  return changed ? items : menuItems;
+}
+
 /**
  * The owner's menu, or `null` (the header then lists the site's pages) when hiding `hiddenPaths` leaves
  * it with nothing: an empty one would keep a phone's menu button that opens on nothing. A menu the
@@ -101,7 +128,7 @@ export function menuWithALink<T extends MenuLink>(menuItems: T[] | null | undefi
   // As the engine drops them: a hidden link goes with its children, a heading goes with its last child.
   const isDrawn = ({ href, children }: MenuLink): boolean => {
     if (!href || href === '#') return !children?.length || children.some(isDrawn);
-    return HAS_SCHEME.test(href) || !hidden.has(pathKey(href));
+    return !pointsAt(href, hidden);
   };
   return menuItems.some(isDrawn) ? menuItems : null;
 }

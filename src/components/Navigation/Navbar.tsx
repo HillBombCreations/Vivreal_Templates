@@ -3,8 +3,8 @@ import type { HeroSection, PageConfig as RendererPageConfig } from '@hillbombcre
 import { getSiteData } from '@/lib/api/siteData';
 import { getSignedUrl } from '@/lib/api/media';
 import { menuPageConfigs, toRendererSocialLinks } from '@/lib/api/composition/rendererSiteData';
-import { menuWithALink } from '@/lib/seo/deadMenuPaths';
-import { getMenuHiddenPaths } from '@/lib/seo/getMenuHiddenPaths';
+import { keepLiveHeadings, menuWithALink } from '@/lib/seo/deadMenuPaths';
+import { getDeadMenuPaths, getMenuHiddenPaths } from '@/lib/seo/getMenuHiddenPaths';
 import NavbarChrome from './NavbarChrome';
 
 /**
@@ -109,6 +109,7 @@ const Navbar = async ({
   // mirror of the renderer's, the same cast as the line above.
   const navItems = deriveNav(menuPageConfigs(siteData) as unknown as RendererPageConfig[]);
   const hiddenPaths = await getMenuHiddenPaths();
+  const menuItems = keepLiveHeadings(siteData?.navigation?.menuItems, await getDeadMenuPaths());
 
   return (
     <NavbarChrome
@@ -126,7 +127,7 @@ const Navbar = async ({
       navItems={navItems}
       accentColor={siteData?.primary}
       pageConfigs={pageConfigs}
-      menuItems={menuWithALink(siteData?.navigation?.menuItems, hiddenPaths)}
+      menuItems={menuWithALink(menuItems, hiddenPaths)}
       cta={siteData?.navigation?.cta ?? null}
       secondaryCta={siteData?.navigation?.secondaryCta ?? null}
       headerStyle={siteData?.navigation?.headerStyle ?? null}
