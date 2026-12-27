@@ -32,8 +32,9 @@
  * site's keys are held is remembered on those keys for `FAILED_READ_MEMORY_MS`, and `credentialsFor`
  * answers from them at once instead of waiting for the same read again. `resolve` never looks at that
  * memory: the next request reads the host itself, so a recovered, moved, parked or deleted host shows
- * as soon as it did before. The memory never touches the held answer's age, is ignored once that
- * answer is 15 minutes old, and is never kept for a host with no answer to serve.
+ * as soon as it did before. The memory never touches the held answer's age and is never kept for a host
+ * with no answer to serve: once the held answer is 15 minutes old it answers "no keys", at once too
+ * (TPL-HELD-AGES-OUT), so an answer that ages out inside a request costs no caller a second wait.
  *
  * TPL-PEEK-PARKED (delta 5, review N1): `peekParked(host)` answers from the held entry WITHOUT
  * refreshing it when one is held, whatever its age, and reads once only when none is. The parked
@@ -323,7 +324,7 @@ export function createSiteResolver(deps: ResolverDeps, internals: ResolverIntern
     const age = deps.now() - held.at;
     if (age >= HOST_TTL_MS) {
       const failedLately = held.failedAt !== undefined && deps.now() - held.failedAt < FAILED_READ_MEMORY_MS;
-      if (failedLately && age < LAST_KNOWN_MS) return held.value;
+      if (failedLately) return age < LAST_KNOWN_MS ? held.value : null;
       const found = await lookup(held.host);
       if (!found || found.lastKnown) noteFailedRead(siteId);
     }

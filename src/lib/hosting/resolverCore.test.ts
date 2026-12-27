@@ -570,8 +570,17 @@ test('SC-1 REFUSE: a remembered failure never lengthens the held answer: 15 minu
   const last = await t.run(t.resolver.resolve(HOST)); // read again at 14 min 50 s, cut at 14 min 53 s
   assert.deepEqual([last.value.kind, last.ms], ['site', 3_000]);
   t.jump(7_000); // 15 min exactly, 7 s after that failure
-  assert.deepEqual(await t.run(t.resolver.credentialsFor(SITE_A)), { value: null, ms: 6_100 }, 'read again on the cold deadline, then none');
+  for (let caller = 1; caller <= 5; caller += 1) {
+    assert.deepEqual(await t.run(t.resolver.credentialsFor(SITE_A)), { value: null, ms: 0 }, `caller ${caller}: no keys, and no second wait`);
+  }
   assert.equal((await t.run(t.resolver.resolve(HOST))).value.kind, 'unavailable');
+});
+
+test('TPL-HELD-AGES-OUT ALLOW: with no failure remembered, keys 15 minutes old are read again, and a recovered answer is used', async () => {
+  const t = await heldPastTtl();
+  t.setFleet(rekeyed);
+  t.jump(LAST_KNOWN_MS);
+  assert.equal((await t.run(t.resolver.credentialsFor(SITE_A))).value?.apiKey, KEY_A2);
 });
 
 test('SC-1 REFUSE: 30 s after a failed read a later caller reads again, and a recovered answer is used', async () => {
