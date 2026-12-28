@@ -16,12 +16,12 @@ const refusedCart = () =>
 async function buttons(): Promise<{ remove: string[]; removeRefused: string[] }> {
   const html = await refusedCart();
   return {
-    remove: classTokens(buttonTagBefore(html, 'aria-label="Remove item"')),
+    remove: classTokens(buttonTagBefore(html, 'aria-label="Remove Sourdough loaf"')),
     removeRefused: classTokens(buttonTagBefore(html, ">Remove from cart<")),
   };
 }
 
-test("F813 ALLOW: Remove item is 44 by 44 and Remove from cart 44 tall", async () => {
+test("F813 ALLOW: the line's Remove is 44 by 44 and Remove from cart 44 tall", async () => {
   const { remove, removeRefused } = await buttons();
   assert.ok(remove.includes("h-11") && remove.includes("w-11"), remove.join(" "));
   assert.ok(removeRefused.includes("h-11"), removeRefused.join(" "));

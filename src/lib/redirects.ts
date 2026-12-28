@@ -16,6 +16,8 @@
  * `permanentRedirect()`.
  */
 
+import { trimEndSlashes } from './trimSlashes.ts';
+
 export interface SiteRedirect {
   from: string;
   to: string;
@@ -31,7 +33,7 @@ export interface SiteRedirect {
  */
 function normalizePath(path: string): string {
   if (typeof path !== 'string' || !path) return '/';
-  const base = path.split(/[?#]/)[0].replace(/\/+$/, '');
+  const base = trimEndSlashes(path.split(/[?#]/)[0]);
   const withSlash = base.startsWith('/') ? base : `/${base}`;
   return withSlash === '' ? '/' : withSlash;
 }

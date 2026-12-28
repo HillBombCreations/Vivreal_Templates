@@ -34,6 +34,7 @@ import { startAwakeTimeout } from './awakeTimeout.ts';
 import { resolveSiteOrigin } from './og/siteOrigin.ts';
 import { CHECKOUT_RESULT_SLUGS } from './pages/builtInPages.ts';
 import { isDemoSite } from './seo/demoSafety.ts';
+import { trimEndSlashes } from './trimSlashes.ts';
 
 const CLIENT_API_URL = process.env.NEXT_PUBLIC_CLIENT_API || 'https://client.vivreal.io';
 // Release E (hosting design 6.3): the site id and key come from the caller (`getEdgeSiteMap(site)`, the
@@ -348,7 +349,7 @@ export function isLiveContentPath(pathname: string, slugs: Set<string>): boolean
  * — NOT a re-implementation of `resolveRedirect`'s exact-match logic (that
  * stays in `@/lib/redirects`, reused as-is). */
 function normalizeForCompare(path: string): string {
-  const withoutTrailingSlash = path.replace(/\/+$/, '');
+  const withoutTrailingSlash = trimEndSlashes(path);
   return withoutTrailingSlash === '' ? '/' : withoutTrailingSlash;
 }
 

@@ -120,6 +120,11 @@ test("ALLOW (words): every string Templates' cart drew reads word for word in th
   assert.equal(fn("cartItemCount")(3), "3 items");
   assert.equal(fn("cartDeliverWithin")(10), "We deliver within 10 miles.");
   assert.equal(fn("cartPickupWhen")("Sat, Dec 13, 10:00 AM"), "Pickup Sat, Dec 13, 10:00 AM");
+  // Engine 1.112.0: a line's three buttons name their line; a line with no name keeps the plain words pinned above.
+  assert.equal(fn("cartRemoveLine")("Blue mug"), "Remove Blue mug");
+  assert.equal(fn("cartOneFewer")("Blue mug"), "One fewer Blue mug");
+  assert.equal(fn("cartOneMore")("Blue mug"), "One more Blue mug");
+  assert.deepEqual([fn("cartRemoveLine")(""), fn("cartOneFewer")(" "), fn("cartOneMore")(undefined)], ["Remove item", "Decrease quantity", "Increase quantity"]);
 });
 
 test("REFUSE (words): a changed word is caught (control)", async () => {
@@ -154,13 +159,13 @@ test("ALLOW and REFUSE (P4): the quoted price, the struck old price, the sale's 
     new RegExp(`<span class="sr-only">Was </span><s class="${escapeRegExp(CART_MUTED_LABEL)}">\\$9\\.00</s> <span class="sr-only">Now </span>\\$7\\.00`),
   );
   assert.ok(html.includes(">Winter sale<"));
-  assert.match(buttonTagBefore(html, 'aria-label="Increase quantity"'), /\bdisabled=""/, "Increase is off at the cap");
+  assert.match(buttonTagBefore(html, 'aria-label="One more Sourdough loaf"'), /\baria-disabled="true"/, "Increase is off at the cap");
   const listed = cartWindowLines(items, null, { loaf: { ...cart.loaf, stock: 9 } } as unknown as Cart, "No shipping");
   assert.equal(listed[0].priceWas, null);
   assert.equal(listed[0].priceEach, 9, "the list price, through the tolerant parser");
   const plain = await drawCart({ lines: listed });
   assert.ok(!plain.includes("<s ") && !plain.includes("Winter sale"), "nothing struck, no sale name");
-  assert.doesNotMatch(buttonTagBefore(plain, 'aria-label="Increase quantity"'), /\bdisabled=""/, "below the cap, Increase is on");
+  assert.doesNotMatch(buttonTagBefore(plain, 'aria-label="One more Sourdough loaf"'), /\bdisabled=""|\baria-disabled=/, "below the cap, Increase is on");
   assert.ok(plain.includes(">No shipping<"), "the line's shipping words, as the dialog decided them");
   assert.ok(!(await drawCart({ lines: [{ ...listed[0], shippingNote: null }] })).includes("shipping<"), "null draws no shipping words");
 });

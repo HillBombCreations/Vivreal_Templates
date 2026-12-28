@@ -39,9 +39,10 @@ test('REFUSE (F-C7): an agreeing page sends nothing', () => {
   assert.equal(displayMismatchReport(undefined, { siteId: 's', slug: 'menu' }), null);
 });
 
-test('F-C7: an unset displayAs on a non-cards block is a mismatch (it draws a card grid)', () => {
-  const report = displayMismatchReport(page([layout('b3', 'list')]), { siteId: 's', slug: 'x' });
-  assert.deepEqual(report?.capture.extra.rows, [{ blockId: 'b3', dispatchId: 'list', displayAs: null }]);
+test('REFUSE (F-C7): an unset displayAs is no mismatch, the block draws its own type', () => {
+  assert.equal(displayMismatchReport(page([layout('b3', 'list')]), { siteId: 's', slug: 'x' }), null);
+  const report = displayMismatchReport(page([layout('b3', 'list', 'cards')]), { siteId: 's', slug: 'x' });
+  assert.deepEqual(report?.capture.extra.rows, [{ blockId: 'b3', dispatchId: 'list', displayAs: 'cards' }], 'control: a list shown as cards is one');
 });
 
 // B2 (review of #190): the fleet renders per request, so the call site sends

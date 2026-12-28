@@ -335,8 +335,12 @@ test("the form-page arm the renderer added cannot reach Templates' band", () => 
  * site that renders the band today must keep rendering exactly this, or the
  * adoption is not a refactor.
  */
+/*
+ * Engine 1.112.0 (HEADER-OVER-HERO-TITLE): the band's own top room grows to the header's height where a tall header
+ * would sit on the page's title. On every other site `--vr-header-clear` is unset or smaller, and the room is as before.
+ */
 const LIGHT_HTML =
-  '<div class="content-grid pt-28 pb-0">' +
+  '<div class="content-grid pt-28 pb-0" style="padding-top:max(7rem, var(--vr-header-clear, 0px))">' +
   '<header class="mb-8">' +
   '<h1 class="text-3xl md:text-4xl font-bold tracking-tight" style="color:var(--text-primary)">About us</h1>' +
   '<p class="mt-2 text-lg text-muted-foreground">Who we are</p>' +
@@ -362,7 +366,7 @@ const LIGHT_HTML =
 const DARK_HTML =
   '<div style="background:linear-gradient(135deg, #0f1729, ' +
   'color-mix(in srgb, #0f1729 88%, var(--primary, #111)))">' +
-  '<div class="content-grid pt-32 pb-16 text-center">' +
+  '<div class="content-grid pt-32 pb-16 text-center" style="padding-top:max(8rem, var(--vr-header-clear, 0px))">' +
   '<h1 class="text-3xl md:text-5xl font-bold tracking-tight" ' +
   'style="color:var(--vr-on-dark, var(--text-inverse, #ffffff));font-family:var(--font-display)">About us</h1>' +
   '<p class="mt-4 text-base md:text-lg max-w-2xl mx-auto leading-relaxed" ' +

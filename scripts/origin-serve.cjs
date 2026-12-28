@@ -21,6 +21,13 @@
  * it holds one, which is better than a page with a part missing, and only a visitor it has no copy for sees this one.
  * When its list loaded this time it is the whole page, and leaves as the uncached 200 it is.
  *
+ * ENCODED-DOTS-OTHER-SITE: a part of an address that is only dots is refused here. The edge puts the business's own host
+ * in front (`/_h/<host>/...`), and whoever reads the whole as a web address takes `%2e%2e` for `..`, so
+ * `/%2e%2e/<another host>/` showed that business's page under this one's address. The adapter reads it so before this
+ * server is asked: `req.url` holds no dots any more (nor a `\`), and only its `x-amzn-request-context` header still says
+ * what was sent. So both are judged: the header for what the adapter worked out, `req.url` for what it leaves alone
+ * (dots encoded twice, an encoded slash) and for Next, which reads it after this.
+ *
  * It also starts the clock on a process's first requests (site-server capacity T5, plan S25): Next's standalone server
  * listens before it runs `register()`, so the first request can arrive before any app code. Each of the first
  * STAMP_LIMIT requests is stamped here (arrival, head written, `end()` called) and handed to the sink that
@@ -46,6 +53,7 @@ let clockNow = () => performance.now();
 /** How many renders showed a failed list: ListLoadFailedNotice.tsx adds one each time (the parity is tested). */
 const LIST_FAILED = Symbol.for('vivreal.origin.listFailed');
 const SHOWS_FAILED_LISTS = Symbol.for('vivreal.origin.showsFailedLists');
+const REFUSES_DOTS = Symbol.for('vivreal.origin.refusesDots');
 /** The query key that asks for a page's per-request twin: RENDER_AGAIN_KEY in `src/lib/hosting/gate.ts` (the parity is tested). */
 const RENDER_AGAIN_KEY = 'vr-again';
 /** On the notice's own element: a second page that shows it still has a part missing. */
@@ -255,12 +263,75 @@ function showFailedLists(proto = http.Server.prototype, target = globalThis) {
   proto[SHOWS_FAILED_LISTS] = true;
 }
 
-module.exports = { cacheControlFor, install, stampRequests, showFailedLists, LIST_FAILED, RENDER_AGAIN_KEY, STALE_IF_ERROR, STAMP_LIMIT, TIMING_SINK };
+/** The answer for an address that is never a page: NEVER_A_PAGE_* in `src/lib/neverAPagePath.ts` (the parity is tested). */
+const NEVER_A_PAGE = {
+  status: 404,
+  headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'private, no-cache, no-store, max-age=0, must-revalidate' },
+  body: 'Not found',
+};
+
+/** `path` with every `%XX` read, also one that another one spells (`%252e`). One walk: a code is read as soon as it is whole. */
+function fullyDecoded(path) {
+  const out = [];
+  for (const char of path) {
+    out.push(char);
+    while (out.length > 2 && out[out.length - 3] === '%') {
+      const code = out[out.length - 2] + out[out.length - 1];
+      if (!/^[0-9a-f]{2}$/i.test(code)) break;
+      out.length -= 3;
+      out.push(String.fromCharCode(parseInt(code, 16)));
+    }
+  }
+  return out.join('');
+}
+
+/**
+ * Whether a part of the path is only dots, plain or encoded. A backslash ends a part as a slash does, and a tab or a
+ * line break is no character at all: what reads an address drops them.
+ */
+function hasDotPart(path) {
+  return fullyDecoded(path).replace(/[\t\r\n]/g, '').split(/[/\\]/).some((part) => /^\.+$/.test(part));
+}
+
+/** The same for an address, up to its query. */
+function hasDotSegment(url) {
+  return hasDotPart(url.split(/[?#]/, 1)[0]);
+}
+
+/**
+ * The path as the visitor sent it, from the header the Lambda Web Adapter writes itself on every request (a visitor's own
+ * copy is replaced). It is a path alone, decoded once already, so a `?` or `#` in it is part of a name and ends nothing.
+ * Empty when no adapter stands in front (a front door, a local run) or the header does not say.
+ */
+function sentPath(req) {
+  try {
+    const path = JSON.parse(req.headers['x-amzn-request-context'])?.http?.path;
+    return typeof path === 'string' ? path : '';
+  } catch {
+    return ''; // no header, or not JSON: `req.url` is judged on its own
+  }
+}
+
+/** Patch a Server prototype, once, so such an address is answered before anything else reads the request. */
+function refuseDotSegments(proto = http.Server.prototype) {
+  if (proto[REFUSES_DOTS]) return;
+  const emit = proto.emit;
+  proto.emit = function emitRefusing(event, req, res) {
+    if (event !== 'request' || !(hasDotSegment(req.url) || hasDotPart(sentPath(req)))) return emit.apply(this, arguments);
+    res.writeHead(NEVER_A_PAGE.status, NEVER_A_PAGE.headers);
+    res.end(NEVER_A_PAGE.body);
+    return true;
+  };
+  proto[REFUSES_DOTS] = true;
+}
+
+module.exports = { cacheControlFor, hasDotSegment, install, refuseDotSegments, stampRequests, showFailedLists, LIST_FAILED, RENDER_AGAIN_KEY, STALE_IF_ERROR, STAMP_LIMIT, TIMING_SINK };
 
 if (require.main === module) {
   install();
   showFailedLists();
   stampRequests();
+  refuseDotSegments();
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- Next's standalone server, started after the patch
   require('./server.js');
 }

@@ -29,7 +29,8 @@ const PREFERRED_IMAGE_FIELDS = ['image', 'productImage', 'photo', 'avatar', 'thu
  * this, a row with a video and no `image` would get the video's (or a
  * captions file's) URL as its picture. The fields themselves reach the
  * renderer's `readRowVideo` untouched through `raw`, already signed by
- * VR_Client_API.
+ * VR_Client_API; `fieldsWithVideo` hands an uploaded `video` to the video
+ * sections.
  */
 const NON_IMAGE_MEDIA_FIELDS: ReadonlySet<string> = new Set([
   'video',
@@ -130,6 +131,30 @@ function isoDate(value: unknown): string | undefined {
   return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
 }
 
+/** The fields the engine's video sections read an address from, each before the row's own file. */
+const VIDEO_ADDRESS_FIELDS = ['url', 'videoUrl', 'src', 'embedUrl', 'youtubeUrl'] as const;
+/**
+ * The longest video address read for its ending: on a very long one that check's time grows with the square. Our own
+ * signed ones stay under 2,030 (a key is 512 bytes at most, VR_Client_API `isSafeMediaKey`, three characters each
+ * when encoded). Asked of a text only: the stored value can be a list, whose length counts its entries.
+ */
+const LONGEST_ADDRESS = 2048;
+/** The files the engine plays (`parseEmbed`; the parity is tested). It puts any other address in a frame. */
+const PLAYS = /\.(?:mp4|mov|m4v|webm|3gp|3g2)(\?[^#]*)?(?:#.*)?$/i;
+
+/**
+ * The row's fields as a section reads them. A video uploaded into the field `video` of a row with no picture and no
+ * typed address is handed on as `videoUrl`, where the engine's video sections look for one: it is no picture (C12), so
+ * without this nothing played it (UPLOADED-VIDEO-FIELD). Every other row's fields are the stored ones.
+ */
+function fieldsWithVideo(objectValue: Record<string, unknown>, imageUrl: string, source: ContentItem['source']): Record<string, unknown> {
+  if (imageUrl || source !== 'collection') return objectValue;
+  if (VIDEO_ADDRESS_FIELDS.some((field) => typeof objectValue[field] === 'string' && objectValue[field].trim())) return objectValue;
+  const videoUrl = getSignedUrl(objectValue.video);
+  const plays = typeof videoUrl === 'string' && videoUrl.length <= LONGEST_ADDRESS && PLAYS.test(videoUrl);
+  return plays ? { ...objectValue, videoUrl } : objectValue;
+}
+
 /**
  * Map a raw API object to the unified ContentItem shape.
  */
@@ -174,6 +199,6 @@ export function toContentItem(
     tags,
     source,
     integrationType,
-    raw: objectValue as Record<string, unknown>,
+    raw: fieldsWithVideo(objectValue, imageUrl, source),
   };
 }

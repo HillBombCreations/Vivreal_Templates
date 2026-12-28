@@ -180,7 +180,7 @@ test('[N1 ALLOW] an untreated band page keeps its bytes: no element added', () =
   const page = bandPage();
   assert.equal(pageWrapperStyle(page, SITE), undefined);
   const before = renderToStaticMarkup(TitleBand({ page })) + html(liveBody(page));
-  assert.ok(before.startsWith('<div class="content-grid pt-28 pb-0">'), 'control: the band renders first');
+  assert.ok(before.startsWith('<div class="content-grid pt-28 pb-0" style="padding-top:max(7rem, var(--vr-header-clear, 0px))">'), 'control: the band renders first');
   assert.equal(shell(page), before);
   // A round-trip empty palette and a palette with nothing readable are untreated too.
   assert.equal(pageWrapperStyle(bandPage({ palette: {} }), SITE), undefined);
@@ -190,7 +190,8 @@ test('[N1 ALLOW] an untreated band page keeps its bytes: no element added', () =
 test('[N1 ALLOW] a chosen page background puts the band on that background, as the Studio does', () => {
   const page = bandPage({ background: 'primary' });
   const style = firstTagStyle(shell(page));
-  assert.ok(style?.includes('background-color:var(--primary)'), `the band is not on the chosen background: ${style}`);
+  // Engine 1.112.0 writes the engine's own default beside the site's colour, so a site that stored none still paints one.
+  assert.ok(style?.includes('background-color:var(--primary, #365b99)'), `the band is not on the chosen background: ${style}`);
   assert.ok(style?.includes('--text-primary:var(--text-inverse, #ffffff)'), 'the band title does not read the inverse ink on an accent page');
 });
 

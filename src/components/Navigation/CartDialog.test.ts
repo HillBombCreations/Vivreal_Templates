@@ -185,7 +185,7 @@ test("QA-W2-1: the bag caps quantity at stock, disables + at the cap, and handle
 // the bag wraps to at most two lines; it used to be cut to one (`truncate`).
 // The drawn element whose only child is the line's name, whatever else it carries.
 const LONG_NAME = "Sourdough loaf with toasted sesame, rosemary and flaky sea salt, sliced";
-const lineName = (html: string) => /<div data-cart-line-name=""[^>]*\bclass="([^"]*)"[^>]*>([^<]*)<\/div>/.exec(html);
+const lineName = (html: string) => /<div [^>]*\bdata-cart-line-name=""[^>]*\bclass="([^"]*)"[^>]*>([^<]*)<\/div>/.exec(html);
 const longLine = () =>
   drawCart({ lines: [{ id: "loaf", name: LONG_NAME, priceEach: 9, quantity: 1, priceWas: null, atCap: false, shippingNote: null }] });
 

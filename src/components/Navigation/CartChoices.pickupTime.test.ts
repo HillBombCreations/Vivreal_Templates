@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { readCartSettings } from "../../lib/cart/cartSettings.ts";
 import { cartWindowChoices, type CartChoicesInput } from "../../lib/cart/cartWindow.ts";
-import { CART_FIELD_LINE, CART_LINE, CART_MUTED_LABEL, choicesInput, classTokens, drawCart, renderCartChoices } from "../../testSupport/cartWindowRender.ts";
+import { CART_FIELD_LINE, CART_LINE, CART_MUTED_LABEL, choicesInput, classTokens, drawCart, engineSource, renderCartChoices } from "../../testSupport/cartWindowRender.ts";
 
 /** The cart panel's own text colour, which each option sets back. */
 const CART_TEXT = "text-[var(--text-primary,#0b1220)]";
@@ -61,12 +61,14 @@ test("REFUSE (F428): the closed box has the ZIP box's height, border, radius, fo
   const zip = await zipClasses();
   // Control: the ZIP box is read, and carries the look being copied (engine 1.106.0: its line and focus ring from the
   // site's tokens, 4fafe24). Engine 1.106.3 (ENG-7, D-W2-22) moved the cart's boxes from h-10 to h-11, a 44 px press
-  // target (TPL-6's pin): the control follows the engine's height, and the select must still match it.
-  for (const look of ["h-11", "rounded-xl", CART_FIELD_LINE, FOCUS_LINE, "disabled:opacity-60"]) {
+  // target (TPL-6's pin): the control follows the engine's height, and the select must still match it. Engine 1.112.0
+  // keeps the keyboard's place in a box that is off for a moment: the ZIP box is read-only then, the select says so.
+  for (const look of ["h-11", "rounded-xl", CART_FIELD_LINE, FOCUS_LINE, "read-only:opacity-60"]) {
     assert.ok(zip.includes(look), `control: the ZIP box has ${look}`);
   }
-  // flex-1 sits it beside its button; px-3 becomes pl-3 plus room for the chevron; a select shows no placeholder.
-  const layoutOnly = new Set(["flex-1", "px-3", ZIP_PLACEHOLDER]);
+  // flex-1 and min-w-0 (engine 1.112.0, ZIP-ROW-320) sit it beside its button inside a 320 screen, and the select has a
+  // row of its own; px-3 becomes pl-3 plus room for the chevron; a select shows no placeholder.
+  const layoutOnly = new Set(["flex-1", "min-w-0", "px-3", ZIP_PLACEHOLDER, "read-only:opacity-60"]);
   // Engine 1.106.0 (4fafe24) gives a text field the 62% line and this select the cart's 14% line, so the closed box's
   // line no longer equals the ZIP box's. The rest of F428's look still matches; the line is an engine find for 1.106.1
   // (both boxes are fields and need the same readable boundary), recorded in #234's known reds, not changed here.
@@ -77,6 +79,7 @@ test("REFUSE (F428): the closed box has the ZIP box's height, border, radius, fo
   for (const look of zip.filter((c) => !layoutOnly.has(c) && !engineLineFind.has(c))) {
     assert.ok(select.includes(look), `the select has the ZIP box's ${look}`);
   }
+  assert.ok(select.includes("aria-disabled:opacity-60"), "the select dims as the ZIP box does while it is off");
   assert.ok(select.includes("h-10"), "the select is still h-10 (the ENG-7 engine find above)");
   assert.ok(select.includes("border") && select.includes(CART_LINE), "the select's line is the cart's 14% line (the engine find above)");
   assert.ok(select.includes("pl-3"), "the same left padding as the ZIP box");
@@ -99,7 +102,7 @@ test("REFUSE (F428): a chevron is drawn in the box, hidden from screen readers a
   for (const c of ["lucide-chevron-down", "pointer-events-none", "absolute"]) assert.ok(chevronClasses.includes(c), `the chevron has ${c}`);
   // Visibly disabled with the select it sits on.
   assert.ok((await selectClasses(null)).includes("peer"), "the select is the chevron's peer");
-  assert.ok(chevronClasses.some((c) => c.startsWith("peer-disabled:")), "the chevron dims with a disabled select");
+  assert.ok(chevronClasses.some((c) => c.startsWith("peer-aria-disabled:")), "the chevron dims with a disabled select");
 });
 
 test('REFUSE (F428): "Pick a time" is muted until a time is picked, and the open list is not', async () => {
@@ -121,7 +124,9 @@ test("ALLOW (F428): the words, the label and what a pick does are unchanged", as
   assert.match(block, /<option value="2026-11-17T16:00:00\.000Z"[^>]*>10:00 AM<\/option>/);
   assert.match(html, /<div class="mt-1\.5 text-xs font-semibold">Pickup [^<]+<\/div>/, "the chosen time is said back");
   assert.doesNotMatch(await pickup(null), /class="mt-1\.5 text-xs font-semibold">Pickup /, "control: nothing said before a pick");
-  assert.match(selectOpening(await pickup(null, { disabled: true })), /\bdisabled=""/, "no time is picked while checkout is starting");
+  assert.match(selectOpening(await pickup(null, { disabled: true })), /\baria-disabled="true"/, "no time is picked while checkout is starting");
+  assert.doesNotMatch(selectOpening(await pickup(null)), /disabled=/, "control: the select is live before that");
+  assert.match(engineSource("chrome/CartChoices.js"), /if \(!disabled\)\s*onPickupAt\?\.\(e\.target\.value \|\| null\)/, "a pick made while checkout is starting goes nowhere");
   // F429 part 2 (release C): a day with no times is never offered (`pickupDaysOffered`, cartSettings.test.ts).
   assert.equal(html.indexOf("No pickup times this day"), -1, "no empty day is drawn to explain");
 });

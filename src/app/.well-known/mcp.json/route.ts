@@ -5,9 +5,9 @@
  * using this site's per-site API_KEY from Amplify env vars.
  *
  * Agents discover this server via `https://<customer-domain>/.well-known/mcp.json`.
- * The descriptor returned to the agent embeds the same API_KEY as a bearer-style
- * token (see plan-mcp-boundary-and-auth.md §5b) — the key is a rate-limit /
- * revocation handle, not a security boundary.
+ * The key goes to VR_Client_API only, and the visitor never gets it: the descriptor
+ * that comes back holds the server's name and versions, the site's public details and
+ * its list of tools (VR_Client_API `src/api/site/mcpDescriptor.js`), and no key.
  *
  * Auth header sent to VR_Client_API must be the RAW API_KEY (no "Bearer" prefix);
  * VR_Client_Auth does exact-match lookup against `groups.apiKey`.
