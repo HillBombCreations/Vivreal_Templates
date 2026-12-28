@@ -45,8 +45,8 @@
  *     emits `[a-z0-9-]` only). Hence `wp-config.` with the dot: bare
  *     `wp-config` would catch `/wp-configuration-guide`. `.well-known` is not
  *     listed, it is a real route.
- *   - A percent-encoded probe (`/x%2Ephp`) matches neither rule and keeps the
- *     page layer's behaviour. That fails safe.
+ *   - An extension written with an encoded dot (`/x%2Ephp`) matches neither rule
+ *     and keeps the page layer's behaviour. That fails safe.
  *
  * Plain `.ts`, no Next import, so the node test runner loads it directly.
  */
@@ -76,7 +76,9 @@ const PROBE_FIRST_SEGMENT_PREFIXES: readonly string[] = Object.freeze(['wp-confi
  *     route: llms.txt, mcp.json). The portal's `nameToSlug` emits
  *     `[a-z0-9-]` only and the 2026-10-19 census found zero stored slugs with
  *     a `.` at all, so a leading dot is never a page. Covers `.env*`,
- *     `.git/`, `.DS_Store` and the rest without listing them.
+ *     `.git/`, `.DS_Store` and the rest without listing them, the dot plain or
+ *     encoded (`%2e`). A part that is only dots never gets this far: the server
+ *     refuses it as sent (`scripts/origin-serve.cjs`, `refuseDotSegments`).
  *   - a segment ending `.lock`, or named as a package-manager manifest or
  *     lockfile (npm, pnpm, yarn, bun, composer, bundler). They live in the
  *     repo, never in `public/`, so no site serves one at any depth.
@@ -101,7 +103,11 @@ const SOURCE_MAP_SUFFIX = '.map';
 const NEXT_STATIC_PREFIX = '/_next/static/';
 const WELL_KNOWN_SEGMENT = '.well-known';
 
-function isProbeSegment(segment: string): boolean {
+/** A dot written as its code, once or more times over (the segments are lower case). */
+const ENCODED_DOT = /%(?:25)*2e/g;
+
+function isProbeSegment(written: string): boolean {
+  const segment = written.replace(ENCODED_DOT, '.');
   if (segment.startsWith('.') && segment !== WELL_KNOWN_SEGMENT) return true;
   return PROBE_SEGMENT_NAMES.has(segment) || segment.endsWith(PROBE_SEGMENT_SUFFIX);
 }

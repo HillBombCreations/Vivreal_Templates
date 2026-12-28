@@ -21,6 +21,10 @@
  * it holds one, which is better than a page with a part missing, and only a visitor it has no copy for sees this one.
  * When its list loaded this time it is the whole page, and leaves as the uncached 200 it is.
  *
+ * ENCODED-DOTS-OTHER-SITE: a part of an address that is only dots is refused here, the last place where the address is
+ * still as it was sent. The edge puts the business's own host in front (`/_h/<host>/...`) and Next reads the whole as a
+ * web address, where `%2e%2e` is `..`, so `/%2e%2e/<another host>/` showed that business's page under this one's address.
+ *
  * It also starts the clock on a process's first requests (site-server capacity T5, plan S25): Next's standalone server
  * listens before it runs `register()`, so the first request can arrive before any app code. Each of the first
  * STAMP_LIMIT requests is stamped here (arrival, head written, `end()` called) and handed to the sink that
@@ -46,6 +50,7 @@ let clockNow = () => performance.now();
 /** How many renders showed a failed list: ListLoadFailedNotice.tsx adds one each time (the parity is tested). */
 const LIST_FAILED = Symbol.for('vivreal.origin.listFailed');
 const SHOWS_FAILED_LISTS = Symbol.for('vivreal.origin.showsFailedLists');
+const REFUSES_DOTS = Symbol.for('vivreal.origin.refusesDots');
 /** The query key that asks for a page's per-request twin: RENDER_AGAIN_KEY in `src/lib/hosting/gate.ts` (the parity is tested). */
 const RENDER_AGAIN_KEY = 'vr-again';
 /** On the notice's own element: a second page that shows it still has a part missing. */
@@ -255,12 +260,53 @@ function showFailedLists(proto = http.Server.prototype, target = globalThis) {
   proto[SHOWS_FAILED_LISTS] = true;
 }
 
-module.exports = { cacheControlFor, install, stampRequests, showFailedLists, LIST_FAILED, RENDER_AGAIN_KEY, STALE_IF_ERROR, STAMP_LIMIT, TIMING_SINK };
+/** The answer for an address that is never a page: NEVER_A_PAGE_* in `src/lib/neverAPagePath.ts` (the parity is tested). */
+const NEVER_A_PAGE = {
+  status: 404,
+  headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'private, no-cache, no-store, max-age=0, must-revalidate' },
+  body: 'Not found',
+};
+
+/** `path` with every `%XX` read, also one that another one spells (`%252e`). One walk: a code is read as soon as it is whole. */
+function fullyDecoded(path) {
+  const out = [];
+  for (const char of path) {
+    out.push(char);
+    while (out.length > 2 && out[out.length - 3] === '%') {
+      const code = out[out.length - 2] + out[out.length - 1];
+      if (!/^[0-9a-f]{2}$/i.test(code)) break;
+      out.length -= 3;
+      out.push(String.fromCharCode(parseInt(code, 16)));
+    }
+  }
+  return out.join('');
+}
+
+/** Whether a part of the address, up to its query, is only dots, plain or encoded. A backslash ends a part as a slash does. */
+function hasDotSegment(url) {
+  return fullyDecoded(url.split(/[?#]/, 1)[0]).split(/[/\\]/).some((part) => /^\.+$/.test(part));
+}
+
+/** Patch a Server prototype, once, so such an address is answered before anything else reads the request. */
+function refuseDotSegments(proto = http.Server.prototype) {
+  if (proto[REFUSES_DOTS]) return;
+  const emit = proto.emit;
+  proto.emit = function emitRefusing(event, req, res) {
+    if (event !== 'request' || !hasDotSegment(req.url)) return emit.apply(this, arguments);
+    res.writeHead(NEVER_A_PAGE.status, NEVER_A_PAGE.headers);
+    res.end(NEVER_A_PAGE.body);
+    return true;
+  };
+  proto[REFUSES_DOTS] = true;
+}
+
+module.exports = { cacheControlFor, hasDotSegment, install, refuseDotSegments, stampRequests, showFailedLists, LIST_FAILED, RENDER_AGAIN_KEY, STALE_IF_ERROR, STAMP_LIMIT, TIMING_SINK };
 
 if (require.main === module) {
   install();
   showFailedLists();
   stampRequests();
+  refuseDotSegments();
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- Next's standalone server, started after the patch
   require('./server.js');
 }

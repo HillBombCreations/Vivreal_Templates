@@ -13,6 +13,7 @@
   { "path": "/package.json", "class": "probe" },
   { "path": "/static/app.js.map", "class": "probe" },
   { "path": "//.env", "class": "probe" },
+  { "path": "/%2e%2e/b.example.test/about", "class": "probe" },
   { "path": "//backend/config/stripe.js", "class": "slash" },
   { "path": "/shop//item", "class": "slash" },
   { "path": "/%c0", "class": "undecodable" },

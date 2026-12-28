@@ -5,10 +5,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { cacheControlFor, install, showFailedLists, LIST_FAILED, RENDER_AGAIN_KEY, STALE_IF_ERROR } = require('./origin-serve.cjs');
+const { cacheControlFor, hasDotSegment, install, refuseDotSegments, showFailedLists, LIST_FAILED, RENDER_AGAIN_KEY, STALE_IF_ERROR } = require('./origin-serve.cjs');
 
 const ISR = 's-maxage=300, stale-while-revalidate=31535700';
 const DYNAMIC = 'private, no-cache, no-store, max-age=0, must-revalidate';
@@ -262,4 +263,73 @@ test('TPL-ISR-LIST-500: the app and the wrapper agree on the count, the key and 
   assert.match(notice, /countFailedList\(\);\s*await bailOutOfCachingDegradedRender\(\);/);
   assert.match(notice, /data-list-load-failed=""/);
   assert.match(readFileSync(new URL('./origin-serve.cjs', import.meta.url), 'utf8'), /install\(\);\s*showFailedLists\(\);\s*stampRequests\(\);/);
+});
+
+/* ── ENCODED-DOTS-OTHER-SITE: `/%2e%2e/<another host>/` climbs out of the host's folder when it is read as an address ─ */
+
+/** A server that reads its request's address as Next does, behind the wrapper; `send` puts a path on the socket byte for byte. */
+async function addressServer(t) {
+  const reached = [];
+  const server = http.createServer((req, res) => {
+    const { pathname } = new URL(req.url, 'http://h');
+    reached.push(pathname);
+    res.end(`host ${pathname.split('/')[2]}`);
+  });
+  const own = Object.create(http.Server.prototype);
+  refuseDotSegments?.(own); // absent before this row: the red run reads the old script's answer
+  server.emit = own.emit;
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }));
+  const send = (path) => new Promise((resolve, reject) => {
+    const socket = net.connect(server.address().port, '127.0.0.1', () => socket.write(`GET ${path} HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n`));
+    let out = '';
+    socket.on('data', (chunk) => { out += chunk; });
+    socket.on('close', () => resolve(out));
+    socket.on('error', reject);
+  });
+  return { reached, send };
+}
+
+const CLIMBS = [
+  '/../', '/%2e%2e/', '/%2E%2e/', '/.%2e/', '/%2e./', '/%252e%252e/', '/%252E%25252e/', '/%25%32%65%25%32%65/', '/%%32e%%32e/',
+  '/%2e%2e%2f', '/%2e%2e%2F', '/%252e%252e%252f', '/%2e%2e%5c', '/..%5C', '/..\\', '/x/%2e%2e/%2e%2e/', '/x%2f%2e%2e/%2e%2e/', '/%2e/%2e%2e/', '/.../',
+];
+
+test("ENCODED-DOTS REFUSE: no spelling of a dots-only part of an address reaches another business's page", async (t) => {
+  const { reached, send } = await addressServer(t);
+  for (const climb of CLIMBS) {
+    const answer = await send(`/_h/a.test${climb}b.example.test/about`);
+    assert.match(answer, /^HTTP\/1\.1 404 Not Found\r\n/, climb);
+    assert.doesNotMatch(answer, /host /, climb);
+  }
+  for (const end of ['/%2e%2e', '/%2e%2e?x=1', '/%2e%2e#x', '/about/%2e']) assert.match(await send(`/_h/a.test${end}`), /^HTTP\/1\.1 404 /, end);
+  assert.deepEqual(reached, [], 'the app never saw one');
+  assert.equal(hasDotSegment('http://h/_h/a.test/%2e%2e/b.example.test/'), true, 'the whole address on the request line');
+});
+
+test('ENCODED-DOTS ALLOW: a name that holds a dot, and anything after the question mark, reaches the app as it was sent', async (t) => {
+  const { reached, send } = await addressServer(t);
+  const fine = [
+    '/', '/about', '/menu.html', '/a..b', '/..a', '/a..', '/a%2eb', '/%2ehidden', '/.well-known/mcp.json', '/caf%C3%A9', '/%E8%8F%9C%E5%8D%95', '/%c0', '/100%', '/a%2Fb',
+    '/?next=%2F..%2Fx', '/about?next=/../b&x=%2e%2e', '/~q/shop?p=%2e%2e/', '', '#/../b.example.test/',
+  ];
+  for (const path of fine) assert.match(await send(`/_h/a.test${path}`), /^HTTP\/1\.1 200 OK\r\n[\s\S]*host a\.test/, path);
+  assert.equal(reached.length, fine.length);
+});
+
+test("ENCODED-DOTS: the refusal is the app's own answer for an address that is never a page, header for header", async (t) => {
+  const { NEVER_A_PAGE_BODY, NEVER_A_PAGE_HEADERS, NEVER_A_PAGE_STATUS } = await import('../src/lib/neverAPagePath.ts');
+  const [head, body] = (await (await addressServer(t)).send('/_h/a.test/%2e%2e/b.example.test/about')).split('\r\n\r\n');
+  assert.match(head, new RegExp(`^HTTP/1\\.1 ${NEVER_A_PAGE_STATUS} `));
+  for (const [name, value] of Object.entries(NEVER_A_PAGE_HEADERS)) assert.ok(head.toLowerCase().includes(`${name}: ${value}`.toLowerCase()), name);
+  assert.ok(body.includes(NEVER_A_PAGE_BODY));
+});
+
+test('ENCODED-DOTS: a very long address is read once, and the bundle refuses before anything else sees the request', () => {
+  const started = performance.now();
+  for (const path of [`/%${'25'.repeat(5000)}2e`, `/${'%25'.repeat(5000)}2e`, `/${'%'.repeat(15000)}`, `/${'.'.repeat(15000)}a`, '/'.repeat(15000)]) hasDotSegment(path);
+  assert.ok(performance.now() - started < 2000);
+  assert.equal(hasDotSegment(`/%${'25'.repeat(5000)}2e`), true, 'encoded five thousand times over');
+  const main = readFileSync(new URL('./origin-serve.cjs', import.meta.url), 'utf8').split('require.main === module')[1];
+  assert.match(main, /stampRequests\(\);\s*refuseDotSegments\(\);/, 'put on last, so it runs first');
 });

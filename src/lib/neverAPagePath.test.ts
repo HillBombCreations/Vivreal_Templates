@@ -311,13 +311,27 @@ test('TPL-2: the page is WF-W15 word for word, its home link escaped, with no sc
   assert.equal(headers['Cache-Control'], NEVER_A_PAGE_HEADERS['Cache-Control'], 'the same no-store answer as the probe 404');
 });
 
+// ENCODED-DOTS-OTHER-SITE: a dot written as its code is a dot.
+test('ENCODED-DOTS REFUSE: a part that starts with an encoded dot is a probe, in every spelling', async () => {
+  for (const path of ['/%2e%2e/b.example.test/', '/%2E%2e', '/.%2e/b', '/x/%2e%2e/y', '/%252e%252e/b', '/%25252E/b', '/%2egit/HEAD', '/html/%2Eenv', '/yarn%2elock']) {
+    assert.equal(await reasonOf(path), 'probe', path);
+  }
+});
+
+test('ENCODED-DOTS ALLOW: a dot inside a name, the real .well-known route and a page in another script may be a page', async () => {
+  for (const path of ['/a%2eb', '/a..b', '/a%2e%2e', '/menu.html', '/menu%2ehtml', '/.well-known/mcp.json', '/%2ewell-known/mcp.json', '/%E8%8F%9C%E5%8D%95', '/a%2520b']) {
+    assert.equal(await reasonOf(path), null, path);
+  }
+});
+
 // Site-server capacity T6 (shared value S6): the edge's probe fixture, byte equal to
-// Vivreal_EventHandler's test/fixtures/edge-probe-paths.json at 65155bb. The edge answers the
+// Vivreal_EventHandler's test/fixtures/edge-probe-paths.json at 65155bb, and one row more that its
+// copy gains with its own half (ENCODED-DOTS-OTHER-SITE, `/%2e%2e/...`). The edge answers the
 // probe and undecodable rows itself and 308s the slash rows; the origin must classify every row
 // the same way, so a scan that reaches it directly (or a fixture row the edge stops answering)
 // gets the same answer here.
 const S6_FIXTURE = fileURLToPath(new URL('./edge-probe-paths.json', import.meta.url));
-const S6_SHA256 = '6fa65e5c3e707ab40934045c62db98293a872b03720020dc9a06f239072f434f';
+const S6_SHA256 = '7a02bbecab01333026dc2248a528a24dfc2ac6b47028a19b19f21acf3a5bc4b7';
 type S6Row = { path: string; class: string };
 const sha256 = (bytes: Buffer) => crypto.createHash('sha256').update(bytes).digest('hex');
 /** The committed (LF) bytes, so a CRLF checkout cannot fake a mismatch. */
@@ -356,10 +370,10 @@ test('S6 REFUSE: one byte changed in the fixture fails the pin', () => {
   assert.notEqual(sha256(mutated), S6_SHA256);
 });
 
-test('S6: the fixture holds every class (38 rows: 14 probe, 2 slash, 1 undecodable, 21 pass)', () => {
+test('S6: the fixture holds every class (39 rows: 15 probe, 2 slash, 1 undecodable, 21 pass)', () => {
   const count = (c: string) => S6_ROWS.filter((r) => r.class === c).length;
-  assert.equal(S6_ROWS.length, 38);
-  assert.deepEqual([count('probe'), count('slash'), count('undecodable'), count('pass')], [14, 2, 1, 21]);
+  assert.equal(S6_ROWS.length, 39);
+  assert.deepEqual([count('probe'), count('slash'), count('undecodable'), count('pass')], [15, 2, 1, 21]);
 });
 
 for (const row of [...S6_ROWS]) {
