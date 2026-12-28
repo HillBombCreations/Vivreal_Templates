@@ -53,6 +53,17 @@ test('REFUSE: a very long address in the field `video` is not handed on, and cos
   assert.ok(took < 1_000, `took ${Math.round(took)} ms, the limit is 1000`);
 });
 
+test('REFUSE: a list is no address: one very long text in it costs no time, and one short address in it is not handed on', () => {
+  for (const [name, address] of [['long', `https://a.test/${'.mp4?'.repeat(40_000)}#\nx`], ['short', FILE]]) {
+    const objectValue = { title: 'The oven', video: { key: 'acme/x', currentFile: { source: [address] } } };
+    const start = performance.now();
+    const { raw } = toContentItem({ _id: 'r1', objectValue }, 'collection');
+    const took = performance.now() - start;
+    assert.ok(took < 1_000, `${name}: took ${Math.round(took)} ms, the limit is 1000`);
+    assert.equal(raw, objectValue, `${name}: the row's own fields, untouched`);
+  }
+});
+
 test('ALLOW: the longest address a stored file can have is still handed on', () => {
   // A key is at most 512 bytes, three characters each when all are encoded, and a signature is 344.
   const longest = `https://media.vivreal.io/vivreal-${'b'.repeat(55)}/${'%E8'.repeat(508)}.mp4?Expires=1790000000&Signature=${'s'.repeat(344)}&Key-Pair-Id=${'K'.repeat(14)}`;
