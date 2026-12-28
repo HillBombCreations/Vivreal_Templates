@@ -15,6 +15,7 @@
  */
 import { pagesNeedCart, type CartGatePage } from '../../../lib/payments.ts';
 import { CHECKOUT_RESULT_PAGES } from '../../../lib/pages/builtInPages.ts';
+import { trimSlashes } from '../../../lib/trimSlashes.ts';
 
 /** Same phone breakpoint as `src/hooks/use-mobile.tsx` (768 and wider is not a phone). */
 export const PHONE_MAX_WIDTH = 767;
@@ -29,8 +30,6 @@ export type PopupPathKind = 'checkout' | 'shop' | null;
 
 export type PopupTriggerMode = 'delay' | 'scroll' | 'exit';
 
-const trimSlashes = (value: string | undefined | null) => (value ?? '').replace(/^\/+|\/+$/g, '');
-
 /**
  * What kind of page this path is, for the popup.
  *
@@ -44,11 +43,11 @@ const trimSlashes = (value: string | undefined | null) => (value ?? '').replace(
  * `features/ai-sites` is judged on its own config and not on its parent's.
  */
 export function classifyPopupPath(pages: readonly PopupPage[], pathname: string | null | undefined): PopupPathKind {
-  const path = trimSlashes(pathname);
+  const path = trimSlashes(pathname ?? '');
   if (!path) return null;
   const first = path.split('/')[0];
   const page =
-    pages.find((p) => trimSlashes(p.slug) === path) ?? pages.find((p) => trimSlashes(p.slug) === first);
+    pages.find((p) => trimSlashes(p.slug ?? '') === path) ?? pages.find((p) => trimSlashes(p.slug ?? '') === first);
   if (!page) return CHECKOUT_RESULT_PAGES.some((p) => p.slug === path) ? 'checkout' : null;
   if (page.format && CHECKOUT_PAGE_FORMATS.has(page.format)) return 'checkout';
   return page.format === 'products' || pagesNeedCart([page]) ? 'shop' : null;

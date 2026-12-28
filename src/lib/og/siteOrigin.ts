@@ -6,6 +6,7 @@ import type { SiteData } from '@/types/SiteData';
 import { fixedPublicOrigin } from '../hosting/fixedSite.ts';
 import { isDemoSite } from '../seo/demoSafety.ts';
 import { SITE_BASE_PATH } from '../sitePath.ts';
+import { trimEndSlashes } from '../trimSlashes.ts';
 
 /**
  * Which SURFACE CLASS is asking for the origin, and therefore HOW STRICT the
@@ -224,7 +225,7 @@ function parseHttpsOrigin(value: string): URL | null {
  */
 function parseCandidateOrigin(value: unknown): URL | null {
   if (typeof value !== 'string') return null;
-  const trimmed = value.trim().replace(/\/+$/, '');
+  const trimmed = trimEndSlashes(value.trim());
   if (!trimmed) return null;
   return parseHttpsOrigin(trimmed);
 }
@@ -245,7 +246,7 @@ function parseCandidateOrigin(value: unknown): URL | null {
 function isAuthoredCandidate(value: unknown): boolean {
   if (value === undefined || value === null) return false;
   if (typeof value !== 'string') return true;
-  return value.trim().replace(/\/+$/, '') !== '';
+  return trimEndSlashes(value.trim()) !== '';
 }
 
 /**
@@ -254,7 +255,7 @@ function isAuthoredCandidate(value: unknown): boolean {
  */
 function parseDomainNameOrigin(value: unknown): URL | null {
   if (typeof value !== 'string') return null;
-  const trimmed = value.trim().replace(/\/+$/, '');
+  const trimmed = trimEndSlashes(value.trim());
   if (!trimmed) return null;
   return parseHttpsOrigin(`https://${trimmed}`);
 }

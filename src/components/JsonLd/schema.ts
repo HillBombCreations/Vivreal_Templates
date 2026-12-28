@@ -25,6 +25,7 @@ import { footerHours } from '../../lib/footerHours.ts';
 import { seedFreeMeta } from '../../lib/seo/seedFreeText.ts';
 import { resolveSiteBusinessType } from '../../lib/seo/businessTypeSchema.ts';
 import { brandLogoUrl, jsonLdImage } from '../../lib/media/stableImage.ts';
+import { trimEndSlashes } from '../../lib/trimSlashes.ts';
 
 const SCHEMA_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 
@@ -101,7 +102,7 @@ function socialProfileLink(value: unknown): string | undefined {
   const href = httpsLink(value);
   if (!href) return undefined;
   const { hostname, pathname } = new URL(href);
-  return SOCIAL_NETWORK_HOST.test(hostname) && pathname.replace(/\/+$/, '') === '' ? undefined : href;
+  return SOCIAL_NETWORK_HOST.test(hostname) && trimEndSlashes(pathname) === '' ? undefined : href;
 }
 
 /**

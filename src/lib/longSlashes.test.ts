@@ -10,6 +10,12 @@ import assert from 'node:assert/strict';
 import { deadMenuPaths, keepLiveHeadings, menuWithALink, type MenuLink } from './seo/deadMenuPaths.ts';
 import { resolveRedirect } from './redirects.ts';
 import { decideFixedGate } from './hosting/gate.ts';
+import { resolveSiteOriginResult, type OriginSiteData } from './og/siteOrigin.ts';
+import { resolveRouteCanonical } from './seo/routeMetadata.ts';
+import { seedOnlyPathKey } from './seo/seedOnlyPaths.ts';
+import { isSelfRedirectLoop } from './edgeSiteMap.ts';
+import { buildSiteJsonLd } from '../components/JsonLd/schema.ts';
+import { classifyPopupPath } from '../components/HomeSections/EmailPopup/popupPolicy.ts';
 
 const LIMIT_MS = 2_000;
 const RUN = '/'.repeat(200_000);
@@ -36,6 +42,11 @@ const location = async (pathname: string, search = ''): Promise<string | null> =
   const decision = await fixedGate(pathname, search);
   return decision.kind === 'answer' ? (decision.headers.location ?? null) : null;
 };
+// Casts: a site here carries only the fields each reader reads.
+const LIVE = { lifecycleState: 'live', canonicalUrl: 'https://bakery.example.test' };
+const profiles = (href: string) =>
+  buildSiteJsonLd({ ...LIVE, businessInfo: { name: 'Bakery', contactInfo: {} }, socialLinks: [{ type: 'x', link: href }], pageConfigs: [] } as never, { hours: null, today: '2026-12-28' })[0].sameAs;
+const originOf = (fields: Record<string, unknown>) => resolveSiteOriginResult({ lifecycleState: 'live', ...fields } as OriginSiteData, { surface: 'durable' });
 
 /* ── REFUSE: a long run holds nobody up ── */
 
@@ -63,6 +74,25 @@ test('REFUSE: the last-slash redirect answers a very long run in time', async ()
   assert.equal(await inTime(() => location(`${LONG}/`)), LONG);
 });
 
+test('REFUSE: a stored social link with a very long run of slashes does not hold the page up', async () => {
+  const href = `https://www.instagram.com/${RUN}b`;
+  assert.deepEqual(await inTime(() => profiles(href)), [href]);
+  assert.equal(await inTime(() => profiles(`https://www.instagram.com/${RUN}`)), undefined, 'nothing but slashes is still no profile');
+});
+
+test('REFUSE: nor does a stored site address, which is refused as it was', async () => {
+  const origin = 'https://bakery.example.test';
+  assert.deepEqual(await inTime(() => originOf({ canonicalUrl: `${origin}/${RUN}b`, domainInformation: { live_url: origin } })), { origin, refused: [{ level: 'canonicalUrl', cause: 'malformed' }] });
+  assert.deepEqual(await inTime(() => originOf({ domainName: `bakery.example.test/${RUN}b` })), { origin: '', refused: [{ level: 'domainName', cause: 'malformed' }] });
+});
+
+test('REFUSE: nor does it in the four other places that trim one', async () => {
+  assert.equal(await inTime(() => resolveRouteCanonical(LIVE as OriginSiteData, LONG)), `https://bakery.example.test${LONG}`);
+  assert.equal(await inTime(() => seedOnlyPathKey(LONG)), LONG);
+  assert.equal(await inTime(() => isSelfRedirectLoop(LONG, '/about')), false);
+  assert.equal(await inTime(() => classifyPopupPath([{ slug: LONG, format: 'products' }], '/about')), null);
+});
+
 /* ── ALLOW: everyday addresses read as they did ── */
 
 test('ALLOW: a menu link is matched to its page whatever slashes stand at its ends', () => {
@@ -87,4 +117,30 @@ test('ALLOW: an address with a slash at its end is sent to the one without, its 
   assert.equal(await location('/about//'), '/about');
   assert.equal(await location('/a//b/'), '/a//b');
   for (const path of ['/', '/about', '/a/b']) assert.equal(await location(path), null, path);
+});
+
+test("ALLOW: a business's own profile is claimed, and a network's front page is not", () => {
+  for (const href of ['https://www.instagram.com/bakery', 'https://www.instagram.com/bakery/', 'https://bakery.example.test//']) assert.deepEqual(profiles(href), [href]);
+  for (const href of ['https://www.instagram.com', 'https://www.instagram.com/', 'https://www.instagram.com//']) assert.equal(profiles(href), undefined, href);
+});
+
+test('ALLOW: a stored site address is read with or without slashes at its end', () => {
+  const read = { origin: 'https://bakery.example.test', refused: [] };
+  for (const end of ['', '/', '//', '/ ']) {
+    assert.deepEqual(originOf({ canonicalUrl: `https://bakery.example.test${end}` }), read, JSON.stringify(end));
+    assert.deepEqual(originOf({ domainName: `bakery.example.test${end}` }), read, JSON.stringify(end));
+  }
+  assert.deepEqual(originOf({ canonicalUrl: ' // ' }), { origin: '', refused: [] }, 'only slashes is no address, not a wrong one');
+});
+
+test('ALLOW: the four other places read an everyday path as they did', () => {
+  for (const [path, canonical] of [['/', ''], ['/about', '/about'], ['about/', '/about'], ['//a/b//', '/a/b']]) {
+    assert.equal(resolveRouteCanonical(LIVE as OriginSiteData, path), `https://bakery.example.test${canonical}`, path);
+  }
+  for (const [path, key] of [['/', '/'], ['//', '/'], ['/About/', '/about'], ['about//', '/about']]) assert.equal(seedOnlyPathKey(path), key, path);
+  assert.equal(isSelfRedirectLoop('/about', '/about//'), true);
+  assert.equal(isSelfRedirectLoop('/about', '/about/us/'), false);
+  const shop = [{ slug: '/shop/', format: 'products' }, { format: 'about' }];
+  for (const path of ['/shop', '/shop/', 'shop//', '/shop/bread']) assert.equal(classifyPopupPath(shop, path), 'shop', path);
+  for (const path of ['/', '//', '', null, undefined, '/about']) assert.equal(classifyPopupPath(shop, path), null, String(path));
 });

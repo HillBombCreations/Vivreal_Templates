@@ -21,6 +21,7 @@
  * list as real content.
  */
 import type { PageConfig } from '@/types/SiteData';
+import { trimEndSlashes } from '../trimSlashes.ts';
 
 /**
  * F815-P (release D, DS-27 4.2; SV-D27-1, SV-D27-3): the two options Templates
@@ -52,7 +53,7 @@ export interface SeedOnlyPageRead {
 
 /** A site path for comparison: leading slash, no trailing slash, lower case. */
 export function seedOnlyPathKey(path: string): string {
-  const trimmed = path.length > 1 ? path.replace(/\/+$/, '') : path;
+  const trimmed = path.length > 1 ? trimEndSlashes(path) : path;
   return (trimmed.startsWith('/') ? trimmed : `/${trimmed}`).toLowerCase();
 }
 
