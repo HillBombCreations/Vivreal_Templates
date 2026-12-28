@@ -28,6 +28,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { publicSearch } from '../redirects.ts';
 import { FRAME_ANCESTORS_DIRECTIVE, IMAGE_CONTENT_SECURITY_POLICY, IMAGE_ROUTE_SOURCES } from '../securityHeaders.ts';
+import { trimEndSlashes } from '../trimSlashes.ts';
 import { normalizeHost } from './fleetAnswer.ts';
 import type { Resolution, SiteResolution } from './resolverCore.ts';
 
@@ -255,7 +256,7 @@ function refusal(status: number, headers: AnswerHeaders, extra: AnswerHeaders = 
 /** Next's own trailing slash redirect is off (it would answer the internal path), so the gate answers it, relative. */
 function trailingSlashRedirect(viewerPath: string, search: string, headers: AnswerHeaders): GateDecision | null {
   if (viewerPath === '/' || !viewerPath.endsWith('/')) return null;
-  const trimmed = viewerPath.replace(/\/+$/, '') || '/';
+  const trimmed = trimEndSlashes(viewerPath) || '/';
   return refusal(308, headers, { location: `${trimmed}${search}` });
 }
 

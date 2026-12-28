@@ -8,6 +8,7 @@
  * Pure and import-light, so it runs under plain `node --test`. The server half is `getMenuHiddenPaths.ts`.
  */
 import { CHECKOUT_RESULT_SLUGS } from '../pages/builtInPages.ts';
+import { trimEndSlashes, trimSlashes } from '../trimSlashes.ts';
 
 /** One menu or footer link as stored; its children are the levels under it. */
 export interface MenuLink {
@@ -36,7 +37,7 @@ const BUILT_IN_SEGMENTS: ReadonlySet<string> = new Set([
 /** `/A/b/?q#h` as `a/b`; `null` when the address cannot be read. */
 function pathKey(path: string): string | null {
   try {
-    return decodeURIComponent(path.split(/[?#]/)[0]).replace(/^\/+|\/+$/g, '').toLowerCase();
+    return trimSlashes(decodeURIComponent(path.split(/[?#]/)[0])).toLowerCase();
   } catch {
     return null; // a malformed escape: not ours to judge
   }
@@ -57,11 +58,11 @@ function deadPath(href: unknown, known: ReadonlySet<string>): string | null {
   const key = pathKey(href);
   // A dot is a file (`/menu.pdf`) or another website (`//shop.com`), never a page.
   if (!key || key.includes('.')) return null;
-  const segments = key.split('/');
-  if (BUILT_IN_SEGMENTS.has(segments[0])) return null;
+  if (BUILT_IN_SEGMENTS.has(key.split('/', 1)[0])) return null;
   // `/shows/friday` belongs to the page `shows`: whether the item is there needs its list, so it stays.
-  if (segments.some((_, i) => known.has(segments.slice(0, i + 1).join('/')))) return null;
-  return href.split(/[?#]/)[0].replace(/\/+$/, '');
+  // Asked of each page, not of each part of the link: a link can be a very long run of slashes.
+  if ([...known].some((page) => key === page || key.startsWith(`${page}/`))) return null;
+  return trimEndSlashes(href.split(/[?#]/)[0]);
 }
 
 /**
