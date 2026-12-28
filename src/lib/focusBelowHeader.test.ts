@@ -362,16 +362,29 @@ test('SHORT-WINDOW: a smooth scroll may take longer than half a second, and it i
   assert.deepEqual([page.moves, frames], [[], []], 'REFUSE: it shows, and the looking ends');
 });
 
-test("D18 REFUSE: the page keeps no room at its top, so a jump lands once, by its target's own scroll-margin-top", () => {
-  const css = postcss.parse(fs.readFileSync(new URL('../styles/globals.css', import.meta.url), 'utf8'));
-  const kept: string[] = [];
-  let main = '';
-  css.walkDecls((d) => {
-    if (/^scroll-padding(-top|-block|-block-start)?$/.test(d.prop)) kept.push(String(d.parent));
-    if (d.prop === 'scroll-margin-top') main = d.value;
+// The engine's page keeps the header's room itself since its commit 45945c9f (G49, 1.112.0), and a browser adds a target's
+// own `scroll-margin-top` to it. Before that the main part's own margin was the only room, and this test held it there.
+const ROOM_AT_TOP = /^scroll-(padding|margin)(-top|-block|-block-start)?$/;
+const kept = (path: string) => {
+  const found: string[][] = [];
+  postcss.parse(fs.readFileSync(new URL(path, import.meta.url), 'utf8')).walkDecls(ROOM_AT_TOP, (d) => {
+    found.push([(d.parent as postcss.Rule).selector, d.prop, d.value]);
   });
-  assert.deepEqual(kept, []);
-  assert.equal(main, 'var(--vr-header-h, 72px)', 'control: "Skip to content" still clears the header');
+  return found;
+};
+
+test("D18 REFUSE: no rule of this app keeps the header's room a second time, on the page or on a jump's target", () => {
+  assert.deepEqual(kept('../styles/globals.css'), []);
+});
+
+test("D18 ALLOW: the page still keeps it once, under both of the engine's headers and only while one stays on the screen", () => {
+  const engine = '../../node_modules/@hillbombcreations/site-renderer/';
+  assert.deepEqual(kept(`${engine}styles/content-grid.css`), [
+    [':root:has(header[data-chrome="navbar"]:not([data-header-pinned="false"]))', 'scroll-padding-top', 'var(--vr-scroll-room)'],
+  ]);
+  const read = (path: string) => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
+  assert.match(read('../app/sr/[site]/[v]/layout.tsx'), /^import '@hillbombcreations\/site-renderer\/styles\/content-grid\.css';$/m);
+  assert.match(read(`${engine}dist/chrome/ReferenceNav.js`), /scroll-padding-top: var\(--vr-scroll-room\)/);
 });
 
 test('D18: every page with a header listens, and the engine still draws each header by that name', () => {

@@ -9,10 +9,12 @@
  * options" to the choices. Both ask for the middle of the window, which in a short one with the cookie notice open is
  * under a tall header.
  *
- * Not `scroll-padding-top`: each jump of the page (a link to a section, "Skip to content", an address with `#`) has the
- * header's height in its target's own `scroll-margin-top`, and a padding adds to that. Nothing but those two starts this
- * and any other input ends it, so a jump and a visitor who scrolls never meet it. The header is measured where it is, so
- * one that leaves with the page, or no header, counts for nothing.
+ * Since the engine's 1.112.0 the page keeps the pinned header's height free itself (`scroll-padding-top`, its
+ * content-grid.css), and a browser counts that in for both. This is the second guard: it measures the header where it
+ * is and acts only on a control that is still behind it, so with that room it has nothing to do. Never add the header's
+ * height to a target or to the page here: it would count twice. Nothing but those two starts this and any other input
+ * ends it, so a jump and a visitor who scrolls never meet it. A header that leaves with the page, or none, counts for
+ * nothing.
  */
 
 /** Both of the engine's headers. */
