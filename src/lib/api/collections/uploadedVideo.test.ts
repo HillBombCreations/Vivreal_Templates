@@ -45,6 +45,21 @@ test('ALLOW: a row that also links somewhere plays its video, not the page it li
   assert.equal(playing(drawn({ video: media(FILE), link: '/breads' })), FILE);
 });
 
+test('REFUSE: a very long address in the field `video` is not handed on, and costs no time', () => {
+  const objectValue = { title: 'The oven', video: media(`https://a.test/${'.mp4?'.repeat(40_000)}#\nx`) };
+  const start = performance.now();
+  assert.equal(toContentItem({ _id: 'r1', objectValue }, 'collection').raw, objectValue, "the row's own fields, untouched");
+  const took = performance.now() - start;
+  assert.ok(took < 1_000, `took ${Math.round(took)} ms, the limit is 1000`);
+});
+
+test('ALLOW: the longest address a stored file can have is still handed on', () => {
+  // A key is at most 512 bytes, three characters each when all are encoded, and a signature is 344.
+  const longest = `https://media.vivreal.io/vivreal-${'b'.repeat(55)}/${'%E8'.repeat(508)}.mp4?Expires=1790000000&Signature=${'s'.repeat(344)}&Key-Pair-Id=${'K'.repeat(14)}`;
+  assert.ok(longest.length > 2_000, 'control: it stands near the limit');
+  assert.equal(row({ video: media(longest) }).raw?.videoUrl, longest);
+});
+
 test('REFUSE: a row with a picture is handed on exactly as before, with or without a video beside it', () => {
   for (const fields of [{ image: media(PICTURE) }, { image: media(PICTURE), video: media(FILE, SPOKEN) }, { coverArt: media(PICTURE), video: media(FILE) }]) {
     const objectValue = { title: 'The oven', ...fields };

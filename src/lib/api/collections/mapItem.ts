@@ -133,6 +133,12 @@ function isoDate(value: unknown): string | undefined {
 
 /** The fields the engine's video sections read an address from, each before the row's own file. */
 const VIDEO_ADDRESS_FIELDS = ['url', 'videoUrl', 'src', 'embedUrl', 'youtubeUrl'] as const;
+/**
+ * The longest video address read for its ending: on a very long one that check's time grows with the square. Our own
+ * signed ones stay under 2,030 (a key is 512 bytes at most, VR_Client_API `isSafeMediaKey`, three characters each
+ * when encoded).
+ */
+const LONGEST_ADDRESS = 2048;
 /** The files the engine plays (`parseEmbed`; the parity is tested). It puts any other address in a frame. */
 const PLAYS = /\.(?:mp4|mov|m4v|webm|3gp|3g2)(\?[^#]*)?(?:#.*)?$/i;
 
@@ -145,7 +151,7 @@ function fieldsWithVideo(objectValue: Record<string, unknown>, imageUrl: string,
   if (imageUrl || source !== 'collection') return objectValue;
   if (VIDEO_ADDRESS_FIELDS.some((field) => typeof objectValue[field] === 'string' && objectValue[field].trim())) return objectValue;
   const videoUrl = getSignedUrl(objectValue.video);
-  return PLAYS.test(videoUrl) ? { ...objectValue, videoUrl } : objectValue;
+  return videoUrl.length <= LONGEST_ADDRESS && PLAYS.test(videoUrl) ? { ...objectValue, videoUrl } : objectValue;
 }
 
 /**
