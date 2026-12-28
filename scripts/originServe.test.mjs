@@ -267,7 +267,10 @@ test('TPL-ISR-LIST-500: the app and the wrapper agree on the count, the key and 
 
 /* ── ENCODED-DOTS-OTHER-SITE: `/%2e%2e/<another host>/` climbs out of the host's folder when it is read as an address ─ */
 
-/** A server that reads its request's address as Next does, behind the wrapper; `send` puts a path on the socket byte for byte. */
+/**
+ * A server that reads its request's address as Next does, behind the wrapper; `send` puts a path on the socket byte for byte,
+ * and `context`, when it is given, as the header the Lambda Web Adapter writes on every request it hands on.
+ */
 async function addressServer(t) {
   const reached = [];
   const server = http.createServer((req, res) => {
@@ -280,8 +283,9 @@ async function addressServer(t) {
   server.emit = own.emit;
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }));
-  const send = (path) => new Promise((resolve, reject) => {
-    const socket = net.connect(server.address().port, '127.0.0.1', () => socket.write(`GET ${path} HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n`));
+  const send = (path, context) => new Promise((resolve, reject) => {
+    const written = context === undefined ? '' : `x-amzn-request-context: ${context}\r\n`;
+    const socket = net.connect(server.address().port, '127.0.0.1', () => socket.write(`GET ${path} HTTP/1.1\r\nHost: h\r\n${written}Connection: close\r\n\r\n`));
     let out = '';
     socket.on('data', (chunk) => { out += chunk; });
     socket.on('close', () => resolve(out));
@@ -315,6 +319,29 @@ test('ENCODED-DOTS ALLOW: a name that holds a dot, and anything after the questi
   ];
   for (const path of fine) assert.match(await send(`/_h/a.test${path}`), /^HTTP\/1\.1 200 OK\r\n[\s\S]*host a\.test/, path);
   assert.equal(reached.length, fine.length);
+});
+
+/** The adapter's header for an address as the visitor sent it. */
+const asSent = (path) => JSON.stringify({ http: { method: 'GET', path } });
+
+// The adapter works the dots out before it asks this server, so behind it only its header still holds them.
+test('ENCODED-DOTS REFUSE: an address the adapter has worked out already is judged by what the visitor sent', async (t) => {
+  const { reached, send } = await addressServer(t);
+  const sent = [
+    ...CLIMBS.map((climb) => `/_h/a.test${climb}b.example.test/about`),
+    '/_h/a.test/x\\..\\..\\b.example.test/about', '/_next/image\\..\\..\\_h\\b.example.test\\about',
+    '/_h/a.test/x?/../../b.example.test/about', '/_h/a.test/x#/../../b.example.test/about', // sent as %3F and %23: the header is decoded once
+  ];
+  for (const path of sent) assert.match(await send('/_h/b.example.test/about', asSent(path)), /^HTTP\/1\.1 404 /, path);
+  assert.deepEqual(reached, [], 'the app never saw one');
+});
+
+test('ENCODED-DOTS ALLOW: an ordinary address, and a server with no adapter in front, are served', async (t) => {
+  const { reached, send } = await addressServer(t);
+  const fine = ['/', '/about', '/menu.v2', '/a..b', '/..a', '/a..', '/.well-known/mcp.json', '/caf\u00e9', '/100%', '/what?', '/no#1'].map((path) => asSent(`/_h/a.test${path}`));
+  const unread = [undefined, '', 'not json', '{"http":', 'null', '5', '[]', '{}', '{"http":null}', '{"http":{}}', '{"http":{"path":null}}', '{"http":{"path":["/../"]}}'];
+  for (const context of [...fine, ...unread]) assert.match(await send('/_h/a.test/about', context), /^HTTP\/1\.1 200 OK\r\n[\s\S]*host a\.test/, String(context));
+  assert.equal(reached.length, fine.length + unread.length);
 });
 
 test("ENCODED-DOTS: the refusal is the app's own answer for an address that is never a page, header for header", async (t) => {

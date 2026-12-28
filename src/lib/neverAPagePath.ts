@@ -78,7 +78,8 @@ const PROBE_FIRST_SEGMENT_PREFIXES: readonly string[] = Object.freeze(['wp-confi
  *     a `.` at all, so a leading dot is never a page. Covers `.env*`,
  *     `.git/`, `.DS_Store` and the rest without listing them, the dot plain or
  *     encoded (`%2e`). A part that is only dots never gets this far: the server
- *     refuses it as sent (`scripts/origin-serve.cjs`, `refuseDotSegments`).
+ *     judges the address as the visitor sent it, which the adapter's header still
+ *     holds, and refuses it (`scripts/origin-serve.cjs`, `refuseDotSegments`).
  *   - a segment ending `.lock`, or named as a package-manager manifest or
  *     lockfile (npm, pnpm, yarn, bun, composer, bundler). They live in the
  *     repo, never in `public/`, so no site serves one at any depth.

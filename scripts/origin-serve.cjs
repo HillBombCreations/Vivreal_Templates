@@ -21,9 +21,12 @@
  * it holds one, which is better than a page with a part missing, and only a visitor it has no copy for sees this one.
  * When its list loaded this time it is the whole page, and leaves as the uncached 200 it is.
  *
- * ENCODED-DOTS-OTHER-SITE: a part of an address that is only dots is refused here, the last place where the address is
- * still as it was sent. The edge puts the business's own host in front (`/_h/<host>/...`) and Next reads the whole as a
- * web address, where `%2e%2e` is `..`, so `/%2e%2e/<another host>/` showed that business's page under this one's address.
+ * ENCODED-DOTS-OTHER-SITE: a part of an address that is only dots is refused here. The edge puts the business's own host
+ * in front (`/_h/<host>/...`), and whoever reads the whole as a web address takes `%2e%2e` for `..`, so
+ * `/%2e%2e/<another host>/` showed that business's page under this one's address. The adapter reads it so before this
+ * server is asked: `req.url` holds no dots any more (nor a `\`), and only its `x-amzn-request-context` header still says
+ * what was sent. So both are judged: the header for what the adapter worked out, `req.url` for what it leaves alone
+ * (dots encoded twice, an encoded slash) and for Next, which reads it after this.
  *
  * It also starts the clock on a process's first requests (site-server capacity T5, plan S25): Next's standalone server
  * listens before it runs `register()`, so the first request can arrive before any app code. Each of the first
@@ -282,9 +285,28 @@ function fullyDecoded(path) {
   return out.join('');
 }
 
-/** Whether a part of the address, up to its query, is only dots, plain or encoded. A backslash ends a part as a slash does. */
+/** Whether a part of the path is only dots, plain or encoded. A backslash ends a part as a slash does. */
+function hasDotPart(path) {
+  return fullyDecoded(path).split(/[/\\]/).some((part) => /^\.+$/.test(part));
+}
+
+/** The same for an address, up to its query. */
 function hasDotSegment(url) {
-  return fullyDecoded(url.split(/[?#]/, 1)[0]).split(/[/\\]/).some((part) => /^\.+$/.test(part));
+  return hasDotPart(url.split(/[?#]/, 1)[0]);
+}
+
+/**
+ * The path as the visitor sent it, from the header the Lambda Web Adapter writes itself on every request (a visitor's own
+ * copy is replaced). It is a path alone, decoded once already, so a `?` or `#` in it is part of a name and ends nothing.
+ * Empty when no adapter stands in front (a front door, a local run) or the header does not say.
+ */
+function sentPath(req) {
+  try {
+    const path = JSON.parse(req.headers['x-amzn-request-context'])?.http?.path;
+    return typeof path === 'string' ? path : '';
+  } catch {
+    return ''; // no header, or not JSON: `req.url` is judged on its own
+  }
 }
 
 /** Patch a Server prototype, once, so such an address is answered before anything else reads the request. */
@@ -292,7 +314,7 @@ function refuseDotSegments(proto = http.Server.prototype) {
   if (proto[REFUSES_DOTS]) return;
   const emit = proto.emit;
   proto.emit = function emitRefusing(event, req, res) {
-    if (event !== 'request' || !hasDotSegment(req.url)) return emit.apply(this, arguments);
+    if (event !== 'request' || !(hasDotSegment(req.url) || hasDotPart(sentPath(req)))) return emit.apply(this, arguments);
     res.writeHead(NEVER_A_PAGE.status, NEVER_A_PAGE.headers);
     res.end(NEVER_A_PAGE.body);
     return true;
