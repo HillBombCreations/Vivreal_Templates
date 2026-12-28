@@ -36,7 +36,8 @@ function fields(html: string): Array<{ tag: string; name: string; tokens: string
   const out: Array<{ tag: string; name: string; tokens: string[] }> = [];
   for (const m of html.matchAll(/<(input|select|textarea)\b[^>]*>/g)) {
     if (/type="(checkbox|radio)"/.test(m[0])) continue;
-    const name = /(?:aria-label|placeholder|id)="([^"]*)"/.exec(m[0])?.[1] ?? "";
+    // The words a person gets come first: engine 1.112.0 gives the promo box an id drawn by React, which is no name.
+    const name = ["aria-label", "placeholder", "id"].map((a) => new RegExp(` ${a}="([^"]*)"`).exec(m[0])?.[1]).find(Boolean) ?? "";
     out.push({ tag: m[1], name, tokens: classTokens(m[0]) });
   }
   return out;
@@ -52,7 +53,7 @@ async function cartFields() {
 
 test("CONTROL: the drawing holds the cart's fields (a question's answer, ZIP, note, promo code, pickup time)", async () => {
   assert.deepEqual((await cartFields()).map((f) => `${f.tag}:${f.name}`), [
-    "input:vr-cart-answer-cookies",
+    "input:Your answer",
     "input:Your ZIP",
     "textarea:vr-cart-note",
     "input:Enter code",

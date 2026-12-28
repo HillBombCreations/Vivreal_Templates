@@ -55,8 +55,13 @@ test("REFUSE (T1): the delivery days are the engine's bar, as radios, under thei
   assert.equal(days.length, DAYS.length, "a day is a day: no All entry");
   assert.ok(days.every((d) => /role="radio"/.test(d)));
   assert.match(html, new RegExp(`aria-checked="true"[^>]*>${cartDayLabel(DAYS[1])}<`), "the picked day is checked");
-  assert.ok(!days.some((d) => /\bdisabled=""/.test(d)), "control: days are live");
-  assert.ok(dayButtons(await deliveryDays({ disabled: true })).every((d) => /\bdisabled=""/.test(d)), "no day is chosen while checkout is starting");
+  assert.ok(!days.some((d) => /\bdisabled=""|\baria-disabled=/.test(d)), "control: days are live");
+  // Engine 1.112.0: a button that is off for a moment says so (`aria-disabled`) and keeps the keyboard's place, where
+  // `disabled` dropped it; `offButton` holds the press back.
+  const starting = dayButtons(await deliveryDays({ disabled: true }));
+  assert.equal(starting.length, DAYS.length);
+  assert.ok(starting.every((d) => /\baria-disabled="true"/.test(d)), "no day is chosen while checkout is starting");
+  assert.match(engineSource("lib/offButton.js"), /return off \? \{ 'aria-disabled': true, onClick: \(e\) => e\.preventDefault\(\) \} : \{ onClick: press \};/, "an off button never passes its press on");
 });
 
 test("ALLOW (T1, OQ-13 (a)): the heading is the bar's label above, so it hides only while the phone control says it", async () => {
@@ -98,12 +103,14 @@ test("REFUSE (B7): Templates' cart handles no Escape; the engine's window owns t
   assert.doesNotMatch(dialog, /onEscapeKeyDown/, "CartDialog.tsx handles the cart's Escape");
   assert.doesNotMatch(dialog, /["'`]Escape["'`]/, "CartDialog.tsx reads the Escape key");
   assert.doesNotMatch(engineChoices, /["'`]Escape["'`]/, "the engine's choices read the Escape key");
-  assert.match(engineSource("chrome/dialogShell.js"), /["'`]Escape["'`]/, "control: the engine's shell is where Escape is read");
+  // Engine 1.112.0: one list of open windows reads the key (lib/escapeLayers), and the shell joins it.
+  assert.match(engineSource("lib/escapeLayers.js"), /["'`]Escape["'`]/, "control: the engine's list of open windows is where Escape is read");
+  assert.match(engineSource("chrome/dialogShell.js"), /openLayer\(layer\)/, "control: the cart's shell is on that list");
 });
 
 test("ALLOW (the look, M4): the days keep the cart's day button, More is drawn as a day, the phone control as the ZIP box", async () => {
   const html = await pickupDays();
-  const day = ["h-9", "shrink-0", "cursor-pointer", "whitespace-nowrap", "rounded-lg", "border", "px-2.5", "text-xs", "font-semibold", "disabled:opacity-60"];
+  const day = ["h-9", "shrink-0", "cursor-pointer", "whitespace-nowrap", "rounded-lg", "border", "px-2.5", "text-xs", "font-semibold", "aria-disabled:opacity-60"];
   for (const tag of dayButtons(html)) {
     const option = classTokens(tag);
     for (const c of day) assert.ok(option.includes(c), `a day has ${c}`);
@@ -111,12 +118,17 @@ test("ALLOW (the look, M4): the days keep the cart's day button, More is drawn a
   // Engine 1.106.0 (4fafe24): the chosen day's rule is the brand line made readable where it fails
   // (`--outline-readable`, else the brand colour), the others a 10% mix of the site's text; the cart's
   // fixed black line and white ground take the site's text and surface.
-  assert.match(html, /aria-pressed="true"[^>]*style="border-color:var\(--outline-readable, var\(--primary,\\?#365b99\)\)"/, "the chosen day's rule, the brand line");
+  // Engine 1.112.0 draws the chosen day's line once more inside its edge, so the choice is seen without its colour.
+  assert.match(
+    html,
+    /aria-pressed="true"[^>]*style="border-color:var\(--outline-readable, var\(--primary,\\?#365b99\)\);box-shadow:inset 0 0 0 1px var\(--outline-readable, var\(--primary,\\?#365b99\)\)"/,
+    "the chosen day's rule, the brand line",
+  );
   assert.match(html, /aria-pressed="false"[^>]*style="border-color:color-mix\(in srgb, var\(--text-primary\) 10%, transparent\)"/);
   const more = classTokens(/<button[^>]*data-cb-more=""[^>]*>/.exec(html)?.[0] ?? "");
   for (const c of [...day, CART_LINE, "items-center", "gap-1"]) assert.ok(more.includes(c), `More has ${c}`);
   const control = classTokens(/<button[^>]*data-cb-control=""[^>]*>/.exec(html)?.[0] ?? "");
-  for (const c of ["cursor-pointer", "rounded-xl", "border", CART_LINE, "bg-[var(--surface,#fff)]!", "px-3!", "text-sm", "disabled:opacity-60"]) {
+  for (const c of ["cursor-pointer", "rounded-xl", "border", CART_LINE, "bg-[var(--surface,#fff)]!", "px-3!", "text-sm", "aria-disabled:opacity-60"]) {
     assert.ok(control.includes(c), `the phone control has ${c}`);
   }
 });
