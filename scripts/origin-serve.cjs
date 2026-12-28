@@ -285,9 +285,12 @@ function fullyDecoded(path) {
   return out.join('');
 }
 
-/** Whether a part of the path is only dots, plain or encoded. A backslash ends a part as a slash does. */
+/**
+ * Whether a part of the path is only dots, plain or encoded. A backslash ends a part as a slash does, and a tab or a
+ * line break is no character at all: what reads an address drops them.
+ */
 function hasDotPart(path) {
-  return fullyDecoded(path).split(/[/\\]/).some((part) => /^\.+$/.test(part));
+  return fullyDecoded(path).replace(/[\t\r\n]/g, '').split(/[/\\]/).some((part) => /^\.+$/.test(part));
 }
 
 /** The same for an address, up to its query. */

@@ -297,6 +297,7 @@ async function addressServer(t) {
 const CLIMBS = [
   '/../', '/%2e%2e/', '/%2E%2e/', '/.%2e/', '/%2e./', '/%252e%252e/', '/%252E%25252e/', '/%25%32%65%25%32%65/', '/%%32e%%32e/',
   '/%2e%2e%2f', '/%2e%2e%2F', '/%252e%252e%252f', '/%2e%2e%5c', '/..%5C', '/..\\', '/x/%2e%2e/%2e%2e/', '/x%2f%2e%2e/%2e%2e/', '/%2e/%2e%2e/', '/.../',
+  '/.%09./', '/%2e%0a%2e/', '/%0D%2e%2e/',
 ];
 
 test("ENCODED-DOTS REFUSE: no spelling of a dots-only part of an address reaches another business's page", async (t) => {
@@ -331,6 +332,7 @@ test('ENCODED-DOTS REFUSE: an address the adapter has worked out already is judg
     ...CLIMBS.map((climb) => `/_h/a.test${climb}b.example.test/about`),
     '/_h/a.test/x\\..\\..\\b.example.test/about', '/_next/image\\..\\..\\_h\\b.example.test\\about',
     '/_h/a.test/x?/../../b.example.test/about', '/_h/a.test/x#/../../b.example.test/about', // sent as %3F and %23: the header is decoded once
+    ...['.\t.', '.\r.', '.\n.', '\t..', '..\t'].map((dots) => `/_h/a.test/${dots}/b.example.test/about`), // the adapter drops all three
   ];
   for (const path of sent) assert.match(await send('/_h/b.example.test/about', asSent(path)), /^HTTP\/1\.1 404 /, path);
   assert.deepEqual(reached, [], 'the app never saw one');
@@ -338,7 +340,7 @@ test('ENCODED-DOTS REFUSE: an address the adapter has worked out already is judg
 
 test('ENCODED-DOTS ALLOW: an ordinary address, and a server with no adapter in front, are served', async (t) => {
   const { reached, send } = await addressServer(t);
-  const fine = ['/', '/about', '/menu.v2', '/a..b', '/..a', '/a..', '/.well-known/mcp.json', '/caf\u00e9', '/100%', '/what?', '/no#1'].map((path) => asSent(`/_h/a.test${path}`));
+  const fine = ['/', '/about', '/menu.v2', '/a..b', '/..a', '/a..', '/.well-known/mcp.json', '/caf\u00e9', '/100%', '/what?', '/no#1', '/a.\t.b', '/a\tb', '/.\t.a'].map((path) => asSent(`/_h/a.test${path}`));
   const unread = [undefined, '', 'not json', '{"http":', 'null', '5', '[]', '{}', '{"http":null}', '{"http":{}}', '{"http":{"path":null}}', '{"http":{"path":["/../"]}}'];
   for (const context of [...fine, ...unread]) assert.match(await send('/_h/a.test/about', context), /^HTTP\/1\.1 200 OK\r\n[\s\S]*host a\.test/, String(context));
   assert.equal(reached.length, fine.length + unread.length);
