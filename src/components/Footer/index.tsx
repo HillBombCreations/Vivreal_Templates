@@ -83,7 +83,7 @@ const Footer = async () => {
   // sign URLs. `text`/`lift` pass through verbatim. Cast until the SiteData
   // footer mirror lands with the next renderer bump.
   const footerWordmark = (siteData?.footer as
-    | { wordmark?: { imageKey?: string; image?: unknown; text?: string; lift?: number } }
+    | { wordmark?: { imageKey?: string; imageAlt?: string | null; image?: unknown; text?: string; lift?: number } }
     | undefined)?.wordmark;
 
   return (
@@ -129,6 +129,9 @@ const Footer = async () => {
       // (renderer 1.65.0), so it rides as a plain prop. Absent ⇒ null ⇒ today's
       // span-2 grid, byte-identical for every site that has not set it.
       brandSpan={siteData?.footer?.brandSpan ?? null}
+      // Engine 1.112.0: the owner's words for the giant wordmark picture. None, or blank ⇒ the
+      // business name, as before.
+      wordmarkAlt={footerWordmark?.imageAlt ?? null}
       // Renderer 1.85.0 (B2 and F-C15). Without these the fixes ship inert.
       // `palette`: the light band's muted ink is pulled to AA against this
       // site's own tokens; a palette that already passes draws byte-identical.
